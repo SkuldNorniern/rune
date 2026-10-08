@@ -3,3 +3,7 @@
 //! The [`app::AppController`] owns all browser state. Web engines sit behind
 //! the [`engine`] boundary and report back through typed, generation-tagged
 //! events; the UI renders controller snapshots and sends commands.
+
+pub mod app;
+pub mod browser;
+pub mod engine;
