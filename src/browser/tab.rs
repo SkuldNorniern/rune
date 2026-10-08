@@ -1,0 +1,148 @@
+use super::TabId;
+use super::navigation::{NEW_TAB_URL, is_internal};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LoadState {
+    /// Showing a page Rune draws itself; no engine involved.
+    Internal,
+    Loading,
+    Ready,
+    Failed(String),
+    /// The engine view died. The tab stays and can be reloaded.
+    Crashed,
+}
+
+/// A page. Only the controller changes it.
+#[derive(Clone, Debug)]
+pub struct Tab {
+    id: TabId,
+    url: String,
+    title: String,
+    state: LoadState,
+    pinned: bool,
+    /// The navigation engine events must belong to; older ones are stale.
+    generation: u64,
+    /// Whether the engine has a view for this tab.
+    has_view: bool,
+    history: Vec<String>,
+    position: usize,
+}
+
+impl Tab {
+    pub(crate) fn new(id: TabId) -> Self {
+        Self {
+            id,
+            url: NEW_TAB_URL.to_string(),
+            title: String::new(),
+            state: LoadState::Internal,
+            pinned: false,
+            generation: 0,
+            has_view: false,
+            history: vec![NEW_TAB_URL.to_string()],
+            position: 0,
+        }
+    }
+
+    pub fn id(&self) -> TabId {
+        self.id
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn state(&self) -> &LoadState {
+        &self.state
+    }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pinned
+    }
+
+    pub fn is_loading(&self) -> bool {
+        self.state == LoadState::Loading
+    }
+
+    pub fn is_internal(&self) -> bool {
+        is_internal(&self.url)
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn has_view(&self) -> bool {
+        self.has_view
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.position > 0
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.position + 1 < self.history.len()
+    }
+
+    pub(crate) fn set_pinned(&mut self, pinned: bool) {
+        self.pinned = pinned;
+    }
+
+    pub(crate) fn set_has_view(&mut self, has_view: bool) {
+        self.has_view = has_view;
+    }
+
+    /// Starts navigating to `url` under `generation`. `record` adds a
+    /// history entry; back, forward and reload move within it instead.
+    pub(crate) fn begin(&mut self, url: &str, generation: u64, record: bool) {
+        if record {
+            self.history.truncate(self.position + 1);
+            self.history.push(url.to_string());
+            self.position = self.history.len() - 1;
+        }
+        self.url = url.to_string();
+        self.generation = generation;
+        if is_internal(url) {
+            self.title.clear();
+            self.state = LoadState::Internal;
+        } else {
+            self.state = LoadState::Loading;
+        }
+    }
+
+    /// Steps through history and returns the URL to load.
+    pub(crate) fn step(&mut self, forward: bool) -> Option<String> {
+        if forward && self.can_go_forward() {
+            self.position += 1;
+        } else if !forward && self.can_go_back() {
+            self.position -= 1;
+        } else {
+            return None;
+        }
+        self.history.get(self.position).cloned()
+    }
+
+    /// The engine landed somewhere, possibly after a redirect.
+    pub(crate) fn commit(&mut self, url: &str) {
+        self.url = url.to_string();
+        if let Some(entry) = self.history.get_mut(self.position) {
+            *entry = url.to_string();
+        }
+    }
+
+    pub(crate) fn set_title(&mut self, title: &str) {
+        self.title = title.to_string();
+    }
+
+    pub(crate) fn set_state(&mut self, state: LoadState) {
+        self.state = state;
+    }
+
+    /// Makes every outstanding engine event for this tab stale.
+    pub(crate) fn invalidate(&mut self, generation: u64) {
+        self.generation = generation;
+    }
+}

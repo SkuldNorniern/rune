@@ -1,0 +1,37 @@
+//! Browser data model: identities, tabs and navigation input.
+
+pub mod navigation;
+pub mod tab;
+
+pub use tab::{LoadState, Tab};
+
+macro_rules! id_type {
+    ($(#[$doc:meta])* $name:ident) => {
+        $(#[$doc])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct $name(u64);
+
+        impl $name {
+            pub(crate) const fn new(raw: u64) -> Self {
+                Self(raw)
+            }
+
+            pub const fn get(self) -> u64 {
+                self.0
+            }
+        }
+    };
+}
+
+id_type!(
+    /// A tab, stable for the tab's whole life and never reused in a session.
+    TabId
+);
+id_type!(
+    /// An identity: its own cookies, storage, history and permissions.
+    ProfileId
+);
+id_type!(
+    /// A group of tabs inside a profile. Organisation only, not isolation.
+    WorkspaceId
+);
