@@ -1,0 +1,192 @@
+//! Celeris adapter. Celeris is headless: it turns a URL into a display list,
+//! and Rune paints that list into its own canvas.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use celeris::rendering::DisplayList;
+
+use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
+use crate::browser::TabId;
+
+const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
+
+/// Painted output per tab, shared with the UI.
+#[derive(Clone, Default)]
+pub struct Surfaces(Arc<Mutex<SurfaceState>>);
+
+#[derive(Default)]
+struct SurfaceState {
+    frames: HashMap<TabId, Arc<DisplayList>>,
+    /// The navigation each tab is waiting for. Results for any other are
+    /// dropped, which is how stop and superseded loads are handled.
+    wanted: HashMap<TabId, u64>,
+}
+
+impl Surfaces {
+    fn lock(&self) -> MutexGuard<'_, SurfaceState> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The latest display list for `tab`.
+    pub fn frame(&self, tab: TabId) -> Option<Arc<DisplayList>> {
+        self.lock().frames.get(&tab).cloned()
+    }
+}
+
+pub struct CelerisEngine {
+    sink: EventSink,
+    surfaces: Surfaces,
+    runtime: Arc<tokio::runtime::Runtime>,
+    viewports: HashMap<TabId, (u32, u32)>,
+}
+
+impl CelerisEngine {
+    pub fn new(sink: EventSink) -> std::io::Result<Self> {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("celeris-io")
+            .enable_all()
+            .build()?;
+        Ok(Self {
+            sink,
+            surfaces: Surfaces::default(),
+            runtime: Arc::new(runtime),
+            viewports: HashMap::new(),
+        })
+    }
+
+    pub fn surfaces(&self) -> Surfaces {
+        self.surfaces.clone()
+    }
+
+    fn navigate(&mut self, tab: TabId, generation: u64, url: String) {
+        self.surfaces.lock().wanted.insert(tab, generation);
+        let viewport = self
+            .viewports
+            .get(&tab)
+            .copied()
+            .unwrap_or(DEFAULT_VIEWPORT);
+        let sink = self.sink.clone();
+        let surfaces = self.surfaces.clone();
+        let runtime = Arc::clone(&self.runtime);
+        let spawned = std::thread::Builder::new()
+            .name(format!("celeris-load-{}", tab.get()))
+            .spawn(move || load(&runtime, &sink, &surfaces, tab, generation, &url, viewport));
+        if let Err(e) = spawned {
+            self.sink.send(EngineEvent::LoadFailed {
+                tab,
+                generation,
+                message: format!("could not start loader: {e}"),
+            });
+        }
+    }
+}
+
+/// Runs on its own thread: `celeris::Browser` is not `Send`, so each load
+/// owns one and drives it on the shared runtime with `block_on`.
+fn load(
+    runtime: &tokio::runtime::Runtime,
+    sink: &EventSink,
+    surfaces: &Surfaces,
+    tab: TabId,
+    generation: u64,
+    url: &str,
+    (width, height): (u32, u32),
+) {
+    sink.send(EngineEvent::NavigationStarted { tab, generation });
+    let config = celeris::BrowserConfig {
+        headless: false,
+        debug: false,
+        enable_javascript: true,
+    };
+    let mut browser = match celeris::Browser::new(config) {
+        Ok(b) => b,
+        Err(e) => {
+            let message = e.to_string();
+            sink.send(EngineEvent::LoadFailed {
+                tab,
+                generation,
+                message,
+            });
+            return;
+        }
+    };
+    browser.set_viewport_size(width, height);
+    let result = runtime.block_on(browser.load_url(url));
+    let display_list = match result {
+        Ok((display_list, _text)) => display_list,
+        Err(e) => {
+            let message = e.to_string();
+            sink.send(EngineEvent::LoadFailed {
+                tab,
+                generation,
+                message,
+            });
+            return;
+        }
+    };
+    {
+        let mut state = surfaces.lock();
+        if state.wanted.get(&tab) != Some(&generation) {
+            return;
+        }
+        state.frames.insert(tab, Arc::new(display_list));
+    }
+    sink.send(EngineEvent::NavigationCommitted {
+        tab,
+        generation,
+        url: url.to_string(),
+    });
+    if let Some(title) = browser.title() {
+        let title = title.to_string();
+        sink.send(EngineEvent::TitleChanged {
+            tab,
+            generation,
+            title,
+        });
+    }
+    sink.send(EngineEvent::FrameReady { tab });
+    sink.send(EngineEvent::NavigationFinished { tab, generation });
+}
+
+impl Engine for CelerisEngine {
+    fn name(&self) -> &'static str {
+        "celeris"
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        EngineCapabilities {
+            javascript: true,
+            ..EngineCapabilities::default()
+        }
+    }
+
+    fn handle(&mut self, command: EngineCommand) {
+        match command {
+            EngineCommand::CreateView { tab } => {
+                self.viewports.entry(tab).or_insert(DEFAULT_VIEWPORT);
+            }
+            EngineCommand::Navigate {
+                tab,
+                generation,
+                url,
+            } => self.navigate(tab, generation, url),
+            EngineCommand::Stop { tab } => {
+                // The fetch keeps running; its result is dropped.
+                self.surfaces.lock().wanted.remove(&tab);
+            }
+            EngineCommand::Resize { tab, width, height } => {
+                // Applies from the next load; Celeris cannot re-layout in place yet.
+                self.viewports.insert(tab, (width.max(1), height.max(1)));
+            }
+            EngineCommand::SetVisible { .. } => {}
+            EngineCommand::CloseView { tab } => {
+                self.viewports.remove(&tab);
+                let mut state = self.surfaces.lock();
+                state.frames.remove(&tab);
+                state.wanted.remove(&tab);
+            }
+        }
+    }
+}

@@ -4,6 +4,8 @@
 //! through an [`EventSink`]. Navigation events carry the generation of the
 //! navigation they belong to so the controller can drop stale ones.
 
+#[cfg(feature = "celeris")]
+pub mod celeris;
 pub mod fake;
 
 use std::sync::Arc;
@@ -149,4 +151,39 @@ impl EventSink {
 pub fn event_queue(capacity: usize, waker: Option<Waker>) -> (EventSink, Receiver<EngineEvent>) {
     let (tx, rx) = sync_channel(capacity);
     (EventSink { tx, waker }, rx)
+}
+
+/// Stands in when the build has no web engine: every load fails with a
+/// message saying so.
+pub struct NoEngine {
+    sink: EventSink,
+}
+
+impl NoEngine {
+    pub fn new(sink: EventSink) -> Self {
+        Self { sink }
+    }
+}
+
+impl Engine for NoEngine {
+    fn name(&self) -> &'static str {
+        "none"
+    }
+
+    fn capabilities(&self) -> EngineCapabilities {
+        EngineCapabilities::default()
+    }
+
+    fn handle(&mut self, command: EngineCommand) {
+        if let EngineCommand::Navigate {
+            tab, generation, ..
+        } = command
+        {
+            self.sink.send(EngineEvent::LoadFailed {
+                tab,
+                generation,
+                message: "This build has no web engine.".to_string(),
+            });
+        }
+    }
 }
