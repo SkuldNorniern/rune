@@ -1,0 +1,367 @@
+//! Window layout, hit testing and drawing.
+
+use aurea::AureaResult;
+use aurea::render::{DrawingContext, Font, FontWeight};
+
+use super::Shell;
+use super::draw::{self, Area, color};
+use super::lang::Text;
+use crate::app::{Snapshot, TabSnapshot};
+use crate::browser::{LoadState, TabId};
+
+pub const SIDEBAR: f32 = 232.0;
+const TOOLBAR: f32 = 46.0;
+const BUTTON: f32 = 32.0;
+const ROW: f32 = 34.0;
+const ROWS_TOP: f32 = 88.0;
+const CLOSE: f32 = 24.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Back,
+    Forward,
+    Reload,
+    Omnibox,
+    NewTab,
+    Tab(TabId),
+    CloseTab(TabId),
+}
+
+pub struct Layout {
+    pub sidebar: Area,
+    pub new_tab: Area,
+    pub back: Area,
+    pub forward: Area,
+    pub reload: Area,
+    pub omnibox: Area,
+    pub page: Area,
+}
+
+pub fn layout((w, h): (f32, f32)) -> Layout {
+    let content_x = SIDEBAR;
+    let top = (TOOLBAR - BUTTON) / 2.0;
+    let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
+    let omnibox_x = content_x + 8.0 + 3.0 * (BUTTON + 4.0) + 6.0;
+    Layout {
+        sidebar: Area::new(0.0, 0.0, SIDEBAR, h),
+        new_tab: Area::new(8.0, 44.0, SIDEBAR - 16.0, ROW - 2.0),
+        back: button(0.0),
+        forward: button(1.0),
+        reload: button(2.0),
+        omnibox: Area::new(omnibox_x, top, (w - omnibox_x - 12.0).max(0.0), BUTTON),
+        page: Area::new(
+            content_x,
+            TOOLBAR,
+            (w - content_x).max(0.0),
+            (h - TOOLBAR).max(0.0),
+        ),
+    }
+}
+
+fn row(index: usize) -> Area {
+    Area::new(
+        8.0,
+        ROWS_TOP + index as f32 * ROW,
+        SIDEBAR - 16.0,
+        ROW - 2.0,
+    )
+}
+
+fn close_button(row: Area) -> Area {
+    Area::new(
+        row.right() - CLOSE - 4.0,
+        row.y + (row.h - CLOSE) / 2.0,
+        CLOSE,
+        CLOSE,
+    )
+}
+
+pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Option<Hit> {
+    let l = layout(size);
+    let fixed = [
+        (l.back, Hit::Back),
+        (l.forward, Hit::Forward),
+        (l.reload, Hit::Reload),
+        (l.omnibox, Hit::Omnibox),
+        (l.new_tab, Hit::NewTab),
+    ];
+    if let Some((_, hit)) = fixed.into_iter().find(|(a, _)| a.contains(point)) {
+        return Some(hit);
+    }
+    snapshot.tabs.iter().enumerate().find_map(|(i, tab)| {
+        let r = row(i);
+        if close_button(r).contains(point) {
+            Some(Hit::CloseTab(tab.id))
+        } else if r.contains(point) {
+            Some(Hit::Tab(tab.id))
+        } else {
+            None
+        }
+    })
+}
+
+pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> {
+    let size = (ctx.width() as f32, ctx.height() as f32);
+    shell.size = size;
+    let l = layout(size);
+    shell.sync_viewport(l.page);
+    let snapshot = shell.controller.snapshot();
+    let family = shell.lang.font_family();
+    let ui = Font::new(family, 13.0);
+    let hovered = hit_test(size, &snapshot, shell.mouse);
+
+    sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
+    toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
+    page(ctx, l.page, &snapshot, shell)
+}
+
+fn sidebar(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+) -> AureaResult<()> {
+    draw::fill(ctx, l.sidebar, color::SIDEBAR)?;
+    draw::fill(
+        ctx,
+        Area::new(l.sidebar.right() - 1.0, 0.0, 1.0, l.sidebar.h),
+        color::BORDER,
+    )?;
+
+    let profile = Area::new(16.0, 10.0, SIDEBAR - 32.0, 24.0);
+    draw::fill(
+        ctx,
+        Area::new(profile.x, profile.y + 8.0, 8.0, 8.0),
+        color::ACCENT,
+    )?;
+    let name = shell.lang.text(Text::DefaultProfile);
+    let label = Area::new(profile.x + 16.0, profile.y, profile.w - 16.0, profile.h);
+    draw::label(ctx, name, label, ui, color::DIM)?;
+
+    if hovered == Some(Hit::NewTab) {
+        draw::fill(ctx, l.new_tab, color::HOVER)?;
+    }
+    let plus = Area::new(l.new_tab.x + 10.0, l.new_tab.y, 16.0, l.new_tab.h);
+    draw::centred(ctx, "+", plus, ui, color::TEXT)?;
+    let text = Area::new(
+        plus.right() + 8.0,
+        l.new_tab.y,
+        l.new_tab.w - 40.0,
+        l.new_tab.h,
+    );
+    draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, color::TEXT)?;
+
+    for (i, tab) in snapshot.tabs.iter().enumerate() {
+        let r = row(i);
+        if r.y > l.sidebar.bottom() {
+            break;
+        }
+        let selected = snapshot.selected == Some(tab.id);
+        let hot = matches!(hovered, Some(Hit::Tab(id) | Hit::CloseTab(id)) if id == tab.id);
+        if selected {
+            draw::fill(ctx, r, color::SELECTED)?;
+            draw::outline(ctx, r, 1.0, color::BORDER)?;
+        } else if hot {
+            draw::fill(ctx, r, color::HOVER)?;
+        }
+        let dot = if tab.state == LoadState::Loading {
+            color::ACCENT
+        } else {
+            color::FAINT
+        };
+        draw::fill(
+            ctx,
+            Area::new(r.x + 12.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0),
+            dot,
+        )?;
+        let text_w = r.w - 30.0 - if selected || hot { CLOSE + 4.0 } else { 0.0 };
+        let label = Area::new(r.x + 26.0, r.y, text_w, r.h);
+        draw::label(ctx, &tab_label(shell, tab), label, ui, color::TEXT)?;
+        if selected || hot {
+            let close = close_button(r);
+            if hovered == Some(Hit::CloseTab(tab.id)) {
+                draw::fill(ctx, close, color::HOVER)?;
+            }
+            draw::centred(ctx, "×", close, ui, color::DIM)?;
+        }
+    }
+    Ok(())
+}
+
+fn tab_label(shell: &Shell, tab: &TabSnapshot) -> String {
+    if tab.state == LoadState::Internal {
+        shell.lang.text(Text::NewTabTitle).to_string()
+    } else {
+        tab.label().to_string()
+    }
+}
+
+fn toolbar(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+) -> AureaResult<()> {
+    let bar = Area::new(l.page.x, 0.0, l.page.w, TOOLBAR);
+    draw::fill(ctx, bar, color::TOOLBAR)?;
+    draw::fill(
+        ctx,
+        Area::new(bar.x, TOOLBAR - 1.0, bar.w, 1.0),
+        color::BORDER,
+    )?;
+
+    let tab = snapshot.selected_tab();
+    let can_back = tab.is_some_and(|t| t.can_go_back);
+    let can_forward = tab.is_some_and(|t| t.can_go_forward);
+    let loading = tab.is_some_and(|t| t.state == LoadState::Loading);
+    let arrows = Font::new(shell.lang.font_family(), 16.0);
+    button(
+        ctx,
+        l.back,
+        "←",
+        can_back,
+        hovered == Some(Hit::Back),
+        &arrows,
+    )?;
+    button(
+        ctx,
+        l.forward,
+        "→",
+        can_forward,
+        hovered == Some(Hit::Forward),
+        &arrows,
+    )?;
+    let reload = if loading { "×" } else { "↻" };
+    let can_reload = tab.is_some_and(|t| t.state != LoadState::Internal);
+    button(
+        ctx,
+        l.reload,
+        reload,
+        can_reload,
+        hovered == Some(Hit::Reload),
+        &arrows,
+    )?;
+
+    let field = l.omnibox;
+    draw::fill(ctx, field, color::FIELD)?;
+    if shell.editing {
+        draw::outline(ctx, field, 2.0, color::ACCENT)?;
+    } else {
+        draw::outline(ctx, field, 1.0, color::BORDER)?;
+    }
+    let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
+    let shown = if shell.editing {
+        format!("{}|", shell.omnibox)
+    } else {
+        tab.filter(|t| t.state != LoadState::Internal)
+            .map(|t| t.url.clone())
+            .unwrap_or_default()
+    };
+    if shown.is_empty() {
+        let hint = shell.lang.text(Text::OmniboxPlaceholder);
+        return draw::label(ctx, hint, inner, ui, color::FAINT);
+    }
+    let selected_all = shell.editing && shell.replace_on_type && !shell.omnibox.is_empty();
+    if selected_all {
+        let w = ctx.measure_text(&shell.omnibox, ui)?.width.min(inner.w);
+        let band = Area::new(inner.x - 2.0, field.y + 7.0, w + 4.0, field.h - 14.0);
+        draw::fill(ctx, band, aurea::render::Color::rgb(200, 218, 250))?;
+    }
+    draw::label(ctx, &shown, inner, ui, color::TEXT)
+}
+
+fn button(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    glyph: &str,
+    enabled: bool,
+    hot: bool,
+    font: &Font,
+) -> AureaResult<()> {
+    if enabled && hot {
+        draw::fill(ctx, a, color::HOVER)?;
+    }
+    let c = if enabled { color::TEXT } else { color::FAINT };
+    draw::centred(ctx, glyph, a, font, c)
+}
+
+fn page(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    snapshot: &Snapshot,
+    shell: &Shell,
+) -> AureaResult<()> {
+    let family = shell.lang.font_family();
+    let Some(tab) = snapshot.selected_tab() else {
+        return draw::fill(ctx, a, color::PAGE);
+    };
+    match &tab.state {
+        LoadState::Internal => new_tab_page(ctx, a, shell),
+        LoadState::Failed(message) => {
+            message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell)
+        }
+        LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell),
+        LoadState::Loading | LoadState::Ready => {
+            if shell.paint_frame(ctx, a, tab.id, family)? {
+                return Ok(());
+            }
+            draw::fill(ctx, a, color::PAGE)?;
+            let ui = Font::new(family, 14.0);
+            draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, color::DIM)
+        }
+    }
+}
+
+fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell) -> AureaResult<()> {
+    draw::fill(ctx, a, color::PAGE)?;
+    let family = shell.lang.font_family();
+    let title = Font::new(family, 40.0).with_weight(FontWeight::Bold);
+    let hint = Font::new(family, 14.0);
+    let mid = a.y + a.h * 0.38;
+    draw::centred(
+        ctx,
+        "Rune",
+        Area::new(a.x, mid - 50.0, a.w, 50.0),
+        &title,
+        color::TEXT,
+    )?;
+    let line = Area::new(a.x, mid + 10.0, a.w, 24.0);
+    draw::centred(
+        ctx,
+        shell.lang.text(Text::NewTabHint),
+        line,
+        &hint,
+        color::DIM,
+    )
+}
+
+fn message_page(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    headline: &str,
+    detail: &str,
+    shell: &Shell,
+) -> AureaResult<()> {
+    draw::fill(ctx, a, color::PAGE)?;
+    let family = shell.lang.font_family();
+    let big = Font::new(family, 20.0).with_weight(FontWeight::Bold);
+    let small = Font::new(family, 13.0);
+    let x = a.x + 48.0;
+    let y = a.y + a.h * 0.3;
+    draw::text(ctx, headline, x, y, &big, color::TEXT)?;
+    if !detail.is_empty() {
+        draw::label(
+            ctx,
+            detail,
+            Area::new(x, y + 36.0, a.w - 96.0, 20.0),
+            &small,
+            color::ERROR,
+        )?;
+    }
+    let hint = shell.lang.text(Text::ReloadHint);
+    draw::text(ctx, hint, x, y + 64.0, &small, color::DIM)
+}

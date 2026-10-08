@@ -1,0 +1,134 @@
+//! Paints a Celeris display list into the page area.
+
+use aurea::AureaResult;
+use aurea::render::{Color, DrawingContext, Font};
+use celeris::rendering::{DisplayItem, DisplayList};
+
+use super::draw::{self, Area, color};
+
+const TEXT_SIZE: f32 = 16.0;
+const LINE: f32 = 24.0;
+const SCROLLBAR: f32 = 8.0;
+const PLACEHOLDER: Color = Color::rgb(255, 247, 222);
+const THUMB: Color = Color::rgb(190, 194, 200);
+
+/// The bottom edge of the lowest item.
+pub fn content_height(list: &DisplayList) -> f32 {
+    list.items().iter().fold(0.0f32, |max, item| {
+        let bottom = match item {
+            DisplayItem::Text { y, .. } => *y + LINE,
+            DisplayItem::Rectangle { y, height, .. }
+            | DisplayItem::Image { y, height, .. }
+            | DisplayItem::Button { y, height, .. } => *y + *height,
+        };
+        max.max(bottom)
+    })
+}
+
+pub fn paint(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    list: &DisplayList,
+    scroll: f32,
+    family: &str,
+) -> AureaResult<()> {
+    draw::fill(ctx, area, color::PAGE)?;
+    let font = Font::new(family, TEXT_SIZE);
+    let small = Font::new(family, 12.0);
+    let (top, bottom) = (scroll, scroll + area.h);
+
+    ctx.save()?;
+    ctx.clip_rect(area.rect())?;
+    ctx.translate(area.x, area.y - scroll)?;
+    let mut result = Ok(());
+    for item in list.items() {
+        result = item_paint(ctx, item, top, bottom, &font, &small);
+        if result.is_err() {
+            break;
+        }
+    }
+    ctx.restore()?;
+    result?;
+
+    let content = content_height(list);
+    if content > area.h && area.h > 0.0 {
+        let thumb_h = (area.h / content * area.h).max(24.0);
+        let thumb_y = area.y + scroll / (content - area.h) * (area.h - thumb_h);
+        let thumb = Area::new(area.right() - SCROLLBAR - 3.0, thumb_y, SCROLLBAR, thumb_h);
+        draw::fill(ctx, thumb, THUMB)?;
+    }
+    Ok(())
+}
+
+fn item_paint(
+    ctx: &mut dyn DrawingContext,
+    item: &DisplayItem,
+    top: f32,
+    bottom: f32,
+    font: &Font,
+    small: &Font,
+) -> AureaResult<()> {
+    let visible = |y: f32, h: f32| y + h >= top && y <= bottom;
+    match item {
+        DisplayItem::Rectangle {
+            x,
+            y,
+            width,
+            height,
+            color: c,
+        } => {
+            let (r, g, b, a) = c.rgba();
+            if *width <= 0.0 || *height <= 0.0 || a == 0 || !visible(*y, *height) {
+                return Ok(());
+            }
+            draw::fill(
+                ctx,
+                Area::new(*x, *y, *width, *height),
+                Color::rgba(r, g, b, a),
+            )
+        }
+        DisplayItem::Text {
+            content,
+            x,
+            y,
+            color: c,
+        } => {
+            if !visible(*y, LINE) {
+                return Ok(());
+            }
+            let (r, g, b, a) = c.rgba();
+            draw::text(ctx, content, *x, *y, font, Color::rgba(r, g, b, a))
+        }
+        DisplayItem::Image {
+            x,
+            y,
+            width,
+            height,
+            alt,
+            ..
+        } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            let area = Area::new(*x, *y, width.max(1.0), height.max(1.0));
+            draw::fill(ctx, area, PLACEHOLDER)?;
+            draw::outline(ctx, area, 1.0, color::BORDER)?;
+            draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, color::DIM)
+        }
+        DisplayItem::Button {
+            text,
+            x,
+            y,
+            width,
+            height,
+        } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            let area = Area::new(*x, *y, width.max(1.0), height.max(1.0));
+            draw::fill(ctx, area, color::TOOLBAR)?;
+            draw::outline(ctx, area, 1.0, color::BORDER)?;
+            draw::centred(ctx, text, area, small, color::TEXT)
+        }
+    }
+}

@@ -1,0 +1,393 @@
+//! The browser window. Everything is drawn on one Aurea canvas from
+//! controller snapshots; input becomes controller commands.
+
+mod draw;
+mod lang;
+#[cfg(feature = "celeris")]
+mod page;
+mod view;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::mpsc::Receiver;
+
+use aurea::elements::{Orientation, Stack};
+use aurea::render::{Canvas, DrawingContext, RendererBackend, request_canvas_redraw};
+use aurea::{AureaResult, Container, KeyCode, MouseButton, Window, WindowEvent};
+
+use crate::app::{AppController, Command};
+use crate::browser::TabId;
+use crate::engine::{Engine, EngineEvent, event_queue};
+use draw::Area;
+use lang::Lang;
+use view::Hit;
+
+const WIDTH: u32 = 1280;
+const HEIGHT: u32 = 820;
+const EVENT_QUEUE: usize = 256;
+const WHEEL_STEP: f32 = 48.0;
+
+/// Window state: the controller plus what only the UI cares about.
+pub struct Shell {
+    controller: AppController,
+    events: Receiver<EngineEvent>,
+    #[cfg(feature = "celeris")]
+    surfaces: Option<crate::engine::celeris::Surfaces>,
+    lang: Lang,
+    omnibox: String,
+    editing: bool,
+    /// The first key typed replaces the whole omnibox text.
+    replace_on_type: bool,
+    mouse: (f32, f32),
+    size: (f32, f32),
+    page: Area,
+    scroll: HashMap<TabId, f32>,
+    viewport_sent: Option<(u32, u32)>,
+}
+
+impl Shell {
+    fn drain_events(&mut self) -> bool {
+        let mut changed = false;
+        while let Ok(event) = self.events.try_recv() {
+            changed |= self.controller.handle_event(event);
+        }
+        changed
+    }
+
+    fn command(&mut self, command: Command) -> bool {
+        self.controller.dispatch(command)
+    }
+
+    fn selected(&self) -> Option<TabId> {
+        self.controller.selected()
+    }
+
+    /// Tells the engine the page size when it changes.
+    fn sync_viewport(&mut self, page: Area) {
+        self.page = page;
+        let size = (page.w.max(1.0) as u32, page.h.max(1.0) as u32);
+        if self.viewport_sent != Some(size) {
+            self.viewport_sent = Some(size);
+            self.command(Command::ResizeViewport {
+                width: size.0,
+                height: size.1,
+            });
+        }
+    }
+
+    fn content_height(&self, _tab: TabId) -> f32 {
+        #[cfg(feature = "celeris")]
+        if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
+            return page::content_height(&frame);
+        }
+        0.0
+    }
+
+    /// Paints the engine's latest frame for `tab`. False if there is none.
+    fn paint_frame(
+        &self,
+        _ctx: &mut dyn DrawingContext,
+        _area: Area,
+        _tab: TabId,
+        _family: &str,
+    ) -> AureaResult<bool> {
+        #[cfg(feature = "celeris")]
+        if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
+            let scroll = self.scroll.get(&_tab).copied().unwrap_or(0.0);
+            page::paint(_ctx, _area, &frame, scroll, _family)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn scroll_by(&mut self, dy: f32) -> bool {
+        let Some(tab) = self.selected() else {
+            return false;
+        };
+        let max = (self.content_height(tab) - self.page.h).max(0.0);
+        let scroll = self.scroll.entry(tab).or_insert(0.0);
+        let before = *scroll;
+        *scroll = (*scroll + dy).clamp(0.0, max);
+        before != *scroll
+    }
+
+    fn focus_omnibox(&mut self) {
+        let snapshot = self.controller.snapshot();
+        self.omnibox = snapshot
+            .selected_tab()
+            .filter(|t| !crate::browser::navigation::is_internal(&t.url))
+            .map(|t| t.url.clone())
+            .unwrap_or_default();
+        self.editing = true;
+        self.replace_on_type = true;
+    }
+
+    fn submit_omnibox(&mut self) -> bool {
+        self.editing = false;
+        let input = std::mem::take(&mut self.omnibox);
+        match self.selected() {
+            Some(tab) => {
+                self.scroll.remove(&tab);
+                self.command(Command::Navigate { tab, input })
+            }
+            None => self.command(Command::OpenTab { input: Some(input) }),
+        }
+    }
+
+    /// Handles one window event. Returns whether to redraw.
+    fn event(&mut self, event: &WindowEvent) -> bool {
+        if self.editing
+            && let Some(redraw) = self.omnibox_event(event)
+        {
+            return redraw;
+        }
+        match event {
+            WindowEvent::MouseMove { x, y, .. } => {
+                let snapshot = self.controller.snapshot();
+                let before = view::hit_test(self.size, &snapshot, self.mouse);
+                self.mouse = (*x as f32, *y as f32);
+                before != view::hit_test(self.size, &snapshot, self.mouse)
+            }
+            WindowEvent::MouseButton {
+                button,
+                pressed: true,
+                x,
+                y,
+                ..
+            } => {
+                self.mouse = (*x as f32, *y as f32);
+                self.click(*button)
+            }
+            WindowEvent::MouseWheel { delta_y, .. } => {
+                self.page.contains(self.mouse) && self.scroll_by(-(*delta_y as f32) * WHEEL_STEP)
+            }
+            WindowEvent::KeyInput {
+                key,
+                pressed: true,
+                modifiers,
+            } => self.shortcut(
+                *key,
+                modifiers.ctrl || modifiers.meta,
+                modifiers.shift,
+                modifiers.alt,
+            ),
+            _ => false,
+        }
+    }
+
+    fn click(&mut self, button: MouseButton) -> bool {
+        let snapshot = self.controller.snapshot();
+        let hit = view::hit_test(self.size, &snapshot, self.mouse);
+        let was_editing = std::mem::replace(&mut self.editing, false);
+        let tab = self.selected();
+        match (button, hit) {
+            (MouseButton::Left, Some(Hit::Omnibox)) => {
+                self.focus_omnibox();
+                true
+            }
+            (MouseButton::Left, Some(Hit::NewTab)) => {
+                self.command(Command::OpenTab { input: None });
+                self.focus_omnibox();
+                true
+            }
+            (MouseButton::Left, Some(Hit::Tab(id))) => {
+                self.command(Command::SelectTab(id)) || was_editing
+            }
+            (MouseButton::Left, Some(Hit::CloseTab(id)))
+            | (MouseButton::Middle, Some(Hit::Tab(id))) => {
+                self.scroll.remove(&id);
+                self.command(Command::CloseTab(id))
+            }
+            (MouseButton::Left, Some(Hit::Back)) => {
+                tab.is_some_and(|t| self.command(Command::Back(t)))
+            }
+            (MouseButton::Left, Some(Hit::Forward)) => {
+                tab.is_some_and(|t| self.command(Command::Forward(t)))
+            }
+            (MouseButton::Left, Some(Hit::Reload)) => tab.is_some_and(|t| self.reload_or_stop(t)),
+            _ => was_editing,
+        }
+    }
+
+    fn reload_or_stop(&mut self, tab: TabId) -> bool {
+        self.command(Command::Stop(tab)) || self.command(Command::Reload(tab))
+    }
+
+    fn cycle_tab(&mut self, forward: bool) -> bool {
+        let snapshot = self.controller.snapshot();
+        let n = snapshot.tabs.len();
+        let Some(i) = snapshot
+            .tabs
+            .iter()
+            .position(|t| Some(t.id) == snapshot.selected)
+        else {
+            return false;
+        };
+        let next = if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        };
+        self.command(Command::SelectTab(snapshot.tabs[next].id))
+    }
+
+    fn shortcut(&mut self, key: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let tab = self.selected();
+        match key {
+            KeyCode::T if ctrl && shift => self.command(Command::ReopenClosedTab),
+            KeyCode::T if ctrl => {
+                self.command(Command::OpenTab { input: None });
+                self.focus_omnibox();
+                true
+            }
+            KeyCode::W if ctrl => tab.is_some_and(|t| self.command(Command::CloseTab(t))),
+            KeyCode::L if ctrl => {
+                self.focus_omnibox();
+                true
+            }
+            KeyCode::Tab if ctrl => self.cycle_tab(!shift),
+            KeyCode::R if ctrl => tab.is_some_and(|t| self.command(Command::Reload(t))),
+            KeyCode::F5 => tab.is_some_and(|t| self.command(Command::Reload(t))),
+            KeyCode::Escape => tab.is_some_and(|t| self.command(Command::Stop(t))),
+            KeyCode::Left if alt => tab.is_some_and(|t| self.command(Command::Back(t))),
+            KeyCode::Right if alt => tab.is_some_and(|t| self.command(Command::Forward(t))),
+            KeyCode::Up => self.scroll_by(-WHEEL_STEP),
+            KeyCode::Down => self.scroll_by(WHEEL_STEP),
+            KeyCode::PageUp => self.scroll_by(-self.page.h * 0.9),
+            KeyCode::PageDown | KeyCode::Space => self.scroll_by(self.page.h * 0.9),
+            KeyCode::Home => self.scroll_by(f32::MIN),
+            KeyCode::End => self.scroll_by(f32::MAX),
+            _ => false,
+        }
+    }
+
+    /// Typing in the omnibox. `None` lets the event fall through.
+    fn omnibox_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        match event {
+            WindowEvent::TextInput { text } => {
+                if std::mem::take(&mut self.replace_on_type) {
+                    self.omnibox.clear();
+                }
+                self.omnibox.push_str(text);
+                Some(true)
+            }
+            WindowEvent::KeyInput {
+                key,
+                pressed: true,
+                modifiers,
+            } => {
+                let ctrl = modifiers.ctrl || modifiers.meta;
+                match key {
+                    KeyCode::Enter => Some(self.submit_omnibox() || true),
+                    KeyCode::Escape => {
+                        self.editing = false;
+                        self.omnibox.clear();
+                        Some(true)
+                    }
+                    KeyCode::Backspace => {
+                        if std::mem::take(&mut self.replace_on_type) || ctrl {
+                            self.omnibox.clear();
+                        } else {
+                            self.omnibox.pop();
+                        }
+                        Some(true)
+                    }
+                    KeyCode::A if ctrl => {
+                        self.replace_on_type = true;
+                        Some(true)
+                    }
+                    KeyCode::C if ctrl => {
+                        let _ = aurea::set_clipboard_text(&self.omnibox);
+                        Some(false)
+                    }
+                    KeyCode::V if ctrl => {
+                        if let Some(text) = aurea::clipboard_text() {
+                            if std::mem::take(&mut self.replace_on_type) {
+                                self.omnibox.clear();
+                            }
+                            self.omnibox.push_str(text.trim());
+                        }
+                        Some(true)
+                    }
+                    KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End => {
+                        self.replace_on_type = false;
+                        Some(true)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Builds the window around `make_engine` and runs until it closes.
+pub fn run<F>(make_engine: F) -> AureaResult<()>
+where
+    F: FnOnce(crate::engine::EventSink) -> EngineSetup,
+{
+    let mut window = Window::new("Rune", WIDTH as i32, HEIGHT as i32)?;
+    let canvas = Canvas::new(WIDTH, HEIGHT, RendererBackend::Cpu)?;
+    canvas.set_background_color(draw::color::PAGE);
+    let id = canvas.id();
+
+    // Engine threads wake the UI by asking for a redraw; the draw drains
+    // the queue first.
+    let (sink, events) = event_queue(
+        EVENT_QUEUE,
+        Some(Arc::new(move || request_canvas_redraw(id))),
+    );
+    let setup = make_engine(sink);
+    let shell = Rc::new(RefCell::new(Shell {
+        controller: AppController::new(setup.engine),
+        events,
+        #[cfg(feature = "celeris")]
+        surfaces: setup.surfaces,
+        lang: Lang::detect(),
+        omnibox: String::new(),
+        editing: true,
+        replace_on_type: false,
+        mouse: (0.0, 0.0),
+        size: (WIDTH as f32, HEIGHT as f32),
+        page: Area::default(),
+        scroll: HashMap::new(),
+        viewport_sent: None,
+    }));
+
+    let drawn = Rc::clone(&shell);
+    canvas.set_draw_callback(move |ctx| {
+        let mut s = drawn.borrow_mut();
+        s.drain_events();
+        let result = view::draw(ctx, &mut s);
+        if let Err(e) = &result {
+            log::error!(target: "ui", "draw: {}", e);
+        }
+        result
+    })?;
+
+    let input = Rc::clone(&shell);
+    window.on_event(move |event| {
+        let redraw = {
+            let mut s = input.borrow_mut();
+            s.event(&event) || matches!(event, WindowEvent::Resized { .. })
+        };
+        if redraw {
+            request_canvas_redraw(id);
+        }
+    });
+
+    let mut layout = Stack::new(Orientation::Vertical)?;
+    layout.add(canvas)?;
+    window.set_content(layout)?;
+    window.show();
+    window.run()
+}
+
+/// What an engine factory hands back to the window.
+pub struct EngineSetup {
+    pub engine: Box<dyn Engine>,
+    #[cfg(feature = "celeris")]
+    pub surfaces: Option<crate::engine::celeris::Surfaces>,
+}
