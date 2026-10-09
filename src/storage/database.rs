@@ -5,17 +5,28 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
-use crate::browser::session::{Session, TabRecord};
+use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
 
 /// Schema steps, applied in order. The schema version is `user_version`;
 /// step `i` takes the database from version `i` to `i + 1`.
-const MIGRATIONS: &[&str] = &["CREATE TABLE tabs (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE tabs (
         position INTEGER PRIMARY KEY,
         url TEXT NOT NULL,
         title TEXT NOT NULL,
         pinned INTEGER NOT NULL,
         selected INTEGER NOT NULL
-    );"];
+    );",
+    // Workspaces. Existing tabs land in one unnamed, current workspace.
+    "CREATE TABLE workspaces (
+        position INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        current INTEGER NOT NULL
+    );
+    INSERT INTO workspaces (position, name, current)
+        SELECT 0, '', 1 WHERE EXISTS (SELECT 1 FROM tabs);
+    ALTER TABLE tabs ADD COLUMN workspace INTEGER NOT NULL DEFAULT 0;",
+];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     let mut conn = Connection::open(path)?;
@@ -52,25 +63,55 @@ pub fn schema_version(conn: &Connection) -> rusqlite::Result<usize> {
 }
 
 /// Replaces the saved session in one transaction.
+/// Replaces the saved session in one transaction. A tab's `selected` means
+/// selected within its workspace.
 pub fn save_session(conn: &mut Connection, session: &Session) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM tabs", [])?;
+    tx.execute("DELETE FROM workspaces", [])?;
     {
-        let mut insert = tx.prepare(
-            "INSERT INTO tabs (position, url, title, pinned, selected) VALUES (?1, ?2, ?3, ?4, ?5)",
+        let mut insert_workspace =
+            tx.prepare("INSERT INTO workspaces (position, name, current) VALUES (?1, ?2, ?3)")?;
+        let mut insert_tab = tx.prepare(
+            "INSERT INTO tabs (position, url, title, pinned, selected, workspace)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
-        for (i, tab) in session.tabs.iter().enumerate() {
-            let selected = session.selected == Some(i);
-            insert.execute(params![i as i64, tab.url, tab.title, tab.pinned, selected])?;
+        let mut position = 0i64;
+        for (w, workspace) in session.workspaces.iter().enumerate() {
+            let w = w as i64;
+            insert_workspace.execute(params![w, workspace.name, session.current as i64 == w])?;
+            for (i, tab) in workspace.tabs.iter().enumerate() {
+                let selected = workspace.selected == Some(i);
+                insert_tab.execute(params![
+                    position, tab.url, tab.title, tab.pinned, selected, w
+                ])?;
+                position += 1;
+            }
         }
     }
     tx.commit()
 }
 
 pub fn load_session(conn: &Connection) -> rusqlite::Result<Session> {
-    let mut query =
-        conn.prepare("SELECT url, title, pinned, selected FROM tabs ORDER BY position")?;
-    let rows = query.query_map([], |row| {
+    let mut session = Session::default();
+    let mut workspaces = conn.prepare("SELECT name, current FROM workspaces ORDER BY position")?;
+    let rows = workspaces.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+    })?;
+    for (w, row) in rows.enumerate() {
+        let (name, current) = row?;
+        if current {
+            session.current = w;
+        }
+        session.workspaces.push(WorkspaceRecord {
+            name,
+            ..WorkspaceRecord::default()
+        });
+    }
+
+    let mut tabs =
+        conn.prepare("SELECT url, title, pinned, selected, workspace FROM tabs ORDER BY position")?;
+    let rows = tabs.query_map([], |row| {
         Ok((
             TabRecord {
                 url: row.get(0)?,
@@ -78,15 +119,24 @@ pub fn load_session(conn: &Connection) -> rusqlite::Result<Session> {
                 pinned: row.get(2)?,
             },
             row.get::<_, bool>(3)?,
+            row.get::<_, i64>(4)?,
         ))
     })?;
-    let mut session = Session::default();
-    for (i, row) in rows.enumerate() {
-        let (tab, selected) = row?;
-        if selected {
-            session.selected = Some(i);
+    for row in rows {
+        let (tab, selected, workspace) = row?;
+        // A tab pointing at no workspace still comes back, in the first.
+        let index = usize::try_from(workspace)
+            .ok()
+            .filter(|w| *w < session.workspaces.len())
+            .unwrap_or(0);
+        if session.workspaces.is_empty() {
+            session.workspaces.push(WorkspaceRecord::default());
         }
-        session.tabs.push(tab);
+        let workspace = &mut session.workspaces[index];
+        if selected {
+            workspace.selected = Some(workspace.tabs.len());
+        }
+        workspace.tabs.push(tab);
     }
     Ok(session)
 }
@@ -102,22 +152,52 @@ mod tests {
         dir.join("metadata.sqlite")
     }
 
+    fn tab(url: &str, pinned: bool) -> TabRecord {
+        TabRecord {
+            url: url.into(),
+            title: format!("title of {url}"),
+            pinned,
+        }
+    }
+
     fn session() -> Session {
         Session {
-            tabs: vec![
-                TabRecord {
-                    url: "https://a.com".into(),
-                    title: "A".into(),
-                    pinned: true,
+            workspaces: vec![
+                WorkspaceRecord {
+                    name: String::new(),
+                    tabs: vec![tab("https://a.com", true), tab("rune://newtab", false)],
+                    selected: Some(1),
                 },
-                TabRecord {
-                    url: "rune://newtab".into(),
-                    title: String::new(),
-                    pinned: false,
+                WorkspaceRecord {
+                    name: "Work".into(),
+                    tabs: vec![tab("https://w.com", false)],
+                    selected: Some(0),
                 },
             ],
-            selected: Some(1),
+            current: 1,
         }
+    }
+
+    #[test]
+    fn a_version_one_session_moves_into_a_workspace() {
+        let path = temp_db("v1");
+        {
+            let conn = Connection::open(&path).expect("open raw");
+            conn.execute_batch(MIGRATIONS[0]).expect("v1 schema");
+            conn.pragma_update(None, "user_version", 1i64)
+                .expect("version");
+            conn.execute(
+                "INSERT INTO tabs (position, url, title, pinned, selected) VALUES (0, 'https://old.com', 'Old', 0, 1)",
+                [],
+            )
+            .expect("v1 row");
+        }
+        let conn = open(&path).expect("migrate");
+        let loaded = load_session(&conn).expect("load");
+        assert_eq!(loaded.workspaces.len(), 1);
+        assert_eq!(loaded.current, 0);
+        assert_eq!(loaded.workspaces[0].tabs[0].url, "https://old.com");
+        assert_eq!(loaded.workspaces[0].selected, Some(0));
     }
 
     #[test]

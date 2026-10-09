@@ -1,4 +1,5 @@
-//! The saved shape of a window: which tabs, in what order, which selected.
+//! The saved shape of a window: its workspaces, their tabs in order, and
+//! what was selected.
 
 /// One tab as saved. Only what is needed to bring it back; page state and
 /// engine data are not part of it.
@@ -10,8 +11,17 @@ pub struct TabRecord {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Session {
+pub struct WorkspaceRecord {
+    /// Empty for an unnamed workspace; the UI labels it.
+    pub name: String,
     pub tabs: Vec<TabRecord>,
     /// Index into `tabs`.
     pub selected: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Session {
+    pub workspaces: Vec<WorkspaceRecord>,
+    /// Index into `workspaces`.
+    pub current: usize,
 }

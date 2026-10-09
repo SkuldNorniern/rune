@@ -1,0 +1,666 @@
+mod workspaces;
+
+use crate::browser::navigation::{DEFAULT_SEARCH, is_internal, resolve_input};
+use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
+use crate::browser::{LoadState, ProfileId, Tab, TabId, WorkspaceId};
+use crate::engine::{Engine, EngineCommand, EngineEvent};
+
+/// How many closed tabs can be reopened.
+const RECENTLY_CLOSED: usize = 25;
+
+/// Everything the UI can ask for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    OpenTab {
+        input: Option<String>,
+    },
+    CloseTab(TabId),
+    SelectTab(TabId),
+    /// Omnibox input: a URL, a host name or search terms.
+    Navigate {
+        tab: TabId,
+        input: String,
+    },
+    Back(TabId),
+    Forward(TabId),
+    Reload(TabId),
+    Stop(TabId),
+    ReopenClosedTab,
+    /// Moves a tab within its workspace; `index` counts that workspace's tabs.
+    MoveTab {
+        tab: TabId,
+        index: usize,
+    },
+    SetPinned {
+        tab: TabId,
+        pinned: bool,
+    },
+    /// Opens a new workspace with a new tab and switches to it.
+    CreateWorkspace {
+        name: String,
+    },
+    SwitchWorkspace(WorkspaceId),
+    RenameWorkspace {
+        workspace: WorkspaceId,
+        name: String,
+    },
+    /// Removes a workspace. Its tabs are closed, or kept by moving them to
+    /// the neighbouring workspace. The last workspace cannot be removed.
+    DeleteWorkspace {
+        workspace: WorkspaceId,
+        close_tabs: bool,
+    },
+    /// Moves a tab to another workspace of the same profile. The page stays
+    /// loaded.
+    MoveTabToWorkspace {
+        tab: TabId,
+        workspace: WorkspaceId,
+    },
+    /// The page area moved or changed size, in logical pixels.
+    ResizeViewport(Viewport),
+    /// Browser chrome wants the keyboard: take it from the page.
+    ReleaseFocus,
+}
+
+/// Where the page area is, in logical pixels relative to the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Viewport {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Viewport {
+    fn resize(self, tab: TabId) -> EngineCommand {
+        EngineCommand::Resize {
+            tab,
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// Read-only view of one tab for drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabSnapshot {
+    pub id: TabId,
+    pub url: String,
+    pub title: String,
+    pub state: LoadState,
+    pub pinned: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+}
+
+impl TabSnapshot {
+    /// The title, or the URL while there is none.
+    pub fn label(&self) -> &str {
+        if self.title.is_empty() {
+            &self.url
+        } else {
+            &self.title
+        }
+    }
+}
+
+/// Read-only view of one workspace for drawing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkspaceSnapshot {
+    pub id: WorkspaceId,
+    /// Empty when unnamed.
+    pub name: String,
+    pub tab_count: usize,
+}
+
+/// Read-only view of the browser for drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Snapshot {
+    pub profile: ProfileId,
+    pub workspaces: Vec<WorkspaceSnapshot>,
+    pub workspace: WorkspaceId,
+    /// The current workspace's tabs, in order.
+    pub tabs: Vec<TabSnapshot>,
+    pub selected: Option<TabId>,
+}
+
+impl Snapshot {
+    pub fn selected_tab(&self) -> Option<&TabSnapshot> {
+        let id = self.selected?;
+        self.tabs.iter().find(|t| t.id == id)
+    }
+}
+
+struct Workspace {
+    id: WorkspaceId,
+    name: String,
+    /// The tab to show when this workspace is switched to.
+    selected: Option<TabId>,
+}
+
+/// The single owner of browser state. The UI sends [`Command`]s, engines
+/// send [`EngineEvent`]s; nothing else changes tabs.
+pub struct AppController {
+    engine: Box<dyn Engine>,
+    profile: ProfileId,
+    workspaces: Vec<Workspace>,
+    current: WorkspaceId,
+    /// Every tab of every workspace, each workspace's in its order.
+    tabs: Vec<Tab>,
+    /// The current workspace's selected tab.
+    selected: Option<TabId>,
+    closed: Vec<String>,
+    next_tab: u64,
+    next_workspace: u64,
+    next_generation: u64,
+    search_template: String,
+    viewport: Option<Viewport>,
+    /// Bumped on every visible change, so savers know when to save.
+    revision: u64,
+}
+
+impl AppController {
+    /// Starts with one profile, one workspace and one new-tab page.
+    pub fn new(engine: Box<dyn Engine>) -> Self {
+        Self::restore(engine, Session::default())
+    }
+
+    /// Brings back a saved session. Tabs come back unloaded; only the
+    /// current workspace's selected tab loads now, the rest when selected.
+    pub fn restore(engine: Box<dyn Engine>, session: Session) -> Self {
+        let mut controller = Self {
+            engine,
+            profile: crate::browser::DEFAULT_PROFILE,
+            workspaces: Vec::new(),
+            current: WorkspaceId::new(0),
+            tabs: Vec::new(),
+            selected: None,
+            closed: Vec::new(),
+            next_tab: 1,
+            next_workspace: 1,
+            next_generation: 1,
+            search_template: DEFAULT_SEARCH.to_string(),
+            viewport: None,
+            revision: 0,
+        };
+        for record in &session.workspaces {
+            let workspace = controller.add_workspace(&record.name);
+            let first = controller.tabs.len();
+            for tab in &record.tabs {
+                let id = controller.next_tab_id();
+                controller.tabs.push(Tab::restored(
+                    id, workspace, &tab.url, &tab.title, tab.pinned,
+                ));
+            }
+            let selected = record
+                .selected
+                .and_then(|i| controller.tabs.get(first + i))
+                .or(controller.tabs.get(first))
+                .filter(|t| t.workspace() == workspace)
+                .map(Tab::id);
+            if let Some(ws) = controller.workspace_mut(workspace) {
+                ws.selected = selected;
+            }
+        }
+        if controller.workspaces.is_empty() {
+            controller.add_workspace("");
+        }
+        let current = session
+            .workspaces
+            .get(session.current)
+            .and(controller.workspaces.get(session.current))
+            .or(controller.workspaces.first())
+            .map(|w| w.id);
+        if let Some(current) = current {
+            controller.enter_workspace(current);
+        }
+        controller
+    }
+
+    /// Changes whenever something visible changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The window as it should be saved.
+    pub fn session(&self) -> Session {
+        let workspaces = self
+            .workspaces
+            .iter()
+            .map(|ws| {
+                let tabs: Vec<&Tab> = self.tabs_in(ws.id).collect();
+                let selected = if ws.id == self.current {
+                    self.selected
+                } else {
+                    ws.selected
+                };
+                WorkspaceRecord {
+                    name: ws.name.clone(),
+                    selected: selected.and_then(|s| tabs.iter().position(|t| t.id() == s)),
+                    tabs: tabs
+                        .iter()
+                        .map(|t| TabRecord {
+                            url: t.url().to_string(),
+                            title: t.title().to_string(),
+                            pinned: t.is_pinned(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Session {
+            workspaces,
+            current: self.workspace_index(self.current).unwrap_or(0),
+        }
+    }
+
+    pub fn engine_name(&self) -> &'static str {
+        self.engine.name()
+    }
+
+    pub fn selected(&self) -> Option<TabId> {
+        self.selected
+    }
+
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            profile: self.profile,
+            workspaces: self
+                .workspaces
+                .iter()
+                .map(|ws| WorkspaceSnapshot {
+                    id: ws.id,
+                    name: ws.name.clone(),
+                    tab_count: self.tabs_in(ws.id).count(),
+                })
+                .collect(),
+            workspace: self.current,
+            tabs: self
+                .tabs_in(self.current)
+                .map(|t| TabSnapshot {
+                    id: t.id(),
+                    url: t.url().to_string(),
+                    title: t.title().to_string(),
+                    state: t.state().clone(),
+                    pinned: t.is_pinned(),
+                    can_go_back: t.can_go_back(),
+                    can_go_forward: t.can_go_forward(),
+                })
+                .collect(),
+            selected: self.selected,
+        }
+    }
+
+    /// Applies a UI command. Returns whether anything visible changed.
+    pub fn dispatch(&mut self, command: Command) -> bool {
+        let changed = self.apply(command);
+        self.revision += u64::from(changed);
+        changed
+    }
+
+    fn apply(&mut self, command: Command) -> bool {
+        match command {
+            Command::OpenTab { input } => {
+                let url = input.and_then(|i| resolve_input(&i, &self.search_template));
+                self.open_tab(url);
+                true
+            }
+            Command::CloseTab(tab) => self.close_tab(tab),
+            Command::SelectTab(tab) => self.select(tab),
+            Command::Navigate { tab, input } => {
+                match resolve_input(&input, &self.search_template) {
+                    Some(url) => self.navigate(tab, &url, true),
+                    None => false,
+                }
+            }
+            Command::Back(tab) => self.step(tab, false),
+            Command::Forward(tab) => self.step(tab, true),
+            Command::Reload(tab) => match self.tab(tab).map(|t| t.url().to_string()) {
+                Some(url) => self.navigate(tab, &url, false),
+                None => false,
+            },
+            Command::Stop(tab) => self.stop(tab),
+            Command::ReopenClosedTab => match self.closed.pop() {
+                Some(url) => {
+                    self.open_tab(Some(url));
+                    true
+                }
+                None => false,
+            },
+            Command::MoveTab { tab, index } => self.move_tab(tab, index),
+            Command::SetPinned { tab, pinned } => self.set_pinned(tab, pinned),
+            Command::CreateWorkspace { name } => {
+                self.create_workspace(&name);
+                true
+            }
+            Command::SwitchWorkspace(workspace) => self.switch_workspace(workspace),
+            Command::RenameWorkspace { workspace, name } => self.rename_workspace(workspace, name),
+            Command::DeleteWorkspace {
+                workspace,
+                close_tabs,
+            } => self.delete_workspace(workspace, close_tabs),
+            Command::MoveTabToWorkspace { tab, workspace } => {
+                self.move_tab_to_workspace(tab, workspace)
+            }
+            Command::ReleaseFocus => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::ReleaseFocus { tab });
+                }
+                false
+            }
+            Command::ResizeViewport(viewport) => {
+                self.viewport = Some(viewport);
+                let views: Vec<TabId> = self
+                    .tabs
+                    .iter()
+                    .filter(|t| t.has_view())
+                    .map(Tab::id)
+                    .collect();
+                for tab in views {
+                    self.engine.handle(viewport.resize(tab));
+                }
+                false
+            }
+        }
+    }
+
+    /// Applies an engine event. Events for closed tabs or superseded
+    /// navigations are dropped. Returns whether anything visible changed.
+    pub fn handle_event(&mut self, event: EngineEvent) -> bool {
+        let changed = self.apply_event(event);
+        self.revision += u64::from(changed);
+        changed
+    }
+
+    fn apply_event(&mut self, event: EngineEvent) -> bool {
+        if let EngineEvent::OpenTabRequested { tab, url } = &event {
+            // Only web pages may be opened this way, and only by a live tab.
+            let web = url.starts_with("https://") || url.starts_with("http://");
+            if !web || self.tab(*tab).is_none() {
+                log::debug!(target: "controller", "refused new tab request: {:?}", event);
+                return false;
+            }
+            self.open_tab(Some(url.clone()));
+            return true;
+        }
+        let selected = self.selected;
+        let Some(tab) = self.tab_mut(event.tab()) else {
+            log::debug!(target: "controller", "dropped event for closed tab: {:?}", event);
+            return false;
+        };
+        if let Some(generation) = event.generation()
+            && generation != tab.generation()
+        {
+            log::debug!(target: "controller", "dropped stale event: {:?}", event);
+            return false;
+        }
+        match event {
+            EngineEvent::NavigationStarted { .. } => tab.set_state(LoadState::Loading),
+            EngineEvent::NavigationCommitted { url, .. } => tab.commit(&url),
+            EngineEvent::TitleChanged { title, .. } => tab.set_title(&title),
+            EngineEvent::NavigationFinished { .. } => tab.set_state(LoadState::Ready),
+            EngineEvent::LoadFailed { message, .. } => tab.set_state(LoadState::Failed(message)),
+            EngineEvent::ViewCrashed { .. } => {
+                tab.set_state(LoadState::Crashed);
+                tab.set_has_view(false);
+            }
+            EngineEvent::FrameReady { tab: id } => return Some(id) == selected,
+            // Window concerns, handled before events reach the controller.
+            EngineEvent::OpenTabRequested { .. } | EngineEvent::Shortcut { .. } => return false,
+        }
+        true
+    }
+
+    fn tab(&self, id: TabId) -> Option<&Tab> {
+        self.tabs.iter().find(|t| t.id() == id)
+    }
+
+    fn tab_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|t| t.id() == id)
+    }
+
+    fn tabs_in(&self, workspace: WorkspaceId) -> impl Iterator<Item = &Tab> {
+        self.tabs.iter().filter(move |t| t.workspace() == workspace)
+    }
+
+    fn next_tab_id(&mut self) -> TabId {
+        let id = TabId::new(self.next_tab);
+        self.next_tab += 1;
+        id
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        let generation = self.next_generation;
+        self.next_generation += 1;
+        generation
+    }
+
+    fn hide(&mut self, tab: TabId) {
+        if self.tab(tab).is_some_and(Tab::has_view) {
+            self.engine.handle(EngineCommand::SetVisible {
+                tab,
+                visible: false,
+            });
+        }
+    }
+
+    /// Opens a tab in the current workspace, after the selected one.
+    fn open_tab(&mut self, url: Option<String>) {
+        let id = self.next_tab_id();
+        let after = self
+            .selected
+            .and_then(|s| self.tabs.iter().position(|t| t.id() == s))
+            .or_else(|| {
+                self.tabs
+                    .iter()
+                    .rposition(|t| t.workspace() == self.current)
+            });
+        let index = after.map_or(self.tabs.len(), |i| i + 1);
+        self.tabs.insert(index, Tab::new(id, self.current));
+        self.select(id);
+        if let Some(url) = url {
+            self.navigate(id, &url, true);
+        }
+    }
+
+    /// Takes a tab out of the tab list, closing its view. Selection and an
+    /// emptied workspace are the caller's to sort out.
+    fn remove_tab(&mut self, id: TabId) -> Option<Tab> {
+        let index = self.tabs.iter().position(|t| t.id() == id)?;
+        let tab = self.tabs.remove(index);
+        if tab.has_view() {
+            self.engine.handle(EngineCommand::CloseView { tab: id });
+        }
+        if !tab.is_internal() {
+            if self.closed.len() == RECENTLY_CLOSED {
+                self.closed.remove(0);
+            }
+            self.closed.push(tab.url().to_string());
+        }
+        Some(tab)
+    }
+
+    /// The tab next to `id` in its workspace, preferring the one after.
+    fn neighbour(&self, id: TabId) -> Option<TabId> {
+        let workspace = self.tab(id)?.workspace();
+        let ids: Vec<TabId> = self.tabs_in(workspace).map(Tab::id).collect();
+        let at = ids.iter().position(|t| *t == id)?;
+        ids.get(at + 1)
+            .or_else(|| at.checked_sub(1).and_then(|i| ids.get(i)))
+            .copied()
+    }
+
+    fn close_tab(&mut self, id: TabId) -> bool {
+        let Some(workspace) = self.tab(id).map(Tab::workspace) else {
+            return false;
+        };
+        let next = self.neighbour(id);
+        if self.selected == Some(id) {
+            self.selected = None;
+        }
+        if let Some(ws) = self.workspace_mut(workspace)
+            && ws.selected == Some(id)
+        {
+            ws.selected = next;
+        }
+        self.remove_tab(id);
+        if workspace == self.current {
+            match next {
+                Some(next) if self.selected.is_none() => {
+                    self.select(next);
+                }
+                // A window always has a tab to show.
+                None => self.open_tab(None),
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Selects a tab of the current workspace.
+    fn select(&mut self, id: TabId) -> bool {
+        if self.selected == Some(id) || self.tab(id).is_none_or(|t| t.workspace() != self.current) {
+            return false;
+        }
+        if let Some(old) = self.selected {
+            self.hide(old);
+        }
+        self.selected = Some(id);
+        let unloaded = self
+            .tab(id)
+            .filter(|t| *t.state() == LoadState::Unloaded)
+            .map(|t| t.url().to_string());
+        if let Some(url) = unloaded {
+            self.navigate(id, &url, false);
+        } else if self.tab(id).is_some_and(Tab::has_view) {
+            self.engine.handle(EngineCommand::SetVisible {
+                tab: id,
+                visible: true,
+            });
+        }
+        true
+    }
+
+    fn navigate(&mut self, id: TabId, url: &str, record: bool) -> bool {
+        let generation = self.next_generation();
+        let visible = self.selected == Some(id);
+        let viewport = self.viewport;
+        let Some(tab) = self.tab_mut(id) else {
+            return false;
+        };
+        tab.begin(url, generation, record);
+        if is_internal(url) {
+            if tab.has_view() {
+                self.engine.handle(EngineCommand::SetVisible {
+                    tab: id,
+                    visible: false,
+                });
+            }
+            return true;
+        }
+        if !tab.has_view() {
+            tab.set_has_view(true);
+            self.engine.handle(EngineCommand::CreateView { tab: id });
+            if let Some(viewport) = viewport {
+                self.engine.handle(viewport.resize(id));
+            }
+        }
+        if visible {
+            self.engine.handle(EngineCommand::SetVisible {
+                tab: id,
+                visible: true,
+            });
+        }
+        self.engine.handle(EngineCommand::Navigate {
+            tab: id,
+            generation,
+            url: url.to_string(),
+        });
+        true
+    }
+
+    fn step(&mut self, id: TabId, forward: bool) -> bool {
+        match self.tab_mut(id).and_then(|t| t.step(forward)) {
+            Some(url) => self.navigate(id, &url, false),
+            None => false,
+        }
+    }
+
+    fn stop(&mut self, id: TabId) -> bool {
+        let generation = self.next_generation();
+        let Some(tab) = self.tab_mut(id) else {
+            return false;
+        };
+        if !tab.is_loading() {
+            return false;
+        }
+        tab.invalidate(generation);
+        tab.set_state(LoadState::Ready);
+        self.engine.handle(EngineCommand::Stop {
+            tab: id,
+            generation,
+        });
+        true
+    }
+
+    /// Moves `id` to position `index` among its workspace's tabs.
+    fn move_tab(&mut self, id: TabId, index: usize) -> bool {
+        let Some(workspace) = self.tab(id).map(Tab::workspace) else {
+            return false;
+        };
+        let ids: Vec<TabId> = self.tabs_in(workspace).map(Tab::id).collect();
+        let Some(from) = ids.iter().position(|t| *t == id) else {
+            return false;
+        };
+        let to = index.min(ids.len() - 1);
+        if from == to {
+            return false;
+        }
+        let Some(at) = self.tabs.iter().position(|t| t.id() == id) else {
+            return false;
+        };
+        let tab = self.tabs.remove(at);
+        let target = ids[to];
+        let Some(target_at) = self.tabs.iter().position(|t| t.id() == target) else {
+            self.tabs.insert(at, tab);
+            return false;
+        };
+        let insert_at = if to > from { target_at + 1 } else { target_at };
+        self.tabs.insert(insert_at, tab);
+        true
+    }
+
+    /// Pinned tabs lead their workspace's list.
+    fn set_pinned(&mut self, id: TabId, pinned: bool) -> bool {
+        let Some(tab) = self.tab_mut(id) else {
+            return false;
+        };
+        if tab.is_pinned() == pinned {
+            return false;
+        }
+        tab.set_pinned(true);
+        let workspace = tab.workspace();
+        // Counted as pinned for now, `id` goes last in the pinned group:
+        // after the others when pinning, before the unpinned when not.
+        let pinned_count = self.tabs_in(workspace).filter(|t| t.is_pinned()).count();
+        self.move_tab(id, pinned_count - 1);
+        if let Some(tab) = self.tab_mut(id) {
+            tab.set_pinned(pinned);
+        }
+        true
+    }
+}
+
+impl Default for AppController {
+    fn default() -> Self {
+        Self::new(Box::new(crate::engine::fake::FakeEngine::default()))
+    }
+}
+
+#[cfg(test)]
+mod tests;

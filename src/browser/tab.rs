@@ -1,5 +1,5 @@
-use super::TabId;
 use super::navigation::{NEW_TAB_URL, is_internal};
+use super::{TabId, WorkspaceId};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LoadState {
@@ -18,6 +18,7 @@ pub enum LoadState {
 #[derive(Clone, Debug)]
 pub struct Tab {
     id: TabId,
+    workspace: WorkspaceId,
     url: String,
     title: String,
     state: LoadState,
@@ -31,9 +32,10 @@ pub struct Tab {
 }
 
 impl Tab {
-    pub(crate) fn new(id: TabId) -> Self {
+    pub(crate) fn new(id: TabId, workspace: WorkspaceId) -> Self {
         Self {
             id,
+            workspace,
             url: NEW_TAB_URL.to_string(),
             title: String::new(),
             state: LoadState::Internal,
@@ -46,7 +48,13 @@ impl Tab {
     }
 
     /// A tab from a saved session: its page is remembered but not loaded.
-    pub(crate) fn restored(id: TabId, url: &str, title: &str, pinned: bool) -> Self {
+    pub(crate) fn restored(
+        id: TabId,
+        workspace: WorkspaceId,
+        url: &str,
+        title: &str,
+        pinned: bool,
+    ) -> Self {
         let state = if is_internal(url) {
             LoadState::Internal
         } else {
@@ -54,6 +62,7 @@ impl Tab {
         };
         Self {
             id,
+            workspace,
             url: url.to_string(),
             title: title.to_string(),
             state,
@@ -67,6 +76,14 @@ impl Tab {
 
     pub fn id(&self) -> TabId {
         self.id
+    }
+
+    pub fn workspace(&self) -> WorkspaceId {
+        self.workspace
+    }
+
+    pub(crate) fn set_workspace(&mut self, workspace: WorkspaceId) {
+        self.workspace = workspace;
     }
 
     pub fn url(&self) -> &str {
