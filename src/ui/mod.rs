@@ -40,6 +40,10 @@ pub struct Shell {
     editing: bool,
     /// The first key typed replaces the whole omnibox text.
     replace_on_type: bool,
+    /// Text the input method is composing in the omnibox, not yet typed.
+    preedit: String,
+    /// Where the omnibox caret was last drawn, for the input method.
+    ime_area: Option<aurea::render::Rect>,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
@@ -146,10 +150,12 @@ impl Shell {
             .unwrap_or_default();
         self.editing = true;
         self.replace_on_type = true;
+        self.preedit.clear();
     }
 
     fn submit_omnibox(&mut self) -> bool {
         self.editing = false;
+        self.preedit.clear();
         let input = std::mem::take(&mut self.omnibox);
         match self.selected() {
             Some(tab) => {
@@ -290,6 +296,13 @@ impl Shell {
     /// Typing in the omnibox. `None` lets the event fall through.
     fn omnibox_event(&mut self, event: &WindowEvent) -> Option<bool> {
         match event {
+            WindowEvent::ImePreedit { text, .. } => {
+                if !text.is_empty() && std::mem::take(&mut self.replace_on_type) {
+                    self.omnibox.clear();
+                }
+                self.preedit.clone_from(text);
+                Some(true)
+            }
             WindowEvent::TextInput { text } => {
                 if std::mem::take(&mut self.replace_on_type) {
                     self.omnibox.clear();
@@ -308,6 +321,7 @@ impl Shell {
                     KeyCode::Escape => {
                         self.editing = false;
                         self.omnibox.clear();
+                        self.preedit.clear();
                         Some(true)
                     }
                     KeyCode::Backspace => {
@@ -382,6 +396,8 @@ where
         omnibox: String::new(),
         editing: true,
         replace_on_type: false,
+        preedit: String::new(),
+        ime_area: None,
         mouse: (0.0, 0.0),
         size: (WIDTH as f32, HEIGHT as f32),
         page: Area::default(),
@@ -409,6 +425,8 @@ where
     // busy inside an engine call; those re-entrant calls back off instead
     // of borrowing twice.
     let drawn = Rc::clone(&shell);
+    let ime_window = Rc::clone(&window);
+    let mut ime_sent = None;
     canvas.set_draw_callback(move |ctx| {
         let Ok(mut s) = drawn.try_borrow_mut() else {
             request_canvas_redraw(id);
@@ -417,6 +435,13 @@ where
         s.drain_events();
         s.persist();
         let result = view::draw(ctx, &mut s);
+        // Keep the input method's candidate window at the omnibox caret.
+        if let Some(area) = s.ime_area
+            && ime_sent != Some(area)
+        {
+            ime_sent = Some(area);
+            let _ = ime_window.set_ime_cursor_area(area);
+        }
         if let Err(e) = &result {
             log::error!(target: "ui", "draw: {}", e);
         }

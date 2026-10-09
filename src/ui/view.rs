@@ -1,7 +1,7 @@
 //! Window layout, hit testing and drawing.
 
 use aurea::AureaResult;
-use aurea::render::{DrawingContext, Font, FontWeight};
+use aurea::render::{DrawingContext, Font, FontWeight, Rect};
 
 use super::Shell;
 use super::draw::{self, Area, color};
@@ -111,7 +111,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let hovered = hit_test(size, &snapshot, shell.mouse);
 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
-    toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
+    shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     page(ctx, l.page, &snapshot, shell)
 }
 
@@ -205,7 +205,7 @@ fn toolbar(
     shell: &Shell,
     hovered: Option<Hit>,
     ui: &Font,
-) -> AureaResult<()> {
+) -> AureaResult<Option<Rect>> {
     let bar = Area::new(l.page.x, 0.0, l.page.w, TOOLBAR);
     draw::fill(ctx, bar, color::TOOLBAR)?;
     draw::fill(
@@ -254,24 +254,60 @@ fn toolbar(
         draw::outline(ctx, field, 1.0, color::BORDER)?;
     }
     let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
-    let shown = if shell.editing {
-        format!("{}|", shell.omnibox)
-    } else {
-        tab.filter(|t| t.state != LoadState::Internal)
-            .map(|t| t.url.clone())
-            .unwrap_or_default()
-    };
+    if shell.editing {
+        return omnibox_editing(ctx, field, inner, shell, ui).map(Some);
+    }
+    let shown = tab
+        .filter(|t| t.state != LoadState::Internal)
+        .map(|t| t.url.clone())
+        .unwrap_or_default();
     if shown.is_empty() {
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        return draw::label(ctx, hint, inner, ui, color::FAINT);
+        draw::label(ctx, hint, inner, ui, color::FAINT)?;
+    } else {
+        draw::label(ctx, &shown, inner, ui, color::TEXT)?;
     }
-    let selected_all = shell.editing && shell.replace_on_type && !shell.omnibox.is_empty();
+    Ok(None)
+}
+
+/// The omnibox while typing: text, the input method's composition
+/// underlined after it, and the caret. Returns the caret area.
+fn omnibox_editing(
+    ctx: &mut dyn DrawingContext,
+    field: Area,
+    inner: Area,
+    shell: &Shell,
+    ui: &Font,
+) -> AureaResult<Rect> {
+    let typed_w = ctx.measure_text(&shell.omnibox, ui)?.width;
+    let composing_w = ctx.measure_text(&shell.preedit, ui)?.width;
+    let line = Area::new(inner.x, field.y + 7.0, inner.w, field.h - 14.0);
+
+    let selected_all = shell.replace_on_type && !shell.omnibox.is_empty();
     if selected_all {
-        let w = ctx.measure_text(&shell.omnibox, ui)?.width.min(inner.w);
-        let band = Area::new(inner.x - 2.0, field.y + 7.0, w + 4.0, field.h - 14.0);
+        let band = Area::new(inner.x - 2.0, line.y, typed_w.min(inner.w) + 4.0, line.h);
         draw::fill(ctx, band, aurea::render::Color::rgb(200, 218, 250))?;
     }
-    draw::label(ctx, &shown, inner, ui, color::TEXT)
+    if shell.omnibox.is_empty() && shell.preedit.is_empty() {
+        let hint = shell.lang.text(Text::OmniboxPlaceholder);
+        draw::label(ctx, hint, inner, ui, color::FAINT)?;
+    } else {
+        let text = format!("{}{}", shell.omnibox, shell.preedit);
+        draw::label(ctx, &text, inner, ui, color::TEXT)?;
+    }
+    if !shell.preedit.is_empty() {
+        let x = inner.x + typed_w;
+        let underline = Area::new(
+            x,
+            line.bottom() - 2.0,
+            composing_w.min(inner.right() - x),
+            2.0,
+        );
+        draw::fill(ctx, underline, color::TEXT)?;
+    }
+    let caret_x = (inner.x + typed_w + composing_w).min(inner.right());
+    draw::fill(ctx, Area::new(caret_x, line.y, 1.0, line.h), color::TEXT)?;
+    Ok(Rect::new(caret_x, line.y, 1.0, line.h))
 }
 
 fn button(
