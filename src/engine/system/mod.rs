@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::rc::Rc;
 
 use aurea::Window;
@@ -36,10 +37,15 @@ impl SystemEngine {
     /// folder; with no profile (a private window) nothing is kept.
     pub fn new(window: Rc<Window>, sink: EventSink, profile: Option<ProfileId>) -> Self {
         let dir = profile.map(|p| crate::paths::engine_dir(p, "system"));
+        Self::with_data_dir(window, sink, dir)
+    }
+
+    /// Site data in `dir`; `None` keeps nothing.
+    pub fn with_data_dir(window: Rc<Window>, sink: EventSink, dir: Option<PathBuf>) -> Self {
         Self {
             window,
             sink,
-            private: profile.is_none(),
+            private: dir.is_none(),
             context: WebContext::new(dir),
             views: HashMap::new(),
             bounds: rect(0, 0, 1, 1),
@@ -190,3 +196,6 @@ impl Engine for SystemEngine {
         }
     }
 }
+
+#[cfg(test)]
+mod isolation_tests;
