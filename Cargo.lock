@@ -40,7 +40,6 @@ dependencies = [
 [[package]]
 name = "aurea"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=f21fd8f7312477a4777c363729659b4b054d549a#f21fd8f7312477a4777c363729659b4b054d549a"
 dependencies = [
  "aurea-animation",
  "aurea-ffi",
@@ -56,12 +55,10 @@ dependencies = [
 [[package]]
 name = "aurea-animation"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=f21fd8f7312477a4777c363729659b4b054d549a#f21fd8f7312477a4777c363729659b4b054d549a"
 
 [[package]]
 name = "aurea-ffi"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=f21fd8f7312477a4777c363729659b4b054d549a#f21fd8f7312477a4777c363729659b4b054d549a"
 dependencies = [
  "cc",
  "pkg-config",
@@ -70,12 +67,10 @@ dependencies = [
 [[package]]
 name = "aurea-foundation"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=f21fd8f7312477a4777c363729659b4b054d549a#f21fd8f7312477a4777c363729659b4b054d549a"
 
 [[package]]
 name = "aurea-render"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=f21fd8f7312477a4777c363729659b4b054d549a#f21fd8f7312477a4777c363729659b4b054d549a"
 dependencies = [
  "aurea-foundation",
  "dwrote",
@@ -88,7 +83,6 @@ dependencies = [
 [[package]]
 name = "aurea-runtime"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=f21fd8f7312477a4777c363729659b4b054d549a#f21fd8f7312477a4777c363729659b4b054d549a"
 dependencies = [
  "aurea-foundation",
  "log",
