@@ -75,6 +75,7 @@ impl SystemEngine {
         let (title_sink, title_generation) = (self.sink.clone(), Rc::clone(&generation));
         let popup_sink = self.sink.clone();
         let (start_sink, finish_sink) = (self.sink.clone(), self.sink.clone());
+        let (icon_sink, icon_generation) = (self.sink.clone(), Rc::clone(&generation));
         let bounds = self.bounds;
         let window = Rc::clone(&self.window);
         let built = WebViewBuilder::new_with_web_context(self.context(profile))
@@ -117,6 +118,16 @@ impl SystemEngine {
             })
             // The engine picks a free name in the user's download folder;
             // Rune lists the file instead of the engine's own panel.
+            .with_initialization_script_for_main_only(favicon::SCRIPT, true)
+            .with_ipc_handler(move |request| {
+                if let Some(icon) = favicon::parse(request.body()) {
+                    icon_sink.post(EngineEvent::FaviconChanged {
+                        tab,
+                        generation: icon_generation.get(),
+                        icon,
+                    });
+                }
+            })
             .with_download_started_handler(move |url, path| {
                 start_sink.post(EngineEvent::DownloadStarted {
                     tab,
@@ -241,5 +252,6 @@ impl Engine for SystemEngine {
     }
 }
 
+mod favicon;
 #[cfg(test)]
 mod isolation_tests;
