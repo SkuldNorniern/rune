@@ -40,6 +40,7 @@ dependencies = [
 [[package]]
 name = "aurea"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=68f799a567320f4310633284a8689dd7310ac4b2#68f799a567320f4310633284a8689dd7310ac4b2"
 dependencies = [
  "aurea-animation",
  "aurea-ffi",
@@ -55,10 +56,12 @@ dependencies = [
 [[package]]
 name = "aurea-animation"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=68f799a567320f4310633284a8689dd7310ac4b2#68f799a567320f4310633284a8689dd7310ac4b2"
 
 [[package]]
 name = "aurea-ffi"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=68f799a567320f4310633284a8689dd7310ac4b2#68f799a567320f4310633284a8689dd7310ac4b2"
 dependencies = [
  "cc",
  "pkg-config",
@@ -67,10 +70,12 @@ dependencies = [
 [[package]]
 name = "aurea-foundation"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=68f799a567320f4310633284a8689dd7310ac4b2#68f799a567320f4310633284a8689dd7310ac4b2"
 
 [[package]]
 name = "aurea-render"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=68f799a567320f4310633284a8689dd7310ac4b2#68f799a567320f4310633284a8689dd7310ac4b2"
 dependencies = [
  "aurea-foundation",
  "dwrote",
@@ -83,6 +88,7 @@ dependencies = [
 [[package]]
 name = "aurea-runtime"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=68f799a567320f4310633284a8689dd7310ac4b2#68f799a567320f4310633284a8689dd7310ac4b2"
 dependencies = [
  "aurea-foundation",
  "log",
@@ -220,6 +226,7 @@ dependencies = [
 [[package]]
 name = "celeris"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/celeris?rev=49304af41428796f182937447bd820537d9cd784#49304af41428796f182937447bd820537d9cd784"
 dependencies = [
  "flate2",
  "liora",
@@ -1315,6 +1322,7 @@ dependencies = [
 [[package]]
 name = "liora"
 version = "0.1.0"
+source = "git+https://github.com/SkuldNorniern/liora?rev=075a6d0e2f4acd687bf0772e251fd761d1f690dc#075a6d0e2f4acd687bf0772e251fd761d1f690dc"
 dependencies = [
  "inksac",
  "lamina",
