@@ -23,6 +23,11 @@ pub fn data_dir() -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from(".")).join("Rune")
 }
 
+/// Which profiles exist.
+pub fn registry_db() -> PathBuf {
+    data_dir().join("registry.sqlite")
+}
+
 /// One profile's own folder.
 pub fn profile_dir(profile: ProfileId) -> PathBuf {
     data_dir().join("profiles").join(profile.get().to_string())
