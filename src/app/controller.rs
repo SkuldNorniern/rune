@@ -31,11 +31,29 @@ pub enum Command {
         tab: TabId,
         pinned: bool,
     },
-    /// The page area changed size, in physical pixels.
-    ResizeViewport {
-        width: u32,
-        height: u32,
-    },
+    /// The page area moved or changed size, in logical pixels.
+    ResizeViewport(Viewport),
+}
+
+/// Where the page area is, in logical pixels relative to the window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Viewport {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Viewport {
+    fn resize(self, tab: TabId) -> EngineCommand {
+        EngineCommand::Resize {
+            tab,
+            x: self.x,
+            y: self.y,
+            width: self.width,
+            height: self.height,
+        }
+    }
 }
 
 /// Read-only view of one tab for drawing.
@@ -89,7 +107,7 @@ pub struct AppController {
     next_tab: u64,
     next_generation: u64,
     search_template: String,
-    viewport: Option<(u32, u32)>,
+    viewport: Option<Viewport>,
 }
 
 impl AppController {
@@ -178,8 +196,8 @@ impl AppController {
                 }
                 _ => false,
             },
-            Command::ResizeViewport { width, height } => {
-                self.viewport = Some((width, height));
+            Command::ResizeViewport(viewport) => {
+                self.viewport = Some(viewport);
                 let views: Vec<TabId> = self
                     .tabs
                     .iter()
@@ -187,8 +205,7 @@ impl AppController {
                     .map(Tab::id)
                     .collect();
                 for tab in views {
-                    self.engine
-                        .handle(EngineCommand::Resize { tab, width, height });
+                    self.engine.handle(viewport.resize(tab));
                 }
                 false
             }
@@ -198,6 +215,16 @@ impl AppController {
     /// Applies an engine event. Events for closed tabs or superseded
     /// navigations are dropped. Returns whether anything visible changed.
     pub fn handle_event(&mut self, event: EngineEvent) -> bool {
+        if let EngineEvent::OpenTabRequested { tab, url } = &event {
+            // Only web pages may be opened this way, and only by a live tab.
+            let web = url.starts_with("https://") || url.starts_with("http://");
+            if !web || self.tab(*tab).is_none() {
+                log::debug!(target: "controller", "refused new tab request: {:?}", event);
+                return false;
+            }
+            self.open_tab(Some(url.clone()));
+            return true;
+        }
         let selected = self.selected;
         let Some(tab) = self.tab_mut(event.tab()) else {
             log::debug!(target: "controller", "dropped event for closed tab: {:?}", event);
@@ -220,6 +247,7 @@ impl AppController {
                 tab.set_has_view(false);
             }
             EngineEvent::FrameReady { tab: id } => return Some(id) == selected,
+            EngineEvent::OpenTabRequested { .. } => return false,
         }
         true
     }
@@ -323,12 +351,8 @@ impl AppController {
         if !tab.has_view() {
             tab.set_has_view(true);
             self.engine.handle(EngineCommand::CreateView { tab: id });
-            if let Some((width, height)) = viewport {
-                self.engine.handle(EngineCommand::Resize {
-                    tab: id,
-                    width,
-                    height,
-                });
+            if let Some(viewport) = viewport {
+                self.engine.handle(viewport.resize(id));
             }
         }
         if visible {
@@ -608,6 +632,41 @@ mod tests {
         let order: Vec<TabId> = c.snapshot().tabs.iter().map(|t| t.id).collect();
         assert_eq!(order[0], first);
         assert_eq!(order[2], third_pos);
+    }
+
+    #[test]
+    fn pages_can_open_web_tabs_but_nothing_else() {
+        let (mut c, _log) = controller();
+        let opener = selected(&c);
+        let request = |url: &str| EngineEvent::OpenTabRequested {
+            tab: opener,
+            url: url.to_string(),
+        };
+        assert!(!c.handle_event(request("rune://newtab")));
+        assert!(!c.handle_event(request("javascript:alert(1)")));
+        assert!(c.handle_event(request("https://example.com/")));
+        assert_eq!(c.snapshot().tabs.len(), 2);
+        assert_eq!(
+            c.snapshot().selected_tab().map(|t| t.url.as_str()),
+            Some("https://example.com/")
+        );
+    }
+
+    #[test]
+    fn new_views_get_the_current_viewport() {
+        let (mut c, log) = controller();
+        let tab = selected(&c);
+        let viewport = Viewport {
+            x: 232,
+            y: 46,
+            width: 800,
+            height: 600,
+        };
+        c.dispatch(Command::ResizeViewport(viewport));
+        go(&mut c, "a.com");
+        let commands = log.take();
+        assert_eq!(commands[0], EngineCommand::CreateView { tab });
+        assert_eq!(commands[1], viewport.resize(tab));
     }
 
     #[test]

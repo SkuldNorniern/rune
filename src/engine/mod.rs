@@ -8,8 +8,9 @@
 pub mod celeris;
 pub mod fake;
 
-use std::sync::Arc;
-use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::collections::VecDeque;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::browser::TabId;
 
@@ -37,8 +38,11 @@ pub enum EngineCommand {
     Stop {
         tab: TabId,
     },
+    /// Where the page area is, in logical pixels relative to the window.
     Resize {
         tab: TabId,
+        x: i32,
+        y: i32,
         width: u32,
         height: u32,
     },
@@ -84,6 +88,12 @@ pub enum EngineEvent {
     FrameReady {
         tab: TabId,
     },
+    /// The page asked for a new window (`target=_blank`, `window.open`).
+    /// Rune opens it as a tab instead.
+    OpenTabRequested {
+        tab: TabId,
+        url: String,
+    },
 }
 
 impl EngineEvent {
@@ -95,7 +105,8 @@ impl EngineEvent {
             | Self::NavigationFinished { tab, .. }
             | Self::LoadFailed { tab, .. }
             | Self::ViewCrashed { tab }
-            | Self::FrameReady { tab } => *tab,
+            | Self::FrameReady { tab }
+            | Self::OpenTabRequested { tab, .. } => *tab,
         }
     }
 
@@ -107,7 +118,9 @@ impl EngineEvent {
             | Self::TitleChanged { generation, .. }
             | Self::NavigationFinished { generation, .. }
             | Self::LoadFailed { generation, .. } => Some(*generation),
-            Self::ViewCrashed { .. } | Self::FrameReady { .. } => None,
+            Self::ViewCrashed { .. } | Self::FrameReady { .. } | Self::OpenTabRequested { .. } => {
+                None
+            }
         }
     }
 }
@@ -124,21 +137,50 @@ pub trait Engine {
 }
 
 type Waker = Arc<dyn Fn() + Send + Sync>;
+type Overflow = Arc<Mutex<VecDeque<EngineEvent>>>;
 
 /// Where an engine sends its events. Cheap to clone and usable from any
-/// thread. The queue is bounded: a sender blocks when it is full, which
-/// pushes back on engine threads instead of growing without limit or
-/// dropping events. Never send from the UI thread into a full queue.
+/// thread. The queue is bounded: [`EventSink::send`] blocks when it is
+/// full, which pushes back on engine threads instead of growing without
+/// limit or dropping events. Engines calling from the UI thread use
+/// [`EventSink::post`], which never blocks.
 #[derive(Clone)]
 pub struct EventSink {
     tx: SyncSender<EngineEvent>,
+    overflow: Overflow,
     waker: Option<Waker>,
 }
 
 impl EventSink {
-    /// Returns false once the controller side is gone.
+    /// From an engine thread. Returns false once the controller side is gone.
     pub fn send(&self, event: EngineEvent) -> bool {
         let sent = self.tx.send(event).is_ok();
+        self.wake(sent)
+    }
+
+    /// From the UI thread, which drains the queue and so must never wait
+    /// on it. When the queue is full the event waits in an overflow list
+    /// that is drained after it, keeping this sender's order.
+    pub fn post(&self, event: EngineEvent) -> bool {
+        let mut overflow = lock(&self.overflow);
+        let sent = if overflow.is_empty() {
+            match self.tx.try_send(event) {
+                Ok(()) => true,
+                Err(TrySendError::Full(event)) => {
+                    overflow.push_back(event);
+                    true
+                }
+                Err(TrySendError::Disconnected(_)) => false,
+            }
+        } else {
+            overflow.push_back(event);
+            true
+        };
+        drop(overflow);
+        self.wake(sent)
+    }
+
+    fn wake(&self, sent: bool) -> bool {
         if sent && let Some(wake) = &self.waker {
             wake();
         }
@@ -146,11 +188,36 @@ impl EventSink {
     }
 }
 
+/// The receiving end, read on the UI thread.
+pub struct EventQueue {
+    rx: Receiver<EngineEvent>,
+    overflow: Overflow,
+}
+
+impl EventQueue {
+    pub fn try_recv(&self) -> Option<EngineEvent> {
+        self.rx
+            .try_recv()
+            .ok()
+            .or_else(|| lock(&self.overflow).pop_front())
+    }
+}
+
+fn lock(overflow: &Overflow) -> MutexGuard<'_, VecDeque<EngineEvent>> {
+    overflow.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A bounded event queue. `waker` runs after every send, from the sending
 /// thread, to get the UI to drain the queue.
-pub fn event_queue(capacity: usize, waker: Option<Waker>) -> (EventSink, Receiver<EngineEvent>) {
+pub fn event_queue(capacity: usize, waker: Option<Waker>) -> (EventSink, EventQueue) {
     let (tx, rx) = sync_channel(capacity);
-    (EventSink { tx, waker }, rx)
+    let overflow = Overflow::default();
+    let sink = EventSink {
+        tx,
+        overflow: Arc::clone(&overflow),
+        waker,
+    };
+    (sink, EventQueue { rx, overflow })
 }
 
 /// Stands in when the build has no web engine: every load fails with a
@@ -185,5 +252,23 @@ impl Engine for NoEngine {
                 message: "This build has no web engine.".to_string(),
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn post_never_blocks_and_keeps_order() {
+        let (sink, queue) = event_queue(2, None);
+        let tab = TabId::new(1);
+        for generation in 0..5 {
+            assert!(sink.post(EngineEvent::NavigationFinished { tab, generation }));
+        }
+        let got: Vec<u64> = std::iter::from_fn(|| queue.try_recv())
+            .filter_map(|e| e.generation())
+            .collect();
+        assert_eq!(got, [0, 1, 2, 3, 4]);
     }
 }

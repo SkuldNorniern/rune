@@ -11,15 +11,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
 
 use aurea::elements::{Orientation, Stack};
 use aurea::render::{Canvas, DrawingContext, RendererBackend, request_canvas_redraw};
 use aurea::{AureaResult, Container, KeyCode, MouseButton, Window, WindowEvent};
 
-use crate::app::{AppController, Command};
+use crate::app::{AppController, Command, Viewport};
 use crate::browser::TabId;
-use crate::engine::{Engine, EngineEvent, event_queue};
+use crate::engine::{Engine, EventQueue, event_queue};
 use draw::Area;
 use lang::Lang;
 use view::Hit;
@@ -32,7 +31,7 @@ const WHEEL_STEP: f32 = 48.0;
 /// Window state: the controller plus what only the UI cares about.
 pub struct Shell {
     controller: AppController,
-    events: Receiver<EngineEvent>,
+    events: EventQueue,
     #[cfg(feature = "celeris")]
     surfaces: Option<crate::engine::celeris::Surfaces>,
     lang: Lang,
@@ -44,13 +43,13 @@ pub struct Shell {
     size: (f32, f32),
     page: Area,
     scroll: HashMap<TabId, f32>,
-    viewport_sent: Option<(u32, u32)>,
+    viewport_sent: Option<Viewport>,
 }
 
 impl Shell {
     fn drain_events(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(event) = self.events.try_recv() {
+        while let Some(event) = self.events.try_recv() {
             changed |= self.controller.handle_event(event);
         }
         changed
@@ -67,13 +66,15 @@ impl Shell {
     /// Tells the engine the page size when it changes.
     fn sync_viewport(&mut self, page: Area) {
         self.page = page;
-        let size = (page.w.max(1.0) as u32, page.h.max(1.0) as u32);
-        if self.viewport_sent != Some(size) {
-            self.viewport_sent = Some(size);
-            self.command(Command::ResizeViewport {
-                width: size.0,
-                height: size.1,
-            });
+        let viewport = Viewport {
+            x: page.x as i32,
+            y: page.y as i32,
+            width: page.w.max(1.0) as u32,
+            height: page.h.max(1.0) as u32,
+        };
+        if self.viewport_sent != Some(viewport) {
+            self.viewport_sent = Some(viewport);
+            self.command(Command::ResizeViewport(viewport));
         }
     }
 

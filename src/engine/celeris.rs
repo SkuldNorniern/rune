@@ -176,7 +176,9 @@ impl Engine for CelerisEngine {
                 // The fetch keeps running; its result is dropped.
                 self.surfaces.lock().wanted.remove(&tab);
             }
-            EngineCommand::Resize { tab, width, height } => {
+            EngineCommand::Resize {
+                tab, width, height, ..
+            } => {
                 // Applies from the next load; Celeris cannot re-layout in place yet.
                 self.viewports.insert(tab, (width.max(1), height.max(1)));
             }
