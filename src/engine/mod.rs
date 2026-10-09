@@ -99,6 +99,12 @@ pub enum EngineEvent {
         tab: TabId,
         url: String,
     },
+    /// A browser shortcut pressed while the page had keyboard focus. The
+    /// engine kept it from the page; the window carries it out.
+    Shortcut {
+        tab: TabId,
+        shortcut: crate::browser::shortcuts::Shortcut,
+    },
 }
 
 impl EngineEvent {
@@ -111,7 +117,8 @@ impl EngineEvent {
             | Self::LoadFailed { tab, .. }
             | Self::ViewCrashed { tab }
             | Self::FrameReady { tab }
-            | Self::OpenTabRequested { tab, .. } => *tab,
+            | Self::OpenTabRequested { tab, .. }
+            | Self::Shortcut { tab, .. } => *tab,
         }
     }
 
@@ -123,9 +130,10 @@ impl EngineEvent {
             | Self::TitleChanged { generation, .. }
             | Self::NavigationFinished { generation, .. }
             | Self::LoadFailed { generation, .. } => Some(*generation),
-            Self::ViewCrashed { .. } | Self::FrameReady { .. } | Self::OpenTabRequested { .. } => {
-                None
-            }
+            Self::ViewCrashed { .. }
+            | Self::FrameReady { .. }
+            | Self::OpenTabRequested { .. }
+            | Self::Shortcut { .. } => None,
         }
     }
 }

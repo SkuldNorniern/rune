@@ -1,0 +1,90 @@
+//! Browser keyboard shortcuts, in one place so that keys typed into the
+//! window and keys an engine forwards from a focused page mean the same.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shortcut {
+    NewTab,
+    CloseTab,
+    ReopenClosedTab,
+    FocusOmnibox,
+    NextTab,
+    PreviousTab,
+    Reload,
+    Back,
+    Forward,
+}
+
+/// The keys shortcuts use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    T,
+    W,
+    L,
+    R,
+    Tab,
+    F5,
+    Left,
+    Right,
+}
+
+/// Held modifiers. `ctrl` is Command on macOS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mods {
+    pub ctrl: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
+    let Mods { ctrl, shift, alt } = mods;
+    match (key, ctrl, shift, alt) {
+        (Key::T, true, true, false) => Some(Shortcut::ReopenClosedTab),
+        (Key::T, true, false, false) => Some(Shortcut::NewTab),
+        (Key::W, true, false, false) => Some(Shortcut::CloseTab),
+        (Key::L, true, false, false) => Some(Shortcut::FocusOmnibox),
+        (Key::Tab, true, false, false) => Some(Shortcut::NextTab),
+        (Key::Tab, true, true, false) => Some(Shortcut::PreviousTab),
+        (Key::R, true, false, false) | (Key::F5, false, false, false) => Some(Shortcut::Reload),
+        (Key::Left, false, false, true) => Some(Shortcut::Back),
+        (Key::Right, false, false, true) => Some(Shortcut::Forward),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CTRL: Mods = Mods {
+        ctrl: true,
+        shift: false,
+        alt: false,
+    };
+
+    #[test]
+    fn modifiers_must_match_exactly() {
+        assert_eq!(shortcut(Key::T, CTRL), Some(Shortcut::NewTab));
+        assert_eq!(
+            shortcut(
+                Key::T,
+                Mods {
+                    shift: true,
+                    ..CTRL
+                }
+            ),
+            Some(Shortcut::ReopenClosedTab)
+        );
+        assert_eq!(shortcut(Key::T, Mods::default()), None);
+        assert_eq!(shortcut(Key::Left, CTRL), None);
+        assert_eq!(
+            shortcut(
+                Key::Left,
+                Mods {
+                    alt: true,
+                    ..Mods::default()
+                }
+            ),
+            Some(Shortcut::Back)
+        );
+    }
+}

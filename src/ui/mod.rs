@@ -18,7 +18,8 @@ use aurea::{AureaResult, Container, KeyCode, MouseButton, Window, WindowEvent};
 
 use crate::app::{AppController, Command, Viewport};
 use crate::browser::TabId;
-use crate::engine::{Engine, EventQueue, event_queue};
+use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
+use crate::engine::{Engine, EngineEvent, EventQueue, event_queue};
 use crate::storage::SessionWriter;
 use draw::Area;
 use lang::Lang;
@@ -57,7 +58,10 @@ impl Shell {
     fn drain_events(&mut self) -> bool {
         let mut changed = false;
         while let Some(event) = self.events.try_recv() {
-            changed |= self.controller.handle_event(event);
+            changed |= match event {
+                EngineEvent::Shortcut { shortcut, .. } => self.perform(shortcut),
+                event => self.controller.handle_event(event),
+            };
         }
         changed
     }
@@ -263,26 +267,37 @@ impl Shell {
         self.command(Command::SelectTab(snapshot.tabs[next].id))
     }
 
-    fn shortcut(&mut self, key: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {
+    /// Carries out a browser shortcut, from the keyboard or from a page.
+    fn perform(&mut self, shortcut: Shortcut) -> bool {
         let tab = self.selected();
-        match key {
-            KeyCode::T if ctrl && shift => self.command(Command::ReopenClosedTab),
-            KeyCode::T if ctrl => {
+        match shortcut {
+            Shortcut::NewTab => {
                 self.command(Command::OpenTab { input: None });
                 self.focus_omnibox();
                 true
             }
-            KeyCode::W if ctrl => tab.is_some_and(|t| self.command(Command::CloseTab(t))),
-            KeyCode::L if ctrl => {
+            Shortcut::CloseTab => tab.is_some_and(|t| self.command(Command::CloseTab(t))),
+            Shortcut::ReopenClosedTab => self.command(Command::ReopenClosedTab),
+            Shortcut::FocusOmnibox => {
                 self.focus_omnibox();
                 true
             }
-            KeyCode::Tab if ctrl => self.cycle_tab(!shift),
-            KeyCode::R if ctrl => tab.is_some_and(|t| self.command(Command::Reload(t))),
-            KeyCode::F5 => tab.is_some_and(|t| self.command(Command::Reload(t))),
+            Shortcut::NextTab => self.cycle_tab(true),
+            Shortcut::PreviousTab => self.cycle_tab(false),
+            Shortcut::Reload => tab.is_some_and(|t| self.command(Command::Reload(t))),
+            Shortcut::Back => tab.is_some_and(|t| self.command(Command::Back(t))),
+            Shortcut::Forward => tab.is_some_and(|t| self.command(Command::Forward(t))),
+        }
+    }
+
+    fn shortcut(&mut self, key: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {
+        let mods = Mods { ctrl, shift, alt };
+        if let Some(shortcut) = shortcut_key(key).and_then(|k| shortcuts::shortcut(k, mods)) {
+            return self.perform(shortcut);
+        }
+        let tab = self.selected();
+        match key {
             KeyCode::Escape => tab.is_some_and(|t| self.command(Command::Stop(t))),
-            KeyCode::Left if alt => tab.is_some_and(|t| self.command(Command::Back(t))),
-            KeyCode::Right if alt => tab.is_some_and(|t| self.command(Command::Forward(t))),
             KeyCode::Up => self.scroll_by(-WHEEL_STEP),
             KeyCode::Down => self.scroll_by(WHEEL_STEP),
             KeyCode::PageUp => self.scroll_by(-self.page.h * 0.9),
@@ -359,6 +374,21 @@ impl Shell {
             _ => None,
         }
     }
+}
+
+/// The shortcut key for an Aurea key code, if it is one.
+fn shortcut_key(key: KeyCode) -> Option<Key> {
+    Some(match key {
+        KeyCode::T => Key::T,
+        KeyCode::W => Key::W,
+        KeyCode::L => Key::L,
+        KeyCode::R => Key::R,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::F5 => Key::F5,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        _ => return None,
+    })
 }
 
 /// Builds the window around `make_engine` and runs until it closes.

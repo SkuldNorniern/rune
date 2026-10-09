@@ -308,7 +308,8 @@ impl AppController {
                 tab.set_has_view(false);
             }
             EngineEvent::FrameReady { tab: id } => return Some(id) == selected,
-            EngineEvent::OpenTabRequested { .. } => return false,
+            // Window concerns, handled before events reach the controller.
+            EngineEvent::OpenTabRequested { .. } | EngineEvent::Shortcut { .. } => return false,
         }
         true
     }

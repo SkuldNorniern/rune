@@ -2,6 +2,7 @@
 
 pub mod navigation;
 pub mod session;
+pub mod shortcuts;
 pub mod tab;
 
 pub use tab::{LoadState, Tab};
