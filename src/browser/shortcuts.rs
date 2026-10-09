@@ -12,6 +12,8 @@ pub enum Shortcut {
     Reload,
     Back,
     Forward,
+    NextWorkspace,
+    PreviousWorkspace,
 }
 
 /// The keys shortcuts use.
@@ -76,6 +78,8 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::R, true, false, false) | (Key::F5, false, false, false) => Some(Shortcut::Reload),
         (Key::Left, false, false, true) => Some(Shortcut::Back),
         (Key::Right, false, false, true) => Some(Shortcut::Forward),
+        (Key::Left, true, false, true) => Some(Shortcut::PreviousWorkspace),
+        (Key::Right, true, false, true) => Some(Shortcut::NextWorkspace),
         _ => None,
     }
 }
@@ -93,7 +97,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), 12);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 

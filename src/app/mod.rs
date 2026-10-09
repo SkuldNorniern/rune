@@ -2,4 +2,4 @@
 
 mod controller;
 
-pub use controller::{AppController, Command, Snapshot, TabSnapshot, Viewport};
+pub use controller::{AppController, Command, Snapshot, TabSnapshot, Viewport, WorkspaceSnapshot};

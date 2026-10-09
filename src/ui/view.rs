@@ -6,14 +6,17 @@ use aurea::render::{DrawingContext, Font, FontWeight, Rect};
 use super::Shell;
 use super::draw::{self, Area, color};
 use super::lang::Text;
-use crate::app::{Snapshot, TabSnapshot};
-use crate::browser::{LoadState, TabId};
+use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
+use crate::browser::{LoadState, TabId, WorkspaceId};
 
 pub const SIDEBAR: f32 = 232.0;
 const TOOLBAR: f32 = 46.0;
 const BUTTON: f32 = 32.0;
 const ROW: f32 = 34.0;
-const ROWS_TOP: f32 = 88.0;
+const WORKSPACES_TOP: f32 = 40.0;
+const CHIP: f32 = 28.0;
+const NEW_TAB_TOP: f32 = 76.0;
+const ROWS_TOP: f32 = 118.0;
 const CLOSE: f32 = 24.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +28,8 @@ pub enum Hit {
     NewTab,
     Tab(TabId),
     CloseTab(TabId),
+    Workspace(WorkspaceId),
+    NewWorkspace,
 }
 
 pub struct Layout {
@@ -44,7 +49,7 @@ pub fn layout((w, h): (f32, f32)) -> Layout {
     let omnibox_x = content_x + 8.0 + 3.0 * (BUTTON + 4.0) + 6.0;
     Layout {
         sidebar: Area::new(0.0, 0.0, SIDEBAR, h),
-        new_tab: Area::new(8.0, 44.0, SIDEBAR - 16.0, ROW - 2.0),
+        new_tab: Area::new(8.0, NEW_TAB_TOP, SIDEBAR - 16.0, ROW - 2.0),
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
@@ -67,6 +72,36 @@ fn row(index: usize) -> Area {
     )
 }
 
+fn chip(index: usize) -> Area {
+    Area::new(
+        16.0 + index as f32 * (CHIP + 6.0),
+        WORKSPACES_TOP,
+        CHIP,
+        CHIP,
+    )
+}
+
+/// What a workspace is called: its name, or "Workspace n".
+pub fn workspace_label(shell: &Shell, workspace: &WorkspaceSnapshot, index: usize) -> String {
+    if workspace.name.is_empty() {
+        shell
+            .lang
+            .text(Text::WorkspaceNumber)
+            .replace("{}", &(index + 1).to_string())
+    } else {
+        workspace.name.clone()
+    }
+}
+
+/// What fits on a workspace's chip: its initial, or its number.
+fn chip_text(workspace: &WorkspaceSnapshot, index: usize) -> String {
+    workspace
+        .name
+        .chars()
+        .next()
+        .map_or_else(|| (index + 1).to_string(), |c| c.to_uppercase().collect())
+}
+
 fn close_button(row: Area) -> Area {
     Area::new(
         row.right() - CLOSE - 4.0,
@@ -87,6 +122,13 @@ pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Opt
     ];
     if let Some((_, hit)) = fixed.into_iter().find(|(a, _)| a.contains(point)) {
         return Some(hit);
+    }
+    let workspaces = snapshot.workspaces.len();
+    if let Some(i) = (0..workspaces).find(|&i| chip(i).contains(point)) {
+        return Some(Hit::Workspace(snapshot.workspaces[i].id));
+    }
+    if chip(workspaces).contains(point) {
+        return Some(Hit::NewWorkspace);
     }
     snapshot.tabs.iter().enumerate().find_map(|(i, tab)| {
         let r = row(i);
@@ -112,7 +154,11 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
-    page(ctx, l.page, &snapshot, shell)
+    page(ctx, l.page, &snapshot, shell)?;
+    if let Some(menu) = &shell.menu {
+        menu.draw(ctx, size, shell.mouse, &ui)?;
+    }
+    Ok(())
 }
 
 fn sidebar(
@@ -139,6 +185,29 @@ fn sidebar(
     let name = shell.lang.text(Text::DefaultProfile);
     let label = Area::new(profile.x + 16.0, profile.y, profile.w - 16.0, profile.h);
     draw::label(ctx, name, label, ui, color::DIM)?;
+
+    for (i, workspace) in snapshot.workspaces.iter().enumerate() {
+        let c = chip(i);
+        if c.right() > l.sidebar.right() {
+            break;
+        }
+        let current = workspace.id == snapshot.workspace;
+        if current {
+            draw::fill(ctx, c, color::SELECTED)?;
+            draw::outline(ctx, c, 2.0, color::ACCENT)?;
+        } else if hovered == Some(Hit::Workspace(workspace.id)) {
+            draw::fill(ctx, c, color::HOVER)?;
+        }
+        let tint = if current { color::TEXT } else { color::DIM };
+        draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
+    }
+    let add = chip(snapshot.workspaces.len());
+    if add.right() <= l.sidebar.right() {
+        if hovered == Some(Hit::NewWorkspace) {
+            draw::fill(ctx, add, color::HOVER)?;
+        }
+        draw::centred(ctx, "+", add, ui, color::DIM)?;
+    }
 
     if hovered == Some(Hit::NewTab) {
         draw::fill(ctx, l.new_tab, color::HOVER)?;

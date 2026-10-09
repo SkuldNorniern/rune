@@ -1,0 +1,75 @@
+//! A small context menu drawn on the canvas.
+//!
+//! It stays inside the sidebar: the page area may be covered by a native
+//! web view, which would draw over anything the canvas puts there.
+
+use aurea::AureaResult;
+use aurea::render::{DrawingContext, Font};
+
+use super::draw::{self, Area, color};
+use super::view::SIDEBAR;
+use crate::app::Command;
+
+const ITEM: f32 = 30.0;
+const WIDTH: f32 = SIDEBAR - 16.0;
+const PAD: f32 = 4.0;
+
+pub struct Menu {
+    at: (f32, f32),
+    items: Vec<(String, Command)>,
+}
+
+impl Menu {
+    /// `None` when there is nothing to offer.
+    pub fn new(at: (f32, f32), items: Vec<(String, Command)>) -> Option<Self> {
+        (!items.is_empty()).then_some(Self { at, items })
+    }
+
+    pub fn area(&self, size: (f32, f32)) -> Area {
+        let h = self.items.len() as f32 * ITEM + 2.0 * PAD;
+        let y = self.at.1.min(size.1 - h - 4.0).max(4.0);
+        Area::new(8.0, y, WIDTH, h)
+    }
+
+    fn item(&self, size: (f32, f32), index: usize) -> Area {
+        let a = self.area(size);
+        Area::new(
+            a.x + PAD,
+            a.y + PAD + index as f32 * ITEM,
+            a.w - 2.0 * PAD,
+            ITEM,
+        )
+    }
+
+    pub fn item_at(&self, size: (f32, f32), point: (f32, f32)) -> Option<usize> {
+        (0..self.items.len()).find(|&i| self.item(size, i).contains(point))
+    }
+
+    /// The command of the item at `point`, if any.
+    pub fn pick(&self, size: (f32, f32), point: (f32, f32)) -> Option<Command> {
+        let index = self.item_at(size, point)?;
+        self.items.get(index).map(|(_, command)| command.clone())
+    }
+
+    pub fn draw(
+        &self,
+        ctx: &mut dyn DrawingContext,
+        size: (f32, f32),
+        mouse: (f32, f32),
+        font: &Font,
+    ) -> AureaResult<()> {
+        let a = self.area(size);
+        draw::fill(ctx, a, color::FIELD)?;
+        draw::outline(ctx, a, 1.0, color::BORDER)?;
+        let hovered = self.item_at(size, mouse);
+        for (i, (label, _)) in self.items.iter().enumerate() {
+            let item = self.item(size, i);
+            if hovered == Some(i) {
+                draw::fill(ctx, item, color::HOVER)?;
+            }
+            let text = Area::new(item.x + 10.0, item.y, item.w - 20.0, item.h);
+            draw::label(ctx, label, text, font, color::TEXT)?;
+        }
+        Ok(())
+    }
+}

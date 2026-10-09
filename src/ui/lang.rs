@@ -18,6 +18,15 @@ pub enum Text {
     Crashed,
     ReloadHint,
     DefaultProfile,
+    PinTab,
+    UnpinTab,
+    /// `{}` is a workspace name.
+    MoveTo,
+    CloseTab,
+    CloseWorkspaceAndTabs,
+    CloseWorkspaceKeepTabs,
+    /// `{}` is the workspace's number.
+    WorkspaceNumber,
 }
 
 impl Lang {
@@ -73,6 +82,20 @@ impl Lang {
             (Self::Ko, Text::ReloadHint) => "F5를 눌러 다시 시도하세요.",
             (Self::En, Text::DefaultProfile) => "Default",
             (Self::Ko, Text::DefaultProfile) => "기본",
+            (Self::En, Text::PinTab) => "Pin tab",
+            (Self::Ko, Text::PinTab) => "탭 고정",
+            (Self::En, Text::UnpinTab) => "Unpin tab",
+            (Self::Ko, Text::UnpinTab) => "탭 고정 해제",
+            (Self::En, Text::MoveTo) => "Move to {}",
+            (Self::Ko, Text::MoveTo) => "{}(으)로 이동",
+            (Self::En, Text::CloseTab) => "Close tab",
+            (Self::Ko, Text::CloseTab) => "탭 닫기",
+            (Self::En, Text::CloseWorkspaceAndTabs) => "Close workspace and its tabs",
+            (Self::Ko, Text::CloseWorkspaceAndTabs) => "작업 공간과 탭 닫기",
+            (Self::En, Text::CloseWorkspaceKeepTabs) => "Close workspace, keep tabs",
+            (Self::Ko, Text::CloseWorkspaceKeepTabs) => "작업 공간 닫기, 탭은 유지",
+            (Self::En, Text::WorkspaceNumber) => "Workspace {}",
+            (Self::Ko, Text::WorkspaceNumber) => "작업 공간 {}",
         }
     }
 }

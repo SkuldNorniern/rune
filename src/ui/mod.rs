@@ -3,6 +3,7 @@
 
 mod draw;
 mod lang;
+mod menu;
 #[cfg(feature = "celeris")]
 mod page;
 mod view;
@@ -17,12 +18,12 @@ use aurea::render::{Canvas, DrawingContext, RendererBackend, request_canvas_redr
 use aurea::{AureaResult, Container, KeyCode, MouseButton, Window, WindowEvent};
 
 use crate::app::{AppController, Command, Viewport};
-use crate::browser::TabId;
 use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
+use crate::browser::{TabId, WorkspaceId};
 use crate::engine::{Engine, EngineEvent, EventQueue, event_queue};
 use crate::storage::SessionWriter;
 use draw::Area;
-use lang::Lang;
+use lang::{Lang, Text};
 use view::Hit;
 
 const WIDTH: u32 = 1280;
@@ -45,6 +46,8 @@ pub struct Shell {
     preedit: String,
     /// Where the omnibox caret was last drawn, for the input method.
     ime_area: Option<aurea::render::Rect>,
+    /// An open context menu.
+    menu: Option<menu::Menu>,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
@@ -173,6 +176,11 @@ impl Shell {
 
     /// Handles one window event. Returns whether to redraw.
     fn event(&mut self, event: &WindowEvent) -> bool {
+        if self.menu.is_some()
+            && let Some(redraw) = self.menu_event(event)
+        {
+            return redraw;
+        }
         if self.editing
             && let Some(redraw) = self.omnibox_event(event)
         {
@@ -212,6 +220,116 @@ impl Shell {
         }
     }
 
+    /// Input while a context menu is open: a click picks or dismisses,
+    /// Escape dismisses. `None` lets the event fall through.
+    fn menu_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        match event {
+            WindowEvent::MouseMove { x, y, .. } => {
+                self.mouse = (*x as f32, *y as f32);
+                Some(true)
+            }
+            WindowEvent::MouseButton {
+                pressed: true,
+                x,
+                y,
+                ..
+            } => {
+                self.mouse = (*x as f32, *y as f32);
+                let picked = self.menu.take().and_then(|m| m.pick(self.size, self.mouse));
+                if let Some(command) = picked {
+                    self.command(command);
+                }
+                Some(true)
+            }
+            WindowEvent::KeyInput {
+                key: KeyCode::Escape,
+                pressed: true,
+                ..
+            } => {
+                self.menu = None;
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    fn open_tab_menu(&mut self, tab: TabId) -> bool {
+        let snapshot = self.controller.snapshot();
+        let Some(this) = snapshot.tabs.iter().find(|t| t.id == tab) else {
+            return false;
+        };
+        let mut items = Vec::new();
+        let (pin, pinned) = if this.pinned {
+            (Text::UnpinTab, false)
+        } else {
+            (Text::PinTab, true)
+        };
+        items.push((
+            self.lang.text(pin).to_string(),
+            Command::SetPinned { tab, pinned },
+        ));
+        for (i, workspace) in snapshot.workspaces.iter().enumerate() {
+            if workspace.id != snapshot.workspace {
+                let name = view::workspace_label(self, workspace, i);
+                let label = self.lang.text(Text::MoveTo).replace("{}", &name);
+                let command = Command::MoveTabToWorkspace {
+                    tab,
+                    workspace: workspace.id,
+                };
+                items.push((label, command));
+            }
+        }
+        items.push((
+            self.lang.text(Text::CloseTab).to_string(),
+            Command::CloseTab(tab),
+        ));
+        self.menu = menu::Menu::new(self.mouse, items);
+        true
+    }
+
+    fn open_workspace_menu(&mut self, workspace: WorkspaceId) -> bool {
+        if self.controller.snapshot().workspaces.len() < 2 {
+            return false;
+        }
+        let items = vec![
+            (
+                self.lang.text(Text::CloseWorkspaceKeepTabs).to_string(),
+                Command::DeleteWorkspace {
+                    workspace,
+                    close_tabs: false,
+                },
+            ),
+            (
+                self.lang.text(Text::CloseWorkspaceAndTabs).to_string(),
+                Command::DeleteWorkspace {
+                    workspace,
+                    close_tabs: true,
+                },
+            ),
+        ];
+        self.menu = menu::Menu::new(self.mouse, items);
+        true
+    }
+
+    /// Moves to the workspace before or after the current one, wrapping.
+    fn cycle_workspace(&mut self, forward: bool) -> bool {
+        let snapshot = self.controller.snapshot();
+        let n = snapshot.workspaces.len();
+        let Some(i) = snapshot
+            .workspaces
+            .iter()
+            .position(|w| w.id == snapshot.workspace)
+        else {
+            return false;
+        };
+        let next = if forward {
+            (i + 1) % n
+        } else {
+            (i + n - 1) % n
+        };
+        self.command(Command::SwitchWorkspace(snapshot.workspaces[next].id))
+    }
+
     fn click(&mut self, button: MouseButton) -> bool {
         let snapshot = self.controller.snapshot();
         let hit = view::hit_test(self.size, &snapshot, self.mouse);
@@ -229,6 +347,18 @@ impl Shell {
             }
             (MouseButton::Left, Some(Hit::Tab(id))) => {
                 self.command(Command::SelectTab(id)) || was_editing
+            }
+            (MouseButton::Right, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.open_tab_menu(id),
+            (MouseButton::Left, Some(Hit::Workspace(id))) => {
+                self.command(Command::SwitchWorkspace(id)) || was_editing
+            }
+            (MouseButton::Right, Some(Hit::Workspace(id))) => self.open_workspace_menu(id),
+            (MouseButton::Left, Some(Hit::NewWorkspace)) => {
+                self.command(Command::CreateWorkspace {
+                    name: String::new(),
+                });
+                self.focus_omnibox();
+                true
             }
             (MouseButton::Left, Some(Hit::CloseTab(id)))
             | (MouseButton::Middle, Some(Hit::Tab(id))) => {
@@ -288,6 +418,8 @@ impl Shell {
             Shortcut::Reload => tab.is_some_and(|t| self.command(Command::Reload(t))),
             Shortcut::Back => tab.is_some_and(|t| self.command(Command::Back(t))),
             Shortcut::Forward => tab.is_some_and(|t| self.command(Command::Forward(t))),
+            Shortcut::NextWorkspace => self.cycle_workspace(true),
+            Shortcut::PreviousWorkspace => self.cycle_workspace(false),
         }
     }
 
@@ -465,6 +597,7 @@ where
         replace_on_type: false,
         preedit: String::new(),
         ime_area: None,
+        menu: None,
         mouse: (0.0, 0.0),
         size: (WIDTH as f32, HEIGHT as f32),
         page: Area::default(),
