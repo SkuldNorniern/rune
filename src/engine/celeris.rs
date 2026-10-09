@@ -172,7 +172,7 @@ impl Engine for CelerisEngine {
                 generation,
                 url,
             } => self.navigate(tab, generation, url),
-            EngineCommand::Stop { tab } => {
+            EngineCommand::Stop { tab, .. } => {
                 // The fetch keeps running; its result is dropped.
                 self.surfaces.lock().wanted.remove(&tab);
             }

@@ -386,7 +386,10 @@ impl AppController {
         }
         tab.invalidate(generation);
         tab.set_state(LoadState::Ready);
-        self.engine.handle(EngineCommand::Stop { tab: id });
+        self.engine.handle(EngineCommand::Stop {
+            tab: id,
+            generation,
+        });
         true
     }
 
@@ -534,7 +537,11 @@ mod tests {
         go(&mut c, "slow.com");
         let generation = generation_of(&log);
         assert!(c.dispatch(Command::Stop(tab)));
-        assert!(log.take().contains(&EngineCommand::Stop { tab }));
+        let stopped = log.take().into_iter().find_map(|c| match c {
+            EngineCommand::Stop { tab: t, generation } if t == tab => Some(generation),
+            _ => None,
+        });
+        assert!(stopped.is_some_and(|g| g > generation));
         assert!(!c.handle_event(EngineEvent::LoadFailed {
             tab,
             generation,

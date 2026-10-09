@@ -35,8 +35,11 @@ pub enum EngineCommand {
         generation: u64,
         url: String,
     },
+    /// Abandon the running load. Later events for this tab, such as
+    /// navigations the page starts itself, belong to `generation`.
     Stop {
         tab: TabId,
+        generation: u64,
     },
     /// Where the page area is, in logical pixels relative to the window.
     Resize {
