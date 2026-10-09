@@ -10,6 +10,9 @@ use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
 use crate::browser::TabId;
 
 const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
+/// Page scripts parse and run recursively; minified code nests deeply.
+/// Reserved address space, not memory used up front.
+const LOAD_STACK: usize = 64 * 1024 * 1024;
 
 /// Painted output per tab, shared with the UI.
 #[derive(Clone, Default)]
@@ -101,6 +104,7 @@ impl CelerisEngine {
         };
         let spawned = std::thread::Builder::new()
             .name(format!("celeris-load-{}", tab.get()))
+            .stack_size(LOAD_STACK)
             .spawn(move || load(&context, tab, generation, &url, viewport));
         if let Err(e) = spawned {
             self.sink.send(EngineEvent::LoadFailed {
