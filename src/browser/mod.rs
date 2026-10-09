@@ -1,5 +1,6 @@
 //! Browser data model: identities, tabs and navigation input.
 
+pub mod downloads;
 pub mod navigation;
 pub mod session;
 pub mod shortcuts;

@@ -74,6 +74,7 @@ impl SystemEngine {
         let (load_sink, load_generation) = (self.sink.clone(), Rc::clone(&generation));
         let (title_sink, title_generation) = (self.sink.clone(), Rc::clone(&generation));
         let popup_sink = self.sink.clone();
+        let (start_sink, finish_sink) = (self.sink.clone(), self.sink.clone());
         let bounds = self.bounds;
         let window = Rc::clone(&self.window);
         let built = WebViewBuilder::new_with_web_context(self.context(profile))
@@ -113,6 +114,24 @@ impl SystemEngine {
             .with_new_window_req_handler(move |url, _features| {
                 popup_sink.post(EngineEvent::OpenTabRequested { tab, url });
                 NewWindowResponse::Deny
+            })
+            // The engine picks a free name in the user's download folder;
+            // Rune lists the file instead of the engine's own panel.
+            .with_download_started_handler(move |url, path| {
+                start_sink.post(EngineEvent::DownloadStarted {
+                    tab,
+                    url,
+                    path: path.clone(),
+                });
+                true
+            })
+            .with_download_completed_handler(move |url, path, success| {
+                finish_sink.post(EngineEvent::DownloadFinished {
+                    tab,
+                    url,
+                    path,
+                    success,
+                });
             })
             .build_as_child(&*window);
         match built {

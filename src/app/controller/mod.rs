@@ -475,7 +475,9 @@ impl AppController {
             // Window concerns, handled before events reach the controller.
             EngineEvent::OpenTabRequested { .. }
             | EngineEvent::Shortcut { .. }
-            | EngineEvent::Console { .. } => return false,
+            | EngineEvent::Console { .. }
+            | EngineEvent::DownloadStarted { .. }
+            | EngineEvent::DownloadFinished { .. } => return false,
         }
         true
     }

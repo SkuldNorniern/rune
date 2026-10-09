@@ -123,6 +123,20 @@ pub enum EngineEvent {
         level: String,
         message: String,
     },
+    /// A file started downloading to `path` (empty when the engine cannot
+    /// tell yet).
+    DownloadStarted {
+        tab: TabId,
+        url: String,
+        path: std::path::PathBuf,
+    },
+    /// A download ended; `path` is where the file landed, if it did.
+    DownloadFinished {
+        tab: TabId,
+        url: String,
+        path: Option<std::path::PathBuf>,
+        success: bool,
+    },
 }
 
 impl EngineEvent {
@@ -137,7 +151,9 @@ impl EngineEvent {
             | Self::FrameReady { tab }
             | Self::OpenTabRequested { tab, .. }
             | Self::Shortcut { tab, .. }
-            | Self::Console { tab, .. } => *tab,
+            | Self::Console { tab, .. }
+            | Self::DownloadStarted { tab, .. }
+            | Self::DownloadFinished { tab, .. } => *tab,
         }
     }
 
@@ -153,7 +169,9 @@ impl EngineEvent {
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }
             | Self::Shortcut { .. }
-            | Self::Console { .. } => None,
+            | Self::Console { .. }
+            | Self::DownloadStarted { .. }
+            | Self::DownloadFinished { .. } => None,
         }
     }
 }
