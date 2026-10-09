@@ -29,6 +29,8 @@ use menu::MenuAction;
 use view::Hit;
 
 const WHEEL_STEP: f32 = 48.0;
+/// Console messages kept per tab.
+const CONSOLE_LINES: usize = 500;
 
 /// Window state: the controller plus what only the UI cares about.
 pub struct Shell {
@@ -51,6 +53,10 @@ pub struct Shell {
     menu: Option<menu::Menu>,
     /// Asks for the application, carried out once the event is handled.
     requests: Vec<Request>,
+    /// Whether the console panel under the page is showing.
+    console_open: bool,
+    /// Page script messages per tab, newest last.
+    console: HashMap<TabId, Vec<(String, String)>>,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
@@ -66,6 +72,18 @@ impl Shell {
         while let Some(event) = self.events.try_recv() {
             changed |= match event {
                 EngineEvent::Shortcut { shortcut, .. } => self.perform(shortcut),
+                EngineEvent::Console {
+                    tab,
+                    level,
+                    message,
+                } => {
+                    let lines = self.console.entry(tab).or_default();
+                    if lines.len() == CONSOLE_LINES {
+                        lines.remove(0);
+                    }
+                    lines.push((level, message));
+                    self.console_open
+                }
                 event => self.controller.handle_event(event),
             };
         }
@@ -96,6 +114,9 @@ impl Shell {
 
     /// What the current workspace's profile is called in the sidebar.
     fn profile_label(&self) -> String {
+        if self.kind == WindowKind::EngineTest {
+            return self.lang.text(Text::CelerisTest).to_string();
+        }
         let profile = self.controller.snapshot().profile;
         App::profile_label(self.lang, &self.registry.borrow(), profile)
     }
@@ -129,6 +150,12 @@ impl Shell {
         items.push((
             self.lang.text(Text::NewPrivateWindow).to_string(),
             MenuAction::Window(Request::NewPrivateWindow),
+        ));
+        // Last: a tool for working on Rune's own engine.
+        #[cfg(feature = "celeris")]
+        items.push((
+            self.lang.text(Text::CelerisTestWindow).to_string(),
+            MenuAction::Window(Request::NewCelerisWindow),
         ));
         self.menu = menu::Menu::new(self.mouse, items);
         true
@@ -488,6 +515,14 @@ impl Shell {
             Shortcut::Reload => tab.is_some_and(|t| self.command(Command::Reload(t))),
             Shortcut::Back => tab.is_some_and(|t| self.command(Command::Back(t))),
             Shortcut::Forward => tab.is_some_and(|t| self.command(Command::Forward(t))),
+            Shortcut::DevTools => {
+                if self.controller.capabilities().devtools {
+                    self.command(Command::OpenDevTools);
+                } else {
+                    self.console_open = !self.console_open;
+                }
+                true
+            }
             Shortcut::NextWorkspace => self.cycle_workspace(true),
             Shortcut::PreviousWorkspace => self.cycle_workspace(false),
         }
@@ -590,6 +625,7 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::F5 => Key::F5,
         KeyCode::Left => Key::Left,
         KeyCode::Right => Key::Right,
+        KeyCode::F12 => Key::F12,
         _ => return None,
     })
 }
@@ -605,6 +641,7 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::F5 => KeyCode::F5,
         Key::Left => KeyCode::Left,
         Key::Right => KeyCode::Right,
+        Key::F12 => KeyCode::F12,
     }
 }
 

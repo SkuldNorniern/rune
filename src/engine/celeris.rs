@@ -113,7 +113,16 @@ fn load(
         }
     };
     browser.set_viewport_size(width, height);
+    let (console_tx, console_rx) = std::sync::mpsc::channel();
+    browser.set_console_log_sender(console_tx);
     let result = runtime.block_on(browser.load_url(url));
+    for (level, message) in console_rx.try_iter() {
+        sink.send(EngineEvent::Console {
+            tab,
+            level,
+            message,
+        });
+    }
     let display_list = match result {
         Ok((display_list, _text)) => display_list,
         Err(e) => {
@@ -182,7 +191,9 @@ impl Engine for CelerisEngine {
                 // Applies from the next load; Celeris cannot re-layout in place yet.
                 self.viewports.insert(tab, (width.max(1), height.max(1)));
             }
-            EngineCommand::SetVisible { .. } | EngineCommand::ReleaseFocus { .. } => {}
+            EngineCommand::SetVisible { .. }
+            | EngineCommand::ReleaseFocus { .. }
+            | EngineCommand::OpenDevTools { .. } => {}
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
                 let mut state = self.surfaces.lock();

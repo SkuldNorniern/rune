@@ -31,12 +31,15 @@ pub enum WindowKind {
     Normal,
     /// Nothing kept: every view is private and nothing is saved.
     Private,
+    /// Rune's own engine, Celeris with Liora, for testing it. Nothing saved.
+    EngineTest,
 }
 
 /// Something a window asks the application to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
     NewPrivateWindow,
+    NewCelerisWindow,
 }
 
 /// What an engine factory gets to build an engine for one window.
@@ -44,6 +47,7 @@ pub struct EngineHost {
     pub sink: crate::engine::EventSink,
     /// The window native child views attach to.
     pub window: Rc<Window>,
+    pub kind: WindowKind,
 }
 
 /// What an engine factory hands back.
@@ -95,6 +99,7 @@ impl App {
         log::debug!(target: "ui", "window request: {request:?}");
         let result = match request {
             Request::NewPrivateWindow => self.open_window(WindowKind::Private, None).map(|_| ()),
+            Request::NewCelerisWindow => self.open_window(WindowKind::EngineTest, None).map(|_| ()),
         };
         if let Err(e) = result {
             log::error!(target: "ui", "could not open a window: {e}");
@@ -105,7 +110,7 @@ impl App {
     /// The first time, the layout saved by older builds in the default
     /// profile's folder is brought over.
     fn storage(kind: WindowKind) -> (Session, Option<SessionWriter>) {
-        if kind == WindowKind::Private {
+        if kind != WindowKind::Normal {
             return (Session::default(), None);
         }
         let db = crate::paths::session_db();
@@ -132,6 +137,7 @@ impl App {
         match kind {
             WindowKind::Normal => "Rune".to_string(),
             WindowKind::Private => format!("Rune — {}", self.lang.text(Text::Private)),
+            WindowKind::EngineTest => format!("Rune — {}", self.lang.text(Text::CelerisTest)),
         }
     }
 
@@ -156,11 +162,12 @@ impl App {
         let setup = (self.factory)(EngineHost {
             sink,
             window: Rc::clone(&window),
+            kind,
         });
         let (session, writer) = Self::storage(kind);
         let default_profile = match kind {
             WindowKind::Normal => Some(DEFAULT_PROFILE),
-            WindowKind::Private => None,
+            WindowKind::Private | WindowKind::EngineTest => None,
         };
         let shell = Rc::new(RefCell::new(Shell {
             controller: AppController::restore(setup.engine, session, default_profile),
@@ -177,6 +184,8 @@ impl App {
             ime_area: None,
             menu: None,
             requests: Vec::new(),
+            console_open: kind == WindowKind::EngineTest,
+            console: HashMap::new(),
             mouse: (0.0, 0.0),
             size: (WIDTH as f32, HEIGHT as f32),
             page: Area::default(),

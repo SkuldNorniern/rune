@@ -80,6 +80,7 @@ impl SystemEngine {
             .with_bounds(bounds)
             .with_visible(false)
             .with_incognito(profile.is_none())
+            .with_devtools(true)
             .with_on_page_load_handler(move |event, url| {
                 let generation = load_generation.get();
                 match event {
@@ -155,7 +156,7 @@ impl Engine for SystemEngine {
     fn capabilities(&self) -> EngineCapabilities {
         EngineCapabilities {
             javascript: true,
-            devtools: cfg!(debug_assertions),
+            devtools: true,
             ..EngineCapabilities::default()
         }
     }
@@ -202,6 +203,11 @@ impl Engine for SystemEngine {
             EngineCommand::SetVisible { tab, visible } => {
                 if let Some(view) = self.view(tab) {
                     let _ = view.webview.set_visible(visible);
+                }
+            }
+            EngineCommand::OpenDevTools { tab } => {
+                if let Some(view) = self.view(tab) {
+                    view.webview.open_devtools();
                 }
             }
             EngineCommand::ReleaseFocus { tab } => {

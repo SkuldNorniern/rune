@@ -27,9 +27,14 @@ fn main() -> ExitCode {
     }
 }
 
-/// The platform WebView by default; `RUNE_ENGINE=celeris` picks Celeris.
+/// The platform WebView by default; `RUNE_ENGINE=celeris` picks Celeris,
+/// and a Celeris test window always gets Celeris.
 fn engine(host: EngineHost) -> EngineSetup {
-    let wanted = std::env::var("RUNE_ENGINE").unwrap_or_default();
+    let wanted = if host.kind == ui::WindowKind::EngineTest {
+        "celeris".to_string()
+    } else {
+        std::env::var("RUNE_ENGINE").unwrap_or_default()
+    };
 
     #[cfg(feature = "celeris")]
     if wanted == "celeris" || !cfg!(feature = "system") {

@@ -66,6 +66,10 @@ pub enum EngineCommand {
     ReleaseFocus {
         tab: TabId,
     },
+    /// Open the engine's own developer tools, where it has them.
+    OpenDevTools {
+        tab: TabId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,6 +117,12 @@ pub enum EngineEvent {
         tab: TabId,
         shortcut: crate::browser::shortcuts::Shortcut,
     },
+    /// A message from the page's scripts: `console.*` or a script error.
+    Console {
+        tab: TabId,
+        level: String,
+        message: String,
+    },
 }
 
 impl EngineEvent {
@@ -126,7 +136,8 @@ impl EngineEvent {
             | Self::ViewCrashed { tab }
             | Self::FrameReady { tab }
             | Self::OpenTabRequested { tab, .. }
-            | Self::Shortcut { tab, .. } => *tab,
+            | Self::Shortcut { tab, .. }
+            | Self::Console { tab, .. } => *tab,
         }
     }
 
@@ -141,7 +152,8 @@ impl EngineEvent {
             Self::ViewCrashed { .. }
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }
-            | Self::Shortcut { .. } => None,
+            | Self::Shortcut { .. }
+            | Self::Console { .. } => None,
         }
     }
 }

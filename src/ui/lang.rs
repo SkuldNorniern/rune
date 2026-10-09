@@ -32,6 +32,10 @@ pub enum Text {
     NewPrivateWindow,
     /// `{}` is the profile's number.
     ProfileNumber,
+    CelerisTestWindow,
+    CelerisTest,
+    Console,
+    NoConsoleMessages,
 }
 
 impl Lang {
@@ -109,6 +113,14 @@ impl Lang {
             (Self::Ko, Text::NewPrivateWindow) => "새 사생활 보호 창",
             (Self::En, Text::ProfileNumber) => "Profile {}",
             (Self::Ko, Text::ProfileNumber) => "프로필 {}",
+            (Self::En, Text::CelerisTestWindow) => "Celeris test window",
+            (Self::Ko, Text::CelerisTestWindow) => "Celeris 테스트 창",
+            (Self::En, Text::CelerisTest) => "Celeris (test)",
+            (Self::Ko, Text::CelerisTest) => "Celeris (테스트)",
+            (Self::En, Text::Console) => "Console",
+            (Self::Ko, Text::Console) => "콘솔",
+            (Self::En, Text::NoConsoleMessages) => "No messages from this page.",
+            (Self::Ko, Text::NoConsoleMessages) => "이 페이지의 메시지가 없습니다.",
         }
     }
 }

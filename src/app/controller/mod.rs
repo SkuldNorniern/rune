@@ -68,6 +68,8 @@ pub enum Command {
     ResizeViewport(Viewport),
     /// Browser chrome wants the keyboard: take it from the page.
     ReleaseFocus,
+    /// The selected page's developer tools, where the engine has them.
+    OpenDevTools,
 }
 
 /// Where the page area is, in logical pixels relative to the window.
@@ -299,6 +301,10 @@ impl AppController {
         self.engine = Box::new(crate::engine::fake::FakeEngine::default());
     }
 
+    pub fn capabilities(&self) -> crate::engine::EngineCapabilities {
+        self.engine.capabilities()
+    }
+
     pub fn engine_name(&self) -> &'static str {
         self.engine.name()
     }
@@ -391,6 +397,15 @@ impl AppController {
             Command::MoveTabToWorkspace { tab, workspace } => {
                 self.move_tab_to_workspace(tab, workspace)
             }
+            Command::OpenDevTools => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::OpenDevTools { tab });
+                }
+                false
+            }
             Command::ReleaseFocus => {
                 if let Some(tab) = self
                     .selected
@@ -458,7 +473,9 @@ impl AppController {
             }
             EngineEvent::FrameReady { tab: id } => return Some(id) == selected,
             // Window concerns, handled before events reach the controller.
-            EngineEvent::OpenTabRequested { .. } | EngineEvent::Shortcut { .. } => return false,
+            EngineEvent::OpenTabRequested { .. }
+            | EngineEvent::Shortcut { .. }
+            | EngineEvent::Console { .. } => return false,
         }
         true
     }

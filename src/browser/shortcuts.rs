@@ -14,6 +14,7 @@ pub enum Shortcut {
     Forward,
     NextWorkspace,
     PreviousWorkspace,
+    DevTools,
 }
 
 /// The keys shortcuts use.
@@ -27,6 +28,7 @@ pub enum Key {
     F5,
     Left,
     Right,
+    F12,
 }
 
 /// Held modifiers. `ctrl` is Command on macOS.
@@ -37,7 +39,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 8] = [
+const KEYS: [Key; 9] = [
     Key::T,
     Key::W,
     Key::L,
@@ -46,6 +48,7 @@ const KEYS: [Key; 8] = [
     Key::F5,
     Key::Left,
     Key::Right,
+    Key::F12,
 ];
 
 /// Every key and modifier combination that is a shortcut.
@@ -80,6 +83,7 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::Right, false, false, true) => Some(Shortcut::Forward),
         (Key::Left, true, false, true) => Some(Shortcut::PreviousWorkspace),
         (Key::Right, true, false, true) => Some(Shortcut::NextWorkspace),
+        (Key::F12, false, false, false) => Some(Shortcut::DevTools),
         _ => None,
     }
 }
@@ -97,7 +101,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 12);
+        assert_eq!(all.len(), 13);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 

@@ -41,9 +41,19 @@ pub struct Layout {
     pub reload: Area,
     pub omnibox: Area,
     pub page: Area,
+    /// The console panel under the page, when open.
+    pub console: Option<Area>,
 }
 
-pub fn layout((w, h): (f32, f32)) -> Layout {
+const CONSOLE: f32 = 200.0;
+const CONSOLE_LINE: f32 = 18.0;
+
+pub fn layout((w, h): (f32, f32), console_open: bool) -> Layout {
+    let console_h = if console_open {
+        CONSOLE.min((h - TOOLBAR) / 2.0)
+    } else {
+        0.0
+    };
     let content_x = SIDEBAR;
     let top = (TOOLBAR - BUTTON) / 2.0;
     let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
@@ -59,8 +69,16 @@ pub fn layout((w, h): (f32, f32)) -> Layout {
             content_x,
             TOOLBAR,
             (w - content_x).max(0.0),
-            (h - TOOLBAR).max(0.0),
+            (h - TOOLBAR - console_h).max(0.0),
         ),
+        console: console_open.then(|| {
+            Area::new(
+                content_x,
+                h - console_h,
+                (w - content_x).max(0.0),
+                console_h,
+            )
+        }),
     }
 }
 
@@ -117,7 +135,7 @@ fn close_button(row: Area) -> Area {
 }
 
 pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Option<Hit> {
-    let l = layout(size);
+    let l = layout(size, false);
     let fixed = [
         (l.back, Hit::Back),
         (l.forward, Hit::Forward),
@@ -153,7 +171,7 @@ pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Opt
 pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> {
     let size = (ctx.width() as f32, ctx.height() as f32);
     shell.size = size;
-    let l = layout(size);
+    let l = layout(size, shell.console_open);
     shell.sync_viewport(l.page);
     let snapshot = shell.controller.snapshot();
     let family = shell.lang.font_family();
@@ -163,6 +181,9 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     page(ctx, l.page, &snapshot, shell)?;
+    if let Some(area) = l.console {
+        console(ctx, area, &snapshot, shell, &ui)?;
+    }
     if let Some(menu) = &shell.menu {
         menu.draw(ctx, size, shell.mouse, &ui)?;
     }
@@ -486,4 +507,57 @@ fn message_page(
     }
     let hint = shell.lang.text(Text::ReloadHint);
     draw::text(ctx, hint, x, y + 64.0, &small, color::DIM)
+}
+
+/// Messages from the selected page's scripts, newest at the bottom.
+fn console(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    snapshot: &Snapshot,
+    shell: &Shell,
+    ui: &Font,
+) -> AureaResult<()> {
+    draw::fill(ctx, a, color::TOOLBAR)?;
+    draw::fill(ctx, Area::new(a.x, a.y, a.w, 1.0), color::BORDER)?;
+    let title = Area::new(a.x + 12.0, a.y + 4.0, a.w - 24.0, 22.0);
+    draw::label(ctx, shell.lang.text(Text::Console), title, ui, color::DIM)?;
+
+    let mono_family = if cfg!(windows) {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "DejaVuSansMono"
+    };
+    let mono = Font::new(mono_family, 12.0);
+    let body = Area::new(a.x + 12.0, a.y + 30.0, a.w - 24.0, a.h - 36.0);
+    let lines = snapshot
+        .selected
+        .and_then(|t| shell.console.get(&t))
+        .map_or(&[][..], Vec::as_slice);
+    if lines.is_empty() {
+        let empty = shell.lang.text(Text::NoConsoleMessages);
+        return draw::text(ctx, empty, body.x, body.y, &mono, color::FAINT);
+    }
+    let fits = (body.h / CONSOLE_LINE).floor().max(0.0) as usize;
+    let start = lines.len().saturating_sub(fits);
+    ctx.save()?;
+    ctx.clip_rect(body.rect())?;
+    let mut result = Ok(());
+    for (i, (level, message)) in lines[start..].iter().enumerate() {
+        let tint = match level.as_str() {
+            "error" => color::ERROR,
+            "warn" => color::WARN,
+            _ => color::TEXT,
+        };
+        let y = body.y + i as f32 * CONSOLE_LINE;
+        // One row per message: line breaks inside it become spaces.
+        let flat = message.replace(['\r', '\n'], " ");
+        result = draw::text(ctx, &flat, body.x, y, &mono, tint);
+        if result.is_err() {
+            break;
+        }
+    }
+    ctx.restore()?;
+    result
 }
