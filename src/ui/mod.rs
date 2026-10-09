@@ -19,6 +19,7 @@ use aurea::{AureaResult, Container, KeyCode, MouseButton, Window, WindowEvent};
 use crate::app::{AppController, Command, Viewport};
 use crate::browser::TabId;
 use crate::engine::{Engine, EventQueue, event_queue};
+use crate::storage::SessionWriter;
 use draw::Area;
 use lang::Lang;
 use view::Hit;
@@ -44,6 +45,8 @@ pub struct Shell {
     page: Area,
     scroll: HashMap<TabId, f32>,
     viewport_sent: Option<Viewport>,
+    writer: Option<SessionWriter>,
+    saved_revision: Option<u64>,
 }
 
 impl Shell {
@@ -53,6 +56,26 @@ impl Shell {
             changed |= self.controller.handle_event(event);
         }
         changed
+    }
+
+    /// Hands the session to the writer when it changed since last time.
+    fn persist(&mut self) {
+        let revision = self.controller.revision();
+        if self.saved_revision == Some(revision) {
+            return;
+        }
+        if let Some(writer) = &self.writer {
+            writer.save(self.controller.session());
+        }
+        self.saved_revision = Some(revision);
+    }
+
+    /// Saves what is left and waits for the write. On window close.
+    fn shut_down(&mut self) {
+        self.persist();
+        if let Some(writer) = &mut self.writer {
+            writer.finish();
+        }
     }
 
     fn command(&mut self, command: Command) -> bool {
@@ -326,7 +349,7 @@ impl Shell {
 
 /// Builds the window around `make_engine` and runs until it closes.
 /// `start` is opened in the first tab instead of the new-tab page.
-pub fn run<F>(make_engine: F, start: Option<String>) -> AureaResult<()>
+pub fn run<F>(make_engine: F, startup: Startup) -> AureaResult<()>
 where
     F: FnOnce(EngineHost) -> EngineSetup,
 {
@@ -351,7 +374,7 @@ where
         profile: crate::browser::DEFAULT_PROFILE,
     });
     let shell = Rc::new(RefCell::new(Shell {
-        controller: AppController::new(setup.engine),
+        controller: AppController::restore(setup.engine, startup.session),
         events,
         #[cfg(feature = "celeris")]
         surfaces: setup.surfaces,
@@ -364,14 +387,22 @@ where
         page: Area::default(),
         scroll: HashMap::new(),
         viewport_sent: None,
+        writer: startup.writer,
+        saved_revision: None,
     }));
 
-    if let Some(input) = start {
+    {
         let mut s = shell.borrow_mut();
-        if let Some(tab) = s.selected() {
-            s.editing = false;
-            s.command(Command::Navigate { tab, input });
+        if let Some(input) = startup.open {
+            s.command(Command::OpenTab { input: Some(input) });
         }
+        // Start typing straight away on a new-tab page.
+        s.editing = s
+            .controller
+            .snapshot()
+            .selected_tab()
+            .is_some_and(|t| t.state == crate::browser::LoadState::Internal);
+        s.saved_revision = Some(s.controller.revision());
     }
 
     // Native child views can deliver window messages while the shell is
@@ -384,6 +415,7 @@ where
             return Ok(());
         };
         s.drain_events();
+        s.persist();
         let result = view::draw(ctx, &mut s);
         if let Err(e) = &result {
             log::error!(target: "ui", "draw: {}", e);
@@ -396,7 +428,12 @@ where
         let Ok(mut s) = input.try_borrow_mut() else {
             return;
         };
+        if matches!(event, WindowEvent::CloseRequested) {
+            s.shut_down();
+            return;
+        }
         let redraw = s.event(&event) || matches!(event, WindowEvent::Resized { .. });
+        s.persist();
         drop(s);
         if redraw {
             request_canvas_redraw(id);
@@ -405,6 +442,17 @@ where
 
     window.show();
     window.run()
+}
+
+/// What the window starts with.
+#[derive(Default)]
+pub struct Startup {
+    /// The saved session to bring back.
+    pub session: crate::browser::session::Session,
+    /// Opened in a new tab after the session is restored.
+    pub open: Option<String>,
+    /// Where changes are saved; none means nothing is saved.
+    pub writer: Option<SessionWriter>,
 }
 
 /// What an engine factory gets to build its engine.
