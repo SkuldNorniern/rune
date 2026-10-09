@@ -9,7 +9,7 @@ repository = "https://github.com/SkuldNorniern/rune"
 
 [dependencies]
 log = "0.4.22"
-aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "a4c7817067712f5a7c6590c0fa2c595a3d8c52da" }
+aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "989e408be039f2543fd2ef3c1e693e6081483e0a" }
 sys-locale = "0.3"
 celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "854505de5e52ccfb721120dff001f6cfbb9a3607", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread"], optional = true }

@@ -10,6 +10,36 @@ use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
 use crate::browser::{LoadState, TabId, WorkspaceId};
 
 pub const SIDEBAR: f32 = 232.0;
+/// How fast hover highlights fade in and out, per second.
+const HOVER_RATE: f32 = 18.0;
+/// How fast the context menu settles in.
+const MENU_RATE: f32 = 22.0;
+
+/// What eases on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Anim {
+    Hover(Hit),
+    Menu,
+}
+
+/// The hover highlight of `hit`, eased: 0 untouched, 1 under the pointer.
+fn hover(shell: &mut Shell, hit: Hit, hovered: Option<Hit>) -> f32 {
+    let target = if hovered == Some(hit) { 1.0 } else { 0.0 };
+    shell.anim.to(Anim::Hover(hit), target, HOVER_RATE)
+}
+
+/// Fills `area` with the hover colour faded in by `t`, over `under`.
+fn highlight(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    under: aurea::render::Color,
+    t: f32,
+) -> AureaResult<()> {
+    if t <= 0.0 {
+        return Ok(());
+    }
+    draw::fill(ctx, area, draw::mix(under, color::HOVER, t))
+}
 const TOOLBAR: f32 = 46.0;
 const BUTTON: f32 = 32.0;
 const ROW: f32 = 34.0;
@@ -19,7 +49,7 @@ const NEW_TAB_TOP: f32 = 76.0;
 const ROWS_TOP: f32 = 118.0;
 const CLOSE: f32 = 24.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hit {
     Back,
     Forward,
@@ -169,6 +199,7 @@ pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Opt
 }
 
 pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> {
+    shell.anim.frame();
     let size = (ctx.width() as f32, ctx.height() as f32);
     shell.size = size;
     let l = layout(size, shell.console_open);
@@ -181,11 +212,15 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     page(ctx, l.page, &snapshot, shell)?;
+    loading_bar(ctx, l.page, &snapshot, shell)?;
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui)?;
     }
-    if let Some(menu) = &shell.menu {
-        menu.draw(ctx, size, shell.mouse, &ui)?;
+    if shell.menu.is_some() {
+        let t = shell.anim.to(Anim::Menu, 1.0, MENU_RATE);
+        if let Some(menu) = &shell.menu {
+            menu.draw(ctx, size, shell.mouse, &ui, t)?;
+        }
     }
     Ok(())
 }
@@ -194,7 +229,7 @@ fn sidebar(
     ctx: &mut dyn DrawingContext,
     l: &Layout,
     snapshot: &Snapshot,
-    shell: &Shell,
+    shell: &mut Shell,
     hovered: Option<Hit>,
     ui: &Font,
 ) -> AureaResult<()> {
@@ -206,9 +241,8 @@ fn sidebar(
     )?;
 
     let profile = profile_area();
-    if hovered == Some(Hit::Profile) {
-        draw::fill(ctx, profile, color::HOVER)?;
-    }
+    let t = hover(shell, Hit::Profile, hovered);
+    highlight(ctx, profile, color::SIDEBAR, t)?;
     let dot = draw::profile_color(snapshot.profile);
     draw::fill(
         ctx,
@@ -227,11 +261,12 @@ fn sidebar(
             break;
         }
         let current = workspace.id == snapshot.workspace;
+        let t = hover(shell, Hit::Workspace(workspace.id), hovered);
         if current {
             draw::fill(ctx, c, color::SELECTED)?;
             draw::outline(ctx, c, 2.0, color::ACCENT)?;
-        } else if hovered == Some(Hit::Workspace(workspace.id)) {
-            draw::fill(ctx, c, color::HOVER)?;
+        } else {
+            highlight(ctx, c, color::SIDEBAR, t)?;
         }
         let tint = if current { color::TEXT } else { color::DIM };
         draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
@@ -241,15 +276,13 @@ fn sidebar(
     }
     let add = chip(snapshot.workspaces.len());
     if add.right() <= l.sidebar.right() {
-        if hovered == Some(Hit::NewWorkspace) {
-            draw::fill(ctx, add, color::HOVER)?;
-        }
+        let t = hover(shell, Hit::NewWorkspace, hovered);
+        highlight(ctx, add, color::SIDEBAR, t)?;
         draw::centred(ctx, "+", add, ui, color::DIM)?;
     }
 
-    if hovered == Some(Hit::NewTab) {
-        draw::fill(ctx, l.new_tab, color::HOVER)?;
-    }
+    let t = hover(shell, Hit::NewTab, hovered);
+    highlight(ctx, l.new_tab, color::SIDEBAR, t)?;
     let plus = Area::new(l.new_tab.x + 10.0, l.new_tab.y, 16.0, l.new_tab.h);
     draw::centred(ctx, "+", plus, ui, color::TEXT)?;
     let text = Area::new(
@@ -267,32 +300,101 @@ fn sidebar(
         }
         let selected = snapshot.selected == Some(tab.id);
         let hot = matches!(hovered, Some(Hit::Tab(id) | Hit::CloseTab(id)) if id == tab.id);
+        let row_hover = if hot { Some(Hit::Tab(tab.id)) } else { None };
+        let t = hover(shell, Hit::Tab(tab.id), row_hover);
         if selected {
             draw::fill(ctx, r, color::SELECTED)?;
             draw::outline(ctx, r, 1.0, color::BORDER)?;
-        } else if hot {
-            draw::fill(ctx, r, color::HOVER)?;
-        }
-        let dot = if tab.state == LoadState::Loading {
-            color::ACCENT
         } else {
-            color::FAINT
-        };
-        draw::fill(
+            highlight(ctx, r, color::SIDEBAR, t)?;
+        }
+        site_icon(
             ctx,
-            Area::new(r.x + 12.0, r.y + r.h / 2.0 - 3.0, 6.0, 6.0),
-            dot,
+            Area::new(r.x + 6.0, r.y + r.h / 2.0 - 8.0, 16.0, 16.0),
+            tab,
+            shell,
         )?;
         let text_w = r.w - 30.0 - if selected || hot { CLOSE + 4.0 } else { 0.0 };
         let label = Area::new(r.x + 26.0, r.y, text_w, r.h);
         draw::label(ctx, &tab_label(shell, tab), label, ui, color::TEXT)?;
         if selected || hot {
             let close = close_button(r);
-            if hovered == Some(Hit::CloseTab(tab.id)) {
-                draw::fill(ctx, close, color::HOVER)?;
-            }
+            let t = hover(shell, Hit::CloseTab(tab.id), hovered);
+            let under = if selected {
+                color::SELECTED
+            } else {
+                color::HOVER
+            };
+            highlight(ctx, close, under, t)?;
             draw::centred(ctx, "×", close, ui, color::DIM)?;
         }
+    }
+    Ok(())
+}
+
+/// The host of a web URL, without `www.`.
+fn host(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!host.is_empty()).then_some(host)
+}
+
+/// A tile with the site's initial, standing in for a favicon; it pulses
+/// while the page loads.
+fn site_icon(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    tab: &TabSnapshot,
+    shell: &mut Shell,
+) -> AureaResult<()> {
+    let small = Font::new(shell.lang.font_family(), 10.0);
+    let Some(host) = host(&tab.url).filter(|_| tab.state != LoadState::Internal) else {
+        draw::fill(ctx, a, color::HOVER)?;
+        return draw::centred(ctx, "+", a, &small, color::DIM);
+    };
+    let mut tile = draw::site_color(host);
+    if tab.state == LoadState::Loading {
+        shell.anim.keep_busy();
+        let pulse = (shell.anim.time() * 5.0).sin() * 0.5 + 0.5;
+        tile = draw::mix(tile, color::SIDEBAR, pulse * 0.6);
+    }
+    draw::fill(ctx, a, tile)?;
+    let letter: String = host
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default();
+    draw::centred(ctx, &letter, a, &small, color::FIELD)
+}
+
+/// A thin bar sliding along the top of the page while it loads.
+fn loading_bar(
+    ctx: &mut dyn DrawingContext,
+    page: Area,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+) -> AureaResult<()> {
+    if !snapshot
+        .selected_tab()
+        .is_some_and(|t| t.state == LoadState::Loading)
+    {
+        return Ok(());
+    }
+    shell.anim.keep_busy();
+    let track = Area::new(page.x, page.y, page.w, 2.0);
+    let phase = (shell.anim.time() * 0.8).fract();
+    let width = page.w * 0.3;
+    let x = page.x + (phase * 1.3 - 0.3) * page.w;
+    let left = x.max(track.x);
+    let right = (x + width).min(track.right());
+    if right > left {
+        draw::fill(
+            ctx,
+            Area::new(left, track.y, right - left, track.h),
+            color::ACCENT,
+        )?;
     }
     Ok(())
 }
@@ -309,7 +411,7 @@ fn toolbar(
     ctx: &mut dyn DrawingContext,
     l: &Layout,
     snapshot: &Snapshot,
-    shell: &Shell,
+    shell: &mut Shell,
     hovered: Option<Hit>,
     ui: &Font,
 ) -> AureaResult<Option<Rect>> {
@@ -326,32 +428,14 @@ fn toolbar(
     let can_forward = tab.is_some_and(|t| t.can_go_forward);
     let loading = tab.is_some_and(|t| t.state == LoadState::Loading);
     let arrows = Font::new(shell.lang.font_family(), 16.0);
-    button(
-        ctx,
-        l.back,
-        "←",
-        can_back,
-        hovered == Some(Hit::Back),
-        &arrows,
-    )?;
-    button(
-        ctx,
-        l.forward,
-        "→",
-        can_forward,
-        hovered == Some(Hit::Forward),
-        &arrows,
-    )?;
+    let t = hover(shell, Hit::Back, hovered);
+    button(ctx, l.back, "←", can_back, t, &arrows)?;
+    let t = hover(shell, Hit::Forward, hovered);
+    button(ctx, l.forward, "→", can_forward, t, &arrows)?;
     let reload = if loading { "×" } else { "↻" };
     let can_reload = tab.is_some_and(|t| t.state != LoadState::Internal);
-    button(
-        ctx,
-        l.reload,
-        reload,
-        can_reload,
-        hovered == Some(Hit::Reload),
-        &arrows,
-    )?;
+    let t = hover(shell, Hit::Reload, hovered);
+    button(ctx, l.reload, reload, can_reload, t, &arrows)?;
 
     let field = l.omnibox;
     draw::fill(ctx, field, color::FIELD)?;
@@ -372,9 +456,63 @@ fn toolbar(
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
         draw::label(ctx, hint, inner, ui, color::FAINT)?;
     } else {
-        draw::label(ctx, &shown, inner, ui, color::TEXT)?;
+        origin(ctx, inner, &shown, shell, ui)?;
     }
     Ok(None)
+}
+
+/// The address at rest: the host stands out, the rest is quiet, `https://`
+/// is implied, and a page over plain `http://` is marked not secure.
+fn origin(
+    ctx: &mut dyn DrawingContext,
+    inner: Area,
+    url: &str,
+    shell: &Shell,
+    ui: &Font,
+) -> AureaResult<()> {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return draw::label(ctx, url, inner, ui, color::TEXT);
+    };
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(host_end);
+    let mut x = inner.x;
+    if scheme == "http" {
+        let tag = shell.lang.text(Text::NotSecure);
+        let w = ctx.measure_text(tag, ui)?.width + 12.0;
+        let chip = Area::new(x - 4.0, inner.y + 8.0, w, inner.h - 16.0);
+        draw::fill(ctx, chip, draw::mix(color::FIELD, color::ERROR, 0.12))?;
+        draw::centred(ctx, tag, chip, ui, color::ERROR)?;
+        x = chip.right() + 8.0;
+    } else if scheme != "https" {
+        let prefix = format!("{scheme}://");
+        draw::label(
+            ctx,
+            &prefix,
+            Area::new(x, inner.y, inner.right() - x, inner.h),
+            ui,
+            color::DIM,
+        )?;
+        x += ctx.measure_text(&prefix, ui)?.width;
+    }
+    let host_w = ctx.measure_text(host, ui)?.width;
+    draw::label(
+        ctx,
+        host,
+        Area::new(x, inner.y, inner.right() - x, inner.h),
+        ui,
+        color::TEXT,
+    )?;
+    let x = x + host_w;
+    if !path.is_empty() && x < inner.right() {
+        draw::label(
+            ctx,
+            path,
+            Area::new(x, inner.y, inner.right() - x, inner.h),
+            ui,
+            color::DIM,
+        )?;
+    }
+    Ok(())
 }
 
 /// The omnibox while typing: text, the input method's composition
@@ -417,16 +555,17 @@ fn omnibox_editing(
     Ok(Rect::new(caret_x, line.y, 1.0, line.h))
 }
 
+/// A toolbar button; `hot` is its eased hover, 0..1.
 fn button(
     ctx: &mut dyn DrawingContext,
     a: Area,
     glyph: &str,
     enabled: bool,
-    hot: bool,
+    hot: f32,
     font: &Font,
 ) -> AureaResult<()> {
-    if enabled && hot {
-        draw::fill(ctx, a, color::HOVER)?;
+    if enabled {
+        highlight(ctx, a, color::TOOLBAR, hot)?;
     }
     let c = if enabled { color::TEXT } else { color::FAINT };
     draw::centred(ctx, glyph, a, font, c)

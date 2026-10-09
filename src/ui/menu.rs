@@ -61,24 +61,30 @@ impl Menu {
         self.items.get(index).map(|(_, action)| action.clone())
     }
 
+    /// `shown` eases from 0 when the menu opens to 1: it fades in and
+    /// drops into place.
     pub fn draw(
         &self,
         ctx: &mut dyn DrawingContext,
         size: (f32, f32),
         mouse: (f32, f32),
         font: &Font,
+        shown: f32,
     ) -> AureaResult<()> {
-        let a = self.area(size);
-        draw::fill(ctx, a, color::FIELD)?;
-        draw::outline(ctx, a, 1.0, color::BORDER)?;
+        let rest = self.area(size);
+        let a = Area::new(rest.x, rest.y - (1.0 - shown) * 6.0, rest.w, rest.h);
+        let fade = |c| draw::mix(color::SIDEBAR, c, shown);
+        draw::fill(ctx, a, fade(color::FIELD))?;
+        draw::outline(ctx, a, 1.0, fade(color::BORDER))?;
         let hovered = self.item_at(size, mouse);
         for (i, (label, _)) in self.items.iter().enumerate() {
             let item = self.item(size, i);
+            let item = Area::new(item.x, item.y - (1.0 - shown) * 6.0, item.w, item.h);
             if hovered == Some(i) {
-                draw::fill(ctx, item, color::HOVER)?;
+                draw::fill(ctx, item, fade(color::HOVER))?;
             }
             let text = Area::new(item.x + 10.0, item.y, item.w - 20.0, item.h);
-            draw::label(ctx, label, text, font, color::TEXT)?;
+            draw::label(ctx, label, text, font, fade(color::TEXT))?;
         }
         Ok(())
     }

@@ -36,6 +36,7 @@ pub enum Text {
     CelerisTest,
     Console,
     NoConsoleMessages,
+    NotSecure,
 }
 
 impl Lang {
@@ -121,6 +122,8 @@ impl Lang {
             (Self::Ko, Text::Console) => "콘솔",
             (Self::En, Text::NoConsoleMessages) => "No messages from this page.",
             (Self::Ko, Text::NoConsoleMessages) => "이 페이지의 메시지가 없습니다.",
+            (Self::En, Text::NotSecure) => "Not secure",
+            (Self::Ko, Text::NotSecure) => "주의 요함",
         }
     }
 }

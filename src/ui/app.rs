@@ -185,6 +185,11 @@ impl App {
             menu: None,
             requests: Vec::new(),
             console_open: kind == WindowKind::EngineTest,
+            anim: {
+                let mut anim = aurea::animation::Tweens::new();
+                anim.set_instant(aurea::reduced_motion());
+                anim
+            },
             console: HashMap::new(),
             mouse: (0.0, 0.0),
             size: (WIDTH as f32, HEIGHT as f32),
@@ -223,6 +228,10 @@ impl App {
             s.drain_events();
             s.persist();
             let result = view::draw(ctx, &mut s);
+            // Something is still easing or loading: draw again next frame.
+            if s.anim.busy() {
+                request_canvas_redraw(id);
+            }
             // Keep the input method's candidate window at the omnibox caret.
             if let Some(area) = s.ime_area
                 && ime_sent != Some(area)

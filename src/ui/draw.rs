@@ -22,6 +22,34 @@ pub mod color {
     pub const PRIVATE: Color = Color::rgb(128, 72, 200);
 }
 
+/// `a` blended towards `b` by `t` (0..1).
+pub fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    let m = |x: u8, y: u8| {
+        let v = f32::from(x) + (f32::from(y) - f32::from(x)) * t;
+        v.round().clamp(0.0, 255.0) as u8
+    };
+    Color::rgb(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
+}
+
+/// A steady colour for a site, from its host name.
+pub fn site_color(host: &str) -> Color {
+    const PALETTE: [Color; 8] = [
+        Color::rgb(66, 133, 244),
+        Color::rgb(219, 68, 55),
+        Color::rgb(15, 157, 88),
+        Color::rgb(171, 71, 188),
+        Color::rgb(0, 150, 136),
+        Color::rgb(239, 108, 0),
+        Color::rgb(92, 107, 192),
+        Color::rgb(124, 140, 40),
+    ];
+    let hash = host.bytes().fold(2_166_136_261u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(16_777_619)
+    });
+    PALETTE[(hash % PALETTE.len() as u32) as usize]
+}
+
 /// A profile's colour, the same wherever it is shown; private is purple.
 pub fn profile_color(profile: Option<crate::browser::ProfileId>) -> Color {
     const PALETTE: [Color; 6] = [

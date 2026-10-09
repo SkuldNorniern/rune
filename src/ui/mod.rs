@@ -55,6 +55,8 @@ pub struct Shell {
     requests: Vec<Request>,
     /// Whether the console panel under the page is showing.
     console_open: bool,
+    /// Eased values for hover, menus and loading.
+    anim: aurea::animation::Tweens<view::Anim>,
     /// Page script messages per tab, newest last.
     console: HashMap<TabId, Vec<(String, String)>>,
     mouse: (f32, f32),
@@ -158,6 +160,7 @@ impl Shell {
             MenuAction::Window(Request::NewCelerisWindow),
         ));
         self.menu = menu::Menu::new(self.mouse, items);
+        self.anim.set(view::Anim::Menu, 0.0);
         true
     }
 
@@ -380,6 +383,7 @@ impl Shell {
             MenuAction::Command(Command::CloseTab(tab)),
         ));
         self.menu = menu::Menu::new(self.mouse, items);
+        self.anim.set(view::Anim::Menu, 0.0);
         true
     }
 
@@ -404,6 +408,7 @@ impl Shell {
             ),
         ];
         self.menu = menu::Menu::new(self.mouse, items);
+        self.anim.set(view::Anim::Menu, 0.0);
         true
     }
 
