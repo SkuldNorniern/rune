@@ -3,9 +3,10 @@
 use aurea::AureaResult;
 use aurea::render::{DrawingContext, Font, FontWeight, Rect};
 
-use super::Shell;
 use super::draw::{self, Area, color};
 use super::lang::Text;
+use super::text_input::TextInput;
+use super::{RenameTarget, Shell};
 use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
 use crate::browser::{LoadState, TabId, WorkspaceId};
 
@@ -211,6 +212,9 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
+    if let Some(caret) = rename_field(ctx, shell, &ui)? {
+        shell.ime_area = Some(caret);
+    }
     page(ctx, l.page, &snapshot, shell)?;
     loading_bar(ctx, l.page, &snapshot, shell)?;
     if let Some(area) = l.console {
@@ -446,7 +450,8 @@ fn toolbar(
     }
     let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
     if shell.editing {
-        return omnibox_editing(ctx, field, inner, shell, ui).map(Some);
+        let hint = shell.lang.text(Text::OmniboxPlaceholder);
+        return text_field(ctx, field, inner, &shell.omnibox, hint, ui).map(Some);
     }
     let shown = tab
         .filter(|t| t.state != LoadState::Internal)
@@ -515,32 +520,31 @@ fn origin(
     Ok(())
 }
 
-/// The omnibox while typing: text, the input method's composition
+/// A field being typed in: its text, the input method's composition
 /// underlined after it, and the caret. Returns the caret area.
-fn omnibox_editing(
+fn text_field(
     ctx: &mut dyn DrawingContext,
     field: Area,
     inner: Area,
-    shell: &Shell,
+    input: &TextInput,
+    placeholder: &str,
     ui: &Font,
 ) -> AureaResult<Rect> {
-    let typed_w = ctx.measure_text(&shell.omnibox, ui)?.width;
-    let composing_w = ctx.measure_text(&shell.preedit, ui)?.width;
+    let typed_w = ctx.measure_text(&input.text, ui)?.width;
+    let composing_w = ctx.measure_text(&input.preedit, ui)?.width;
     let line = Area::new(inner.x, field.y + 7.0, inner.w, field.h - 14.0);
 
-    let selected_all = shell.replace_on_type && !shell.omnibox.is_empty();
-    if selected_all {
+    if input.select_all && !input.text.is_empty() {
         let band = Area::new(inner.x - 2.0, line.y, typed_w.min(inner.w) + 4.0, line.h);
         draw::fill(ctx, band, aurea::render::Color::rgb(200, 218, 250))?;
     }
-    if shell.omnibox.is_empty() && shell.preedit.is_empty() {
-        let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        draw::label(ctx, hint, inner, ui, color::FAINT)?;
+    if input.text.is_empty() && input.preedit.is_empty() {
+        draw::label(ctx, placeholder, inner, ui, color::FAINT)?;
     } else {
-        let text = format!("{}{}", shell.omnibox, shell.preedit);
+        let text = format!("{}{}", input.text, input.preedit);
         draw::label(ctx, &text, inner, ui, color::TEXT)?;
     }
-    if !shell.preedit.is_empty() {
+    if !input.preedit.is_empty() {
         let x = inner.x + typed_w;
         let underline = Area::new(
             x,
@@ -553,6 +557,35 @@ fn omnibox_editing(
     let caret_x = (inner.x + typed_w + composing_w).min(inner.right());
     draw::fill(ctx, Area::new(caret_x, line.y, 1.0, line.h), color::TEXT)?;
     Ok(Rect::new(caret_x, line.y, 1.0, line.h))
+}
+
+/// Where a rename field goes: over the profile label, or over the new-tab
+/// row just under the workspace strip.
+pub fn rename_area(target: RenameTarget) -> Area {
+    match target {
+        RenameTarget::Profile(_) => profile_area(),
+        RenameTarget::Workspace(_) => Area::new(8.0, NEW_TAB_TOP, SIDEBAR - 16.0, ROW - 2.0),
+    }
+}
+
+/// The rename field, when one is open. Returns its caret area.
+fn rename_field(
+    ctx: &mut dyn DrawingContext,
+    shell: &Shell,
+    ui: &Font,
+) -> AureaResult<Option<Rect>> {
+    let Some(rename) = &shell.rename else {
+        return Ok(None);
+    };
+    let field = rename_area(rename.target);
+    draw::fill(ctx, field, color::FIELD)?;
+    draw::outline(ctx, field, 2.0, color::ACCENT)?;
+    let inner = Area::new(field.x + 10.0, field.y, field.w - 20.0, field.h);
+    let hint = match rename.target {
+        RenameTarget::Profile(_) => shell.lang.text(Text::ProfileName),
+        RenameTarget::Workspace(_) => shell.lang.text(Text::WorkspaceName),
+    };
+    text_field(ctx, field, inner, &rename.input, hint, ui).map(Some)
 }
 
 /// A toolbar button; `hot` is its eased hover, 0..1.

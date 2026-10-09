@@ -11,6 +11,7 @@ use aurea::{AureaResult, Container, Window, WindowEvent};
 
 use super::draw::{self, Area};
 use super::lang::{Lang, Text};
+use super::text_input::TextInput;
 use super::{Shell, claim_shortcuts, view};
 use crate::app::{AppController, Command};
 use crate::browser::session::Session;
@@ -177,10 +178,9 @@ impl App {
             kind,
             registry: Rc::clone(&self.registry),
             lang: self.lang,
-            omnibox: String::new(),
+            omnibox: TextInput::default(),
+            rename: None,
             editing: true,
-            replace_on_type: false,
-            preedit: String::new(),
             ime_area: None,
             menu: None,
             requests: Vec::new(),

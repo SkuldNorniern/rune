@@ -37,6 +37,10 @@ pub enum Text {
     Console,
     NoConsoleMessages,
     NotSecure,
+    RenameWorkspace,
+    RenameProfile,
+    WorkspaceName,
+    ProfileName,
 }
 
 impl Lang {
@@ -124,6 +128,14 @@ impl Lang {
             (Self::Ko, Text::NoConsoleMessages) => "이 페이지의 메시지가 없습니다.",
             (Self::En, Text::NotSecure) => "Not secure",
             (Self::Ko, Text::NotSecure) => "주의 요함",
+            (Self::En, Text::RenameWorkspace) => "Rename workspace",
+            (Self::Ko, Text::RenameWorkspace) => "작업 공간 이름 바꾸기",
+            (Self::En, Text::RenameProfile) => "Rename profile",
+            (Self::Ko, Text::RenameProfile) => "프로필 이름 바꾸기",
+            (Self::En, Text::WorkspaceName) => "Workspace name",
+            (Self::Ko, Text::WorkspaceName) => "작업 공간 이름",
+            (Self::En, Text::ProfileName) => "Profile name",
+            (Self::Ko, Text::ProfileName) => "프로필 이름",
         }
     }
 }

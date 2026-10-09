@@ -22,6 +22,8 @@ pub enum MenuAction {
     Window(Request),
     /// Make a profile and give it to the current workspace.
     NewProfile,
+    /// Open a field to rename something.
+    Rename(super::RenameTarget),
 }
 
 pub struct Menu {

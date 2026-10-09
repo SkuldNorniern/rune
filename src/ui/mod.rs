@@ -7,6 +7,7 @@ mod lang;
 mod menu;
 #[cfg(feature = "celeris")]
 mod page;
+mod text_input;
 mod view;
 
 use std::cell::RefCell;
@@ -26,7 +27,20 @@ pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::Area;
 use lang::{Lang, Text};
 use menu::MenuAction;
+use text_input::{Edit, TextInput};
 use view::Hit;
+
+/// What a rename field renames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameTarget {
+    Workspace(WorkspaceId),
+    Profile(crate::browser::ProfileId),
+}
+
+pub struct Rename {
+    target: RenameTarget,
+    input: TextInput,
+}
 
 const WHEEL_STEP: f32 = 48.0;
 /// Console messages kept per tab.
@@ -41,12 +55,11 @@ pub struct Shell {
     kind: WindowKind,
     registry: Rc<RefCell<Registry>>,
     lang: Lang,
-    omnibox: String,
+    /// The address being typed, while `editing`.
+    omnibox: TextInput,
     editing: bool,
-    /// The first key typed replaces the whole omnibox text.
-    replace_on_type: bool,
-    /// Text the input method is composing in the omnibox, not yet typed.
-    preedit: String,
+    /// A name being typed in place, when renaming.
+    rename: Option<Rename>,
     /// Where the omnibox caret was last drawn, for the input method.
     ime_area: Option<aurea::render::Rect>,
     /// An open context menu.
@@ -150,6 +163,12 @@ impl Shell {
                 self.lang.text(Text::NewProfile).to_string(),
                 MenuAction::NewProfile,
             ));
+            if let Some(profile) = snapshot.profile {
+                items.push((
+                    self.lang.text(Text::RenameProfile).to_string(),
+                    MenuAction::Rename(RenameTarget::Profile(profile)),
+                ));
+            }
         }
         items.push((
             self.lang.text(Text::NewPrivateWindow).to_string(),
@@ -267,21 +286,19 @@ impl Shell {
 
     fn focus_omnibox(&mut self) {
         let snapshot = self.controller.snapshot();
-        self.omnibox = snapshot
+        let url = snapshot
             .selected_tab()
             .filter(|t| !crate::browser::navigation::is_internal(&t.url))
             .map(|t| t.url.clone())
             .unwrap_or_default();
+        self.omnibox = TextInput::start(&url);
         self.editing = true;
-        self.replace_on_type = true;
-        self.preedit.clear();
         self.command(Command::ReleaseFocus);
     }
 
     fn submit_omnibox(&mut self) -> bool {
         self.editing = false;
-        self.preedit.clear();
-        let input = std::mem::take(&mut self.omnibox);
+        let input = std::mem::take(&mut self.omnibox).text;
         match self.selected() {
             Some(tab) => {
                 self.scroll.remove(&tab);
@@ -295,6 +312,11 @@ impl Shell {
     fn event(&mut self, event: &WindowEvent) -> bool {
         if self.menu.is_some()
             && let Some(redraw) = self.menu_event(event)
+        {
+            return redraw;
+        }
+        if self.rename.is_some()
+            && let Some(redraw) = self.rename_event(event)
         {
             return redraw;
         }
@@ -366,6 +388,7 @@ impl Shell {
                     Some(MenuAction::NewProfile) => {
                         self.new_profile_for_workspace();
                     }
+                    Some(MenuAction::Rename(target)) => self.start_rename(target),
                     None => {}
                 }
                 Some(true)
@@ -418,10 +441,17 @@ impl Shell {
     }
 
     fn open_workspace_menu(&mut self, workspace: WorkspaceId) -> bool {
+        let mut items = vec![(
+            self.lang.text(Text::RenameWorkspace).to_string(),
+            MenuAction::Rename(RenameTarget::Workspace(workspace)),
+        )];
+        // The last workspace stays: closing it is not offered.
         if self.controller.snapshot().workspaces.len() < 2 {
-            return false;
+            self.menu = menu::Menu::new(self.mouse, items);
+            self.anim.set(view::Anim::Menu, 0.0);
+            return true;
         }
-        let items = vec![
+        items.extend([
             (
                 self.lang.text(Text::CloseWorkspaceKeepTabs).to_string(),
                 MenuAction::Command(Command::DeleteWorkspace {
@@ -436,7 +466,7 @@ impl Shell {
                     close_tabs: true,
                 }),
             ),
-        ];
+        ]);
         self.menu = menu::Menu::new(self.mouse, items);
         self.anim.set(view::Anim::Menu, 0.0);
         true
@@ -462,6 +492,12 @@ impl Shell {
     }
 
     fn click(&mut self, button: MouseButton) -> bool {
+        if let Some(rename) = &self.rename {
+            if view::rename_area(rename.target).contains(self.mouse) {
+                return false;
+            }
+            self.rename = None;
+        }
         let snapshot = self.controller.snapshot();
         let hit = view::hit_test(self.size, &snapshot, self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
@@ -592,68 +628,68 @@ impl Shell {
 
     /// Typing in the omnibox. `None` lets the event fall through.
     fn omnibox_event(&mut self, event: &WindowEvent) -> Option<bool> {
-        match event {
-            WindowEvent::ImePreedit { text, .. } => {
-                if !text.is_empty() && std::mem::take(&mut self.replace_on_type) {
-                    self.omnibox.clear();
-                }
-                self.preedit.clone_from(text);
+        match self.omnibox.event(event)? {
+            Edit::Submit => Some(self.submit_omnibox() || true),
+            Edit::Cancel => {
+                self.editing = false;
+                self.omnibox = TextInput::default();
                 Some(true)
             }
-            WindowEvent::TextInput { text } => {
-                if std::mem::take(&mut self.replace_on_type) {
-                    self.omnibox.clear();
+            Edit::Changed => Some(true),
+            Edit::Quiet => Some(false),
+        }
+    }
+
+    /// Opens a field to rename `target`, filled with its current name.
+    fn start_rename(&mut self, target: RenameTarget) {
+        let current = match target {
+            RenameTarget::Workspace(id) => self
+                .controller
+                .snapshot()
+                .workspaces
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| w.name.clone())
+                .unwrap_or_default(),
+            RenameTarget::Profile(id) => self
+                .registry
+                .borrow()
+                .get(id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+        };
+        self.editing = false;
+        self.rename = Some(Rename {
+            target,
+            input: TextInput::start(&current),
+        });
+        self.command(Command::ReleaseFocus);
+    }
+
+    /// Typing in the rename field. `None` lets the event fall through.
+    fn rename_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        let rename = self.rename.as_mut()?;
+        match rename.input.event(event)? {
+            Edit::Submit => {
+                if let Some(rename) = self.rename.take() {
+                    let name = rename.input.text.trim().to_string();
+                    match rename.target {
+                        RenameTarget::Workspace(workspace) => {
+                            self.command(Command::RenameWorkspace { workspace, name });
+                        }
+                        RenameTarget::Profile(id) => {
+                            self.registry.borrow_mut().rename(id, &name);
+                        }
+                    }
                 }
-                self.omnibox.push_str(text);
                 Some(true)
             }
-            WindowEvent::KeyInput {
-                key,
-                pressed: true,
-                modifiers,
-            } => {
-                let ctrl = modifiers.ctrl || modifiers.meta;
-                match key {
-                    KeyCode::Enter => Some(self.submit_omnibox() || true),
-                    KeyCode::Escape => {
-                        self.editing = false;
-                        self.omnibox.clear();
-                        self.preedit.clear();
-                        Some(true)
-                    }
-                    KeyCode::Backspace => {
-                        if std::mem::take(&mut self.replace_on_type) || ctrl {
-                            self.omnibox.clear();
-                        } else {
-                            self.omnibox.pop();
-                        }
-                        Some(true)
-                    }
-                    KeyCode::A if ctrl => {
-                        self.replace_on_type = true;
-                        Some(true)
-                    }
-                    KeyCode::C if ctrl => {
-                        let _ = aurea::set_clipboard_text(&self.omnibox);
-                        Some(false)
-                    }
-                    KeyCode::V if ctrl => {
-                        if let Some(text) = aurea::clipboard_text() {
-                            if std::mem::take(&mut self.replace_on_type) {
-                                self.omnibox.clear();
-                            }
-                            self.omnibox.push_str(text.trim());
-                        }
-                        Some(true)
-                    }
-                    KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End => {
-                        self.replace_on_type = false;
-                        Some(true)
-                    }
-                    _ => None,
-                }
+            Edit::Cancel => {
+                self.rename = None;
+                Some(true)
             }
-            _ => None,
+            Edit::Changed => Some(true),
+            Edit::Quiet => Some(false),
         }
     }
 }
