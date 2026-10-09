@@ -35,6 +35,35 @@ pub struct Mods {
     pub alt: bool,
 }
 
+const KEYS: [Key; 8] = [
+    Key::T,
+    Key::W,
+    Key::L,
+    Key::R,
+    Key::Tab,
+    Key::F5,
+    Key::Left,
+    Key::Right,
+];
+
+/// Every key and modifier combination that is a shortcut.
+pub fn all() -> Vec<(Key, Mods)> {
+    let mut found = Vec::new();
+    for key in KEYS {
+        for bits in 0..8u8 {
+            let mods = Mods {
+                ctrl: bits & 1 != 0,
+                shift: bits & 2 != 0,
+                alt: bits & 4 != 0,
+            };
+            if shortcut(key, mods).is_some() {
+                found.push((key, mods));
+            }
+        }
+    }
+    found
+}
+
 pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
     let Mods { ctrl, shift, alt } = mods;
     match (key, ctrl, shift, alt) {
@@ -60,6 +89,13 @@ mod tests {
         shift: false,
         alt: false,
     };
+
+    #[test]
+    fn all_lists_every_shortcut_once() {
+        let all = all();
+        assert_eq!(all.len(), 10);
+        assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
+    }
 
     #[test]
     fn modifiers_must_match_exactly() {

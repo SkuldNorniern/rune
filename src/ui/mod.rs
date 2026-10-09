@@ -392,6 +392,41 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
     })
 }
 
+/// The Aurea key code for a shortcut key.
+fn aurea_key(key: Key) -> KeyCode {
+    match key {
+        Key::T => KeyCode::T,
+        Key::W => KeyCode::W,
+        Key::L => KeyCode::L,
+        Key::R => KeyCode::R,
+        Key::Tab => KeyCode::Tab,
+        Key::F5 => KeyCode::F5,
+        Key::Left => KeyCode::Left,
+        Key::Right => KeyCode::Right,
+    }
+}
+
+/// Keeps the browser's shortcuts from a focused page. Ctrl is Command on
+/// macOS. WebView2 pages are separate processes and forward their own.
+fn claim_shortcuts(window: &Window) {
+    let keys: Vec<_> = shortcuts::all()
+        .into_iter()
+        .map(|(key, mods)| {
+            let command = mods.ctrl;
+            let modifiers = aurea::Modifiers {
+                shift: mods.shift,
+                alt: mods.alt,
+                ctrl: command && !cfg!(target_os = "macos"),
+                meta: command && cfg!(target_os = "macos"),
+            };
+            (aurea_key(key), modifiers)
+        })
+        .collect();
+    if let Err(e) = window.set_shortcuts(&keys) {
+        log::warn!(target: "ui", "window shortcuts unavailable: {e}");
+    }
+}
+
 /// Builds the window around `make_engine` and runs until it closes.
 /// `start` is opened in the first tab instead of the new-tab page.
 pub fn run<F>(make_engine: F, startup: Startup) -> AureaResult<()>
@@ -405,6 +440,7 @@ where
     let mut layout = Stack::new(Orientation::Vertical)?;
     layout.add(canvas.clone())?;
     window.set_content(layout)?;
+    claim_shortcuts(&window);
     let window = Rc::new(window);
 
     // Engine threads wake the UI by asking for a redraw; the draw drains
