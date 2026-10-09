@@ -10,6 +10,8 @@ pub enum LoadState {
     Failed(String),
     /// The engine view died. The tab stays and can be reloaded.
     Crashed,
+    /// Restored from a saved session and not loaded yet. Loads when selected.
+    Unloaded,
 }
 
 /// A page. Only the controller changes it.
@@ -39,6 +41,26 @@ impl Tab {
             generation: 0,
             has_view: false,
             history: vec![NEW_TAB_URL.to_string()],
+            position: 0,
+        }
+    }
+
+    /// A tab from a saved session: its page is remembered but not loaded.
+    pub(crate) fn restored(id: TabId, url: &str, title: &str, pinned: bool) -> Self {
+        let state = if is_internal(url) {
+            LoadState::Internal
+        } else {
+            LoadState::Unloaded
+        };
+        Self {
+            id,
+            url: url.to_string(),
+            title: title.to_string(),
+            state,
+            pinned,
+            generation: 0,
+            has_view: false,
+            history: vec![url.to_string()],
             position: 0,
         }
     }

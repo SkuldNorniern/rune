@@ -305,7 +305,7 @@ fn page(
             message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell)
         }
         LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell),
-        LoadState::Loading | LoadState::Ready => {
+        LoadState::Loading | LoadState::Ready | LoadState::Unloaded => {
             if shell.paint_frame(ctx, a, tab.id, family)? {
                 return Ok(());
             }

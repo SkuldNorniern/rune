@@ -1,6 +1,7 @@
 //! Browser data model: identities, tabs and navigation input.
 
 pub mod navigation;
+pub mod session;
 pub mod tab;
 
 pub use tab::{LoadState, Tab};

@@ -1,4 +1,5 @@
 use crate::browser::navigation::{DEFAULT_SEARCH, is_internal, resolve_input};
+use crate::browser::session::{Session, TabRecord};
 use crate::browser::{LoadState, ProfileId, Tab, TabId, WorkspaceId};
 use crate::engine::{Engine, EngineCommand, EngineEvent};
 
@@ -108,11 +109,19 @@ pub struct AppController {
     next_generation: u64,
     search_template: String,
     viewport: Option<Viewport>,
+    /// Bumped on every visible change, so savers know when to save.
+    revision: u64,
 }
 
 impl AppController {
     /// Starts with one profile, one workspace and one new-tab page.
     pub fn new(engine: Box<dyn Engine>) -> Self {
+        Self::restore(engine, Session::default())
+    }
+
+    /// Brings back a saved session. Tabs come back unloaded; only the
+    /// selected one loads now, the rest when they are selected.
+    pub fn restore(engine: Box<dyn Engine>, session: Session) -> Self {
         let mut controller = Self {
             engine,
             profile: crate::browser::DEFAULT_PROFILE,
@@ -124,9 +133,49 @@ impl AppController {
             next_generation: 1,
             search_template: DEFAULT_SEARCH.to_string(),
             viewport: None,
+            revision: 0,
         };
-        controller.open_tab(None);
+        for record in &session.tabs {
+            let id = TabId::new(controller.next_tab);
+            controller.next_tab += 1;
+            let tab = Tab::restored(id, &record.url, &record.title, record.pinned);
+            controller.tabs.push(tab);
+        }
+        let selected = session
+            .selected
+            .and_then(|i| controller.tabs.get(i))
+            .or(controller.tabs.first())
+            .map(Tab::id);
+        match selected {
+            Some(id) => {
+                controller.select(id);
+            }
+            None => controller.open_tab(None),
+        }
         controller
+    }
+
+    /// Changes whenever something visible changed.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// The window as it should be saved.
+    pub fn session(&self) -> Session {
+        Session {
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| TabRecord {
+                    url: t.url().to_string(),
+                    title: t.title().to_string(),
+                    pinned: t.is_pinned(),
+                })
+                .collect(),
+            selected: self
+                .selected
+                .and_then(|s| self.tabs.iter().position(|t| t.id() == s)),
+        }
     }
 
     pub fn engine_name(&self) -> &'static str {
@@ -160,6 +209,12 @@ impl AppController {
 
     /// Applies a UI command. Returns whether anything visible changed.
     pub fn dispatch(&mut self, command: Command) -> bool {
+        let changed = self.apply(command);
+        self.revision += u64::from(changed);
+        changed
+    }
+
+    fn apply(&mut self, command: Command) -> bool {
         match command {
             Command::OpenTab { input } => {
                 let url = input.and_then(|i| resolve_input(&i, &self.search_template));
@@ -215,6 +270,12 @@ impl AppController {
     /// Applies an engine event. Events for closed tabs or superseded
     /// navigations are dropped. Returns whether anything visible changed.
     pub fn handle_event(&mut self, event: EngineEvent) -> bool {
+        let changed = self.apply_event(event);
+        self.revision += u64::from(changed);
+        changed
+    }
+
+    fn apply_event(&mut self, event: EngineEvent) -> bool {
         if let EngineEvent::OpenTabRequested { tab, url } = &event {
             // Only web pages may be opened this way, and only by a live tab.
             let web = url.starts_with("https://") || url.starts_with("http://");
@@ -322,7 +383,13 @@ impl AppController {
             });
         }
         self.selected = Some(id);
-        if self.tab(id).is_some_and(Tab::has_view) {
+        let unloaded = self
+            .tab(id)
+            .filter(|t| *t.state() == LoadState::Unloaded)
+            .map(|t| t.url().to_string());
+        if let Some(url) = unloaded {
+            self.navigate(id, &url, false);
+        } else if self.tab(id).is_some_and(Tab::has_view) {
             self.engine.handle(EngineCommand::SetVisible {
                 tab: id,
                 visible: true,
@@ -674,6 +741,68 @@ mod tests {
         let commands = log.take();
         assert_eq!(commands[0], EngineCommand::CreateView { tab });
         assert_eq!(commands[1], viewport.resize(tab));
+    }
+
+    fn saved(urls: &[&str], selected: usize) -> Session {
+        Session {
+            tabs: urls
+                .iter()
+                .map(|u| TabRecord {
+                    url: u.to_string(),
+                    title: format!("title of {u}"),
+                    pinned: u.contains("pin"),
+                })
+                .collect(),
+            selected: Some(selected),
+        }
+    }
+
+    #[test]
+    fn restore_loads_only_the_selected_tab() {
+        let (engine, log) = FakeEngine::new();
+        let session = saved(&["https://a.com", "https://b.com", "https://c.com"], 1);
+        let mut c = AppController::restore(Box::new(engine), session);
+        let snap = c.snapshot();
+        assert_eq!(snap.tabs.len(), 3);
+        assert_eq!(snap.tabs[0].state, LoadState::Unloaded);
+        assert_eq!(snap.tabs[1].state, LoadState::Loading);
+        assert_eq!(snap.tabs[0].title, "title of https://a.com");
+        let creates = |cmds: &[EngineCommand]| {
+            cmds.iter()
+                .filter(|c| matches!(c, EngineCommand::CreateView { .. }))
+                .count()
+        };
+        assert_eq!(creates(&log.take()), 1);
+
+        c.dispatch(Command::SelectTab(snap.tabs[2].id));
+        assert_eq!(creates(&log.take()), 1);
+        assert_eq!(c.snapshot().tabs[2].state, LoadState::Loading);
+    }
+
+    #[test]
+    fn session_round_trips_order_pins_and_selection() {
+        let session = saved(&["https://pin.com", "rune://newtab", "https://b.com"], 2);
+        let c = AppController::restore(Box::new(FakeEngine::default()), session.clone());
+        assert_eq!(c.session(), session);
+        assert!(c.snapshot().tabs[0].pinned);
+        assert_eq!(c.snapshot().tabs[1].state, LoadState::Internal);
+    }
+
+    #[test]
+    fn empty_session_starts_with_a_new_tab() {
+        let c = AppController::restore(Box::new(FakeEngine::default()), Session::default());
+        assert_eq!(c.snapshot().tabs.len(), 1);
+    }
+
+    #[test]
+    fn revision_moves_only_on_visible_change() {
+        let (mut c, _log) = controller();
+        let start = c.revision();
+        let tab = selected(&c);
+        c.dispatch(Command::SelectTab(tab));
+        assert_eq!(c.revision(), start);
+        go(&mut c, "a.com");
+        assert!(c.revision() > start);
     }
 
     #[test]
