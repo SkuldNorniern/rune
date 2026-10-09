@@ -185,6 +185,7 @@ impl App {
             menu: None,
             requests: Vec::new(),
             console_open: kind == WindowKind::EngineTest,
+            cursor: aurea::CursorIcon::Default,
             anim: {
                 let mut anim = aurea::animation::Tweens::new();
                 anim.set_instant(aurea::reduced_motion());
@@ -248,6 +249,8 @@ impl App {
 
         let input = Rc::clone(&shell);
         let app = self.me.clone();
+        let cursor_window = Rc::downgrade(&window);
+        let shown_cursor = std::cell::Cell::new(aurea::CursorIcon::Default);
         let handle = window.handle();
         window.on_event(move |event| {
             let Ok(mut s) = input.try_borrow_mut() else {
@@ -264,7 +267,14 @@ impl App {
             let redraw = s.event(&event) || matches!(event, WindowEvent::Resized { .. });
             s.persist();
             let requests = std::mem::take(&mut s.requests);
+            let cursor = s.cursor;
             drop(s);
+            if cursor != shown_cursor.get()
+                && let Some(window) = cursor_window.upgrade()
+            {
+                shown_cursor.set(cursor);
+                let _ = window.set_cursor(cursor);
+            }
             if redraw {
                 request_canvas_redraw(id);
             }

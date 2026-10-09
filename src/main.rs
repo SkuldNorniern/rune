@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 
 use std::rc::Rc;
+#[cfg(feature = "celeris")]
+use std::sync::Arc;
 
 use rune::engine::NoEngine;
 use rune::ui::{self, EngineHost, EngineSetup};
@@ -38,7 +40,12 @@ fn engine(host: EngineHost) -> EngineSetup {
 
     #[cfg(feature = "celeris")]
     if wanted == "celeris" || !cfg!(feature = "system") {
-        match rune::engine::celeris::CelerisEngine::new(host.sink.clone()) {
+        match rune::engine::celeris::CelerisEngine::new(
+            host.sink.clone(),
+            Arc::new(rune::engine::celeris::AureaMeasure::new(
+                ui::page_font_family(),
+            )),
+        ) {
             Ok(engine) => {
                 let surfaces = Some(engine.surfaces());
                 return EngineSetup {

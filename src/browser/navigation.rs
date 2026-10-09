@@ -42,6 +42,68 @@ fn looks_like_host(input: &str) -> bool {
     host == "localhost" || (host.contains('.') && !host.starts_with('.') && !host.ends_with('.'))
 }
 
+/// Resolves a link's `href` against the page it is on. `None` for links
+/// that do not load a page here: fragments of the same page, `javascript:`,
+/// `mailto:` and the like.
+pub fn resolve_link(base: &str, href: &str) -> Option<String> {
+    let href = href.trim();
+    if href.is_empty() || href.starts_with('#') {
+        return None;
+    }
+    if let Some((scheme, _)) = href.split_once(':')
+        && !scheme.is_empty()
+        && scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+    {
+        let scheme = scheme.to_ascii_lowercase();
+        return (scheme == "http" || scheme == "https").then(|| href.to_string());
+    }
+    let (scheme, rest) = base.split_once("://")?;
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let origin = format!("{scheme}://{}", &rest[..authority_end]);
+    if let Some(network) = href.strip_prefix("//") {
+        return Some(format!("{scheme}://{network}"));
+    }
+    if href.starts_with('/') {
+        return Some(format!("{origin}{href}"));
+    }
+    let path = rest[authority_end..].split(['?', '#']).next().unwrap_or("");
+    if href.starts_with('?') {
+        let path = if path.is_empty() { "/" } else { path };
+        return Some(format!("{origin}{path}{href}"));
+    }
+    let dir = path.rfind('/').map_or("/", |i| &path[..=i]);
+    Some(format!(
+        "{origin}{}",
+        normalize_path(&format!("{dir}{href}"))
+    ))
+}
+
+/// Removes `.` and `..` segments from an absolute path, keeping any query.
+fn normalize_path(path: &str) -> String {
+    let (path, query) = match path.find(['?', '#']) {
+        Some(i) => path.split_at(i),
+        None => (path, ""),
+    };
+    let mut out: Vec<&str> = Vec::new();
+    let segments: Vec<&str> = path.split('/').skip(1).collect();
+    for (i, segment) in segments.iter().enumerate() {
+        match *segment {
+            "." => {}
+            ".." => {
+                out.pop();
+            }
+            s => out.push(s),
+        }
+        // A trailing `.` or `..` still names a directory.
+        if i + 1 == segments.len() && (*segment == "." || *segment == "..") {
+            out.push("");
+        }
+    }
+    format!("/{}{query}", out.join("/"))
+}
+
 /// `application/x-www-form-urlencoded` for a query value.
 fn encode_query(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -100,6 +162,35 @@ mod tests {
         assert_eq!(
             resolve("a.").as_deref(),
             Some("https://duckduckgo.com/?q=a.")
+        );
+    }
+
+    #[test]
+    fn links_resolve_against_their_page() {
+        let base = "https://a.com/docs/guide/intro.html?x=1";
+        let cases = [
+            ("https://b.org/", Some("https://b.org/")),
+            ("//cdn.a.com/x.js", Some("https://cdn.a.com/x.js")),
+            ("/about", Some("https://a.com/about")),
+            ("next.html", Some("https://a.com/docs/guide/next.html")),
+            ("../api/", Some("https://a.com/docs/api/")),
+            ("./img/../more", Some("https://a.com/docs/guide/more")),
+            ("..", Some("https://a.com/docs/")),
+            (
+                "?page=2",
+                Some("https://a.com/docs/guide/intro.html?page=2"),
+            ),
+            ("#top", None),
+            ("javascript:void(0)", None),
+            ("mailto:me@a.com", None),
+            ("", None),
+        ];
+        for (href, want) in cases {
+            assert_eq!(resolve_link(base, href).as_deref(), want, "{href}");
+        }
+        assert_eq!(
+            resolve_link("http://h.com", "x").as_deref(),
+            Some("http://h.com/x")
         );
     }
 

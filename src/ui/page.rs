@@ -11,6 +11,21 @@ const LINE: f32 = 24.0;
 const SCROLLBAR: f32 = 8.0;
 const PLACEHOLDER: Color = Color::rgb(255, 247, 222);
 const THUMB: Color = Color::rgb(190, 194, 200);
+const LINK: Color = Color::rgb(0, 0, 238);
+
+/// The `href` of the link at `point`, in page content coordinates.
+pub fn link_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
+    list.items().iter().rev().find_map(|item| match item {
+        DisplayItem::Link {
+            href,
+            x,
+            y,
+            width,
+            height,
+        } if Area::new(*x, *y, *width, *height).contains(point) => Some(href.as_str()),
+        _ => None,
+    })
+}
 
 /// The bottom edge of the lowest item.
 pub fn content_height(list: &DisplayList) -> f32 {
@@ -19,7 +34,8 @@ pub fn content_height(list: &DisplayList) -> f32 {
             DisplayItem::Text { y, .. } => *y + LINE,
             DisplayItem::Rectangle { y, height, .. }
             | DisplayItem::Image { y, height, .. }
-            | DisplayItem::Button { y, height, .. } => *y + *height,
+            | DisplayItem::Button { y, height, .. }
+            | DisplayItem::Link { y, height, .. } => *y + *height,
         };
         max.max(bottom)
     })
@@ -114,6 +130,19 @@ fn item_paint(
             draw::fill(ctx, area, PLACEHOLDER)?;
             draw::outline(ctx, area, 1.0, color::BORDER)?;
             draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, color::DIM)
+        }
+        DisplayItem::Link {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            let underline = Area::new(*x, *y + height - 4.0, *width, 1.0);
+            draw::fill(ctx, underline, LINK)
         }
         DisplayItem::Button {
             text,

@@ -57,6 +57,8 @@ pub struct Shell {
     console_open: bool,
     /// Eased values for hover, menus and loading.
     anim: aurea::animation::Tweens<view::Anim>,
+    /// The pointer shape the window should show.
+    cursor: aurea::CursorIcon,
     /// Page script messages per tab, newest last.
     console: HashMap<TabId, Vec<(String, String)>>,
     mouse: (f32, f32),
@@ -204,6 +206,29 @@ impl Shell {
         }
     }
 
+    /// The resolved URL of the link under the pointer, on a page Rune
+    /// draws itself.
+    fn link_under_pointer(&self) -> Option<String> {
+        if !self.page.contains(self.mouse) {
+            return None;
+        }
+        #[cfg(feature = "celeris")]
+        {
+            let snapshot = self.controller.snapshot();
+            let tab = snapshot.selected_tab()?;
+            let frame = self.surfaces.as_ref()?.frame(tab.id)?;
+            let scroll = self.scroll.get(&tab.id).copied().unwrap_or(0.0);
+            let point = (
+                self.mouse.0 - self.page.x,
+                self.mouse.1 - self.page.y + scroll,
+            );
+            let href = page::link_at(&frame, point)?;
+            crate::browser::navigation::resolve_link(&tab.url, href)
+        }
+        #[cfg(not(feature = "celeris"))]
+        None
+    }
+
     fn content_height(&self, _tab: TabId) -> f32 {
         #[cfg(feature = "celeris")]
         if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
@@ -283,6 +308,11 @@ impl Shell {
                 let snapshot = self.controller.snapshot();
                 let before = view::hit_test(self.size, &snapshot, self.mouse);
                 self.mouse = (*x as f32, *y as f32);
+                self.cursor = if self.link_under_pointer().is_some() {
+                    aurea::CursorIcon::Pointer
+                } else {
+                    aurea::CursorIcon::Default
+                };
                 before != view::hit_test(self.size, &snapshot, self.mouse)
             }
             WindowEvent::MouseButton {
@@ -437,6 +467,15 @@ impl Shell {
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
         match (button, hit) {
+            (MouseButton::Left, None) if self.link_under_pointer().is_some() => {
+                match (tab, self.link_under_pointer()) {
+                    (Some(tab), Some(url)) => {
+                        self.scroll.remove(&tab);
+                        self.command(Command::Navigate { tab, input: url })
+                    }
+                    _ => was_editing,
+                }
+            }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
                 self.focus_omnibox();
                 true
@@ -669,6 +708,12 @@ fn claim_shortcuts(window: &Window) {
     if let Err(e) = window.set_shortcuts(&keys) {
         log::warn!(target: "ui", "window shortcuts unavailable: {e}");
     }
+}
+
+/// The font family pages Rune paints itself are drawn in, for the language
+/// in use. Engines that lay text out for Rune measure with it.
+pub fn page_font_family() -> &'static str {
+    Lang::detect().font_family()
 }
 
 /// Opens the default profile's window, `open` in a new tab, and runs until

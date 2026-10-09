@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use celeris::rendering::DisplayList;
+use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure};
 
 use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
 use crate::browser::TabId;
@@ -38,11 +38,36 @@ pub struct CelerisEngine {
     sink: EventSink,
     surfaces: Surfaces,
     runtime: Arc<tokio::runtime::Runtime>,
+    measure: Arc<dyn TextMeasure>,
     viewports: HashMap<TabId, (u32, u32)>,
 }
 
+/// Measures text with Aurea in the family Rune paints Celeris pages with,
+/// so Celeris places text where it will actually be drawn.
+pub struct AureaMeasure {
+    family: String,
+}
+
+impl AureaMeasure {
+    pub fn new(family: &str) -> Self {
+        Self {
+            family: family.to_string(),
+        }
+    }
+}
+
+impl TextMeasure for AureaMeasure {
+    fn width(&self, text: &str, font_size: f32) -> f32 {
+        let font = aurea::render::Font::new(&self.family, font_size);
+        aurea::render::measure_text(text, &font)
+            .map(|m| m.width)
+            .unwrap_or_else(|_| EstimatedMeasure.width(text, font_size))
+    }
+}
+
 impl CelerisEngine {
-    pub fn new(sink: EventSink) -> std::io::Result<Self> {
+    /// `measure` is how wide text will be when Rune paints it.
+    pub fn new(sink: EventSink, measure: Arc<dyn TextMeasure>) -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("celeris-io")
@@ -52,6 +77,7 @@ impl CelerisEngine {
             sink,
             surfaces: Surfaces::default(),
             runtime: Arc::new(runtime),
+            measure,
             viewports: HashMap::new(),
         })
     }
@@ -67,12 +93,15 @@ impl CelerisEngine {
             .get(&tab)
             .copied()
             .unwrap_or(DEFAULT_VIEWPORT);
-        let sink = self.sink.clone();
-        let surfaces = self.surfaces.clone();
-        let runtime = Arc::clone(&self.runtime);
+        let context = LoadContext {
+            runtime: Arc::clone(&self.runtime),
+            sink: self.sink.clone(),
+            surfaces: self.surfaces.clone(),
+            measure: Arc::clone(&self.measure),
+        };
         let spawned = std::thread::Builder::new()
             .name(format!("celeris-load-{}", tab.get()))
-            .spawn(move || load(&runtime, &sink, &surfaces, tab, generation, &url, viewport));
+            .spawn(move || load(&context, tab, generation, &url, viewport));
         if let Err(e) = spawned {
             self.sink.send(EngineEvent::LoadFailed {
                 tab,
@@ -85,16 +114,24 @@ impl CelerisEngine {
 
 /// Runs on its own thread: `celeris::Browser` is not `Send`, so each load
 /// owns one and drives it on the shared runtime with `block_on`.
+/// What a load thread shares with the engine.
+struct LoadContext {
+    runtime: Arc<tokio::runtime::Runtime>,
+    sink: EventSink,
+    surfaces: Surfaces,
+    measure: Arc<dyn TextMeasure>,
+}
+
 fn load(
-    runtime: &tokio::runtime::Runtime,
-    sink: &EventSink,
-    surfaces: &Surfaces,
+    context: &LoadContext,
     tab: TabId,
     generation: u64,
     url: &str,
     (width, height): (u32, u32),
 ) {
-    sink.send(EngineEvent::NavigationStarted { tab, generation });
+    context
+        .sink
+        .send(EngineEvent::NavigationStarted { tab, generation });
     let config = celeris::BrowserConfig {
         headless: false,
         debug: false,
@@ -104,7 +141,7 @@ fn load(
         Ok(b) => b,
         Err(e) => {
             let message = e.to_string();
-            sink.send(EngineEvent::LoadFailed {
+            context.sink.send(EngineEvent::LoadFailed {
                 tab,
                 generation,
                 message,
@@ -113,11 +150,12 @@ fn load(
         }
     };
     browser.set_viewport_size(width, height);
+    browser.set_text_measure(Arc::clone(&context.measure));
     let (console_tx, console_rx) = std::sync::mpsc::channel();
     browser.set_console_log_sender(console_tx);
-    let result = runtime.block_on(browser.load_url(url));
+    let result = context.runtime.block_on(browser.load_url(url));
     for (level, message) in console_rx.try_iter() {
-        sink.send(EngineEvent::Console {
+        context.sink.send(EngineEvent::Console {
             tab,
             level,
             message,
@@ -127,7 +165,7 @@ fn load(
         Ok((display_list, _text)) => display_list,
         Err(e) => {
             let message = e.to_string();
-            sink.send(EngineEvent::LoadFailed {
+            context.sink.send(EngineEvent::LoadFailed {
                 tab,
                 generation,
                 message,
@@ -136,27 +174,29 @@ fn load(
         }
     };
     {
-        let mut state = surfaces.lock();
+        let mut state = context.surfaces.lock();
         if state.wanted.get(&tab) != Some(&generation) {
             return;
         }
         state.frames.insert(tab, Arc::new(display_list));
     }
-    sink.send(EngineEvent::NavigationCommitted {
+    context.sink.send(EngineEvent::NavigationCommitted {
         tab,
         generation,
         url: url.to_string(),
     });
     if let Some(title) = browser.title() {
         let title = title.to_string();
-        sink.send(EngineEvent::TitleChanged {
+        context.sink.send(EngineEvent::TitleChanged {
             tab,
             generation,
             title,
         });
     }
-    sink.send(EngineEvent::FrameReady { tab });
-    sink.send(EngineEvent::NavigationFinished { tab, generation });
+    context.sink.send(EngineEvent::FrameReady { tab });
+    context
+        .sink
+        .send(EngineEvent::NavigationFinished { tab, generation });
 }
 
 impl Engine for CelerisEngine {
