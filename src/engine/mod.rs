@@ -7,6 +7,8 @@
 #[cfg(feature = "celeris")]
 pub mod celeris;
 pub mod fake;
+#[cfg(feature = "system")]
+pub mod system;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};

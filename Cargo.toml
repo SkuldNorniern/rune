@@ -14,9 +14,12 @@ sys-locale = "0.3"
 celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "07784df2f3e5a227bd11277cd0742f4c75c2aa7f", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
+wry = { version = "0.57", optional = true }
 
 [features]
-default = ["celeris"]
+default = ["celeris", "system"]
+# Platform WebView (WebView2, WKWebView, WebKitGTK) through Wry.
+system = ["dep:wry"]
 # Celeris engine, drawn into an Aurea canvas.
 celeris = ["dep:celeris", "dep:tokio", "dep:rustls"]
 

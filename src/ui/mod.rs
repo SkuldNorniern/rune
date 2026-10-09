@@ -325,14 +325,19 @@ impl Shell {
 }
 
 /// Builds the window around `make_engine` and runs until it closes.
-pub fn run<F>(make_engine: F) -> AureaResult<()>
+/// `start` is opened in the first tab instead of the new-tab page.
+pub fn run<F>(make_engine: F, start: Option<String>) -> AureaResult<()>
 where
-    F: FnOnce(crate::engine::EventSink) -> EngineSetup,
+    F: FnOnce(EngineHost) -> EngineSetup,
 {
     let mut window = Window::new("Rune", WIDTH as i32, HEIGHT as i32)?;
     let canvas = Canvas::new(WIDTH, HEIGHT, RendererBackend::Cpu)?;
     canvas.set_background_color(draw::color::PAGE);
     let id = canvas.id();
+    let mut layout = Stack::new(Orientation::Vertical)?;
+    layout.add(canvas.clone())?;
+    window.set_content(layout)?;
+    let window = Rc::new(window);
 
     // Engine threads wake the UI by asking for a redraw; the draw drains
     // the queue first.
@@ -340,7 +345,11 @@ where
         EVENT_QUEUE,
         Some(Arc::new(move || request_canvas_redraw(id))),
     );
-    let setup = make_engine(sink);
+    let setup = make_engine(EngineHost {
+        sink,
+        window: Rc::clone(&window),
+        profile: crate::browser::DEFAULT_PROFILE,
+    });
     let shell = Rc::new(RefCell::new(Shell {
         controller: AppController::new(setup.engine),
         events,
@@ -357,9 +366,23 @@ where
         viewport_sent: None,
     }));
 
+    if let Some(input) = start {
+        let mut s = shell.borrow_mut();
+        if let Some(tab) = s.selected() {
+            s.editing = false;
+            s.command(Command::Navigate { tab, input });
+        }
+    }
+
+    // Native child views can deliver window messages while the shell is
+    // busy inside an engine call; those re-entrant calls back off instead
+    // of borrowing twice.
     let drawn = Rc::clone(&shell);
     canvas.set_draw_callback(move |ctx| {
-        let mut s = drawn.borrow_mut();
+        let Ok(mut s) = drawn.try_borrow_mut() else {
+            request_canvas_redraw(id);
+            return Ok(());
+        };
         s.drain_events();
         let result = view::draw(ctx, &mut s);
         if let Err(e) = &result {
@@ -370,20 +393,26 @@ where
 
     let input = Rc::clone(&shell);
     window.on_event(move |event| {
-        let redraw = {
-            let mut s = input.borrow_mut();
-            s.event(&event) || matches!(event, WindowEvent::Resized { .. })
+        let Ok(mut s) = input.try_borrow_mut() else {
+            return;
         };
+        let redraw = s.event(&event) || matches!(event, WindowEvent::Resized { .. });
+        drop(s);
         if redraw {
             request_canvas_redraw(id);
         }
     });
 
-    let mut layout = Stack::new(Orientation::Vertical)?;
-    layout.add(canvas)?;
-    window.set_content(layout)?;
     window.show();
     window.run()
+}
+
+/// What an engine factory gets to build its engine.
+pub struct EngineHost {
+    pub sink: crate::engine::EventSink,
+    /// The window native child views attach to.
+    pub window: Rc<Window>,
+    pub profile: crate::browser::ProfileId,
 }
 
 /// What an engine factory hands back to the window.

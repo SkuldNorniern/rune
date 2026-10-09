@@ -1,7 +1,7 @@
 use std::process::ExitCode;
 
-use rune::engine::{EventSink, NoEngine};
-use rune::ui::{self, EngineSetup};
+use rune::engine::NoEngine;
+use rune::ui::{self, EngineHost, EngineSetup};
 
 fn main() -> ExitCode {
     if let Err(e) = aurea::logger::init(log::LevelFilter::Info) {
@@ -16,7 +16,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    match ui::run(engine) {
+    match ui::run(engine, std::env::args().nth(1)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
@@ -25,20 +25,41 @@ fn main() -> ExitCode {
     }
 }
 
-fn engine(sink: EventSink) -> EngineSetup {
+/// The platform WebView by default; `RUNE_ENGINE=celeris` picks Celeris.
+fn engine(host: EngineHost) -> EngineSetup {
+    let wanted = std::env::var("RUNE_ENGINE").unwrap_or_default();
+
     #[cfg(feature = "celeris")]
-    match rune::engine::celeris::CelerisEngine::new(sink.clone()) {
-        Ok(engine) => {
-            let surfaces = Some(engine.surfaces());
-            return EngineSetup {
-                engine: Box::new(engine),
-                surfaces,
-            };
+    if wanted == "celeris" || !cfg!(feature = "system") {
+        match rune::engine::celeris::CelerisEngine::new(host.sink.clone()) {
+            Ok(engine) => {
+                let surfaces = Some(engine.surfaces());
+                return EngineSetup {
+                    engine: Box::new(engine),
+                    surfaces,
+                };
+            }
+            Err(e) => log::error!(target: "engine", "Celeris failed to start: {e}"),
         }
-        Err(e) => log::error!(target: "engine", "Celeris failed to start: {e}"),
     }
+
+    #[cfg(feature = "system")]
+    if wanted != "celeris" {
+        let engine = rune::engine::system::SystemEngine::new(
+            host.window.clone(),
+            host.sink.clone(),
+            host.profile,
+        );
+        return EngineSetup {
+            engine: Box::new(engine),
+            #[cfg(feature = "celeris")]
+            surfaces: None,
+        };
+    }
+
+    let _ = wanted;
     EngineSetup {
-        engine: Box::new(NoEngine::new(sink)),
+        engine: Box::new(NoEngine::new(host.sink)),
         #[cfg(feature = "celeris")]
         surfaces: None,
     }
