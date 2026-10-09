@@ -123,6 +123,12 @@ pub enum EngineEvent {
         level: String,
         message: String,
     },
+    /// The page's icon.
+    FaviconChanged {
+        tab: TabId,
+        generation: u64,
+        icon: crate::browser::Favicon,
+    },
     /// A file started downloading to `path` (empty when the engine cannot
     /// tell yet).
     DownloadStarted {
@@ -147,6 +153,7 @@ impl EngineEvent {
             | Self::TitleChanged { tab, .. }
             | Self::NavigationFinished { tab, .. }
             | Self::LoadFailed { tab, .. }
+            | Self::FaviconChanged { tab, .. }
             | Self::ViewCrashed { tab }
             | Self::FrameReady { tab }
             | Self::OpenTabRequested { tab, .. }
@@ -164,7 +171,8 @@ impl EngineEvent {
             | Self::NavigationCommitted { generation, .. }
             | Self::TitleChanged { generation, .. }
             | Self::NavigationFinished { generation, .. }
-            | Self::LoadFailed { generation, .. } => Some(*generation),
+            | Self::LoadFailed { generation, .. }
+            | Self::FaviconChanged { generation, .. } => Some(*generation),
             Self::ViewCrashed { .. }
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }

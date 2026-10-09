@@ -103,6 +103,7 @@ pub struct TabSnapshot {
     pub pinned: bool,
     pub can_go_back: bool,
     pub can_go_forward: bool,
+    pub favicon: Option<crate::browser::Favicon>,
 }
 
 impl TabSnapshot {
@@ -337,6 +338,7 @@ impl AppController {
                     pinned: t.is_pinned(),
                     can_go_back: t.can_go_back(),
                     can_go_forward: t.can_go_forward(),
+                    favicon: t.favicon().cloned(),
                 })
                 .collect(),
             selected: self.selected,
@@ -467,6 +469,7 @@ impl AppController {
             EngineEvent::TitleChanged { title, .. } => tab.set_title(&title),
             EngineEvent::NavigationFinished { .. } => tab.set_state(LoadState::Ready),
             EngineEvent::LoadFailed { message, .. } => tab.set_state(LoadState::Failed(message)),
+            EngineEvent::FaviconChanged { icon, .. } => tab.set_favicon(icon),
             EngineEvent::ViewCrashed { .. } => {
                 tab.set_state(LoadState::Crashed);
                 tab.set_has_view(false);

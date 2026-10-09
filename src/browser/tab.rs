@@ -14,6 +14,38 @@ pub enum LoadState {
     Unloaded,
 }
 
+/// A site's small icon: straight RGBA, row by row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Favicon {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: std::sync::Arc<[u8]>,
+}
+
+impl Favicon {
+    /// The largest side accepted from an engine.
+    pub const MAX: u32 = 64;
+
+    /// `None` unless `rgba` holds exactly `width` x `height` pixels.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        let fits = (1..=Self::MAX).contains(&width) && (1..=Self::MAX).contains(&height);
+        (fits && rgba.len() == (width * height * 4) as usize).then(|| Self {
+            width,
+            height,
+            rgba: rgba.into(),
+        })
+    }
+}
+
+/// `scheme://host[:port]` of a URL; pages there share an icon.
+fn origin(url: &str) -> &str {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url;
+    };
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    &url[..scheme.len() + 3 + end]
+}
+
 /// A page. Only the controller changes it.
 #[derive(Clone, Debug)]
 pub struct Tab {
@@ -29,6 +61,8 @@ pub struct Tab {
     has_view: bool,
     history: Vec<String>,
     position: usize,
+    /// The site's icon, once the engine reported one.
+    favicon: Option<Favicon>,
 }
 
 impl Tab {
@@ -44,6 +78,7 @@ impl Tab {
             has_view: false,
             history: vec![NEW_TAB_URL.to_string()],
             position: 0,
+            favicon: None,
         }
     }
 
@@ -71,6 +106,7 @@ impl Tab {
             has_view: false,
             history: vec![url.to_string()],
             position: 0,
+            favicon: None,
         }
     }
 
@@ -126,6 +162,14 @@ impl Tab {
         self.position + 1 < self.history.len()
     }
 
+    pub fn favicon(&self) -> Option<&Favicon> {
+        self.favicon.as_ref()
+    }
+
+    pub(crate) fn set_favicon(&mut self, favicon: Favicon) {
+        self.favicon = Some(favicon);
+    }
+
     pub(crate) fn set_pinned(&mut self, pinned: bool) {
         self.pinned = pinned;
     }
@@ -146,6 +190,7 @@ impl Tab {
         self.generation = generation;
         if is_internal(url) {
             self.title.clear();
+            self.favicon = None;
             self.state = LoadState::Internal;
         } else {
             self.state = LoadState::Loading;
@@ -166,6 +211,11 @@ impl Tab {
 
     /// The engine landed somewhere, possibly after a redirect.
     pub(crate) fn commit(&mut self, url: &str) {
+        // Another site's icon would be wrong; the same site's stays until
+        // the page sends its own.
+        if origin(url) != origin(&self.url) {
+            self.favicon = None;
+        }
         self.url = url.to_string();
         if let Some(entry) = self.history.get_mut(self.position) {
             *entry = url.to_string();
@@ -195,5 +245,34 @@ impl Tab {
     /// Makes every outstanding engine event for this tab stale.
     pub(crate) fn invalidate(&mut self, generation: u64) {
         self.generation = generation;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn icon() -> Favicon {
+        Favicon::new(1, 1, vec![0, 0, 0, 255]).expect("icon")
+    }
+
+    #[test]
+    fn an_icon_stays_within_its_site() {
+        let mut tab = Tab::new(TabId::new(1), WorkspaceId::new(1));
+        tab.begin("https://a.test/", 1, true);
+        tab.commit("https://a.test/");
+        tab.set_favicon(icon());
+        tab.commit("https://a.test/next?q=1");
+        assert!(tab.favicon().is_some());
+        tab.commit("https://b.test/");
+        assert!(tab.favicon().is_none());
+    }
+
+    #[test]
+    fn icons_must_match_their_size() {
+        assert!(Favicon::new(2, 2, vec![0; 16]).is_some());
+        assert!(Favicon::new(2, 2, vec![0; 15]).is_none());
+        assert!(Favicon::new(Favicon::MAX + 1, 1, vec![0; 260]).is_none());
+        assert_eq!(origin("https://a.test:8080/x#y"), "https://a.test:8080");
     }
 }
