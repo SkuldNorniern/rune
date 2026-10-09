@@ -18,6 +18,7 @@ pub mod color {
     pub const DIM: Color = Color::rgb(96, 101, 110);
     pub const FAINT: Color = Color::rgb(160, 165, 173);
     pub const ERROR: Color = Color::rgb(190, 40, 36);
+    pub const PRIVATE: Color = Color::rgb(128, 72, 200);
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

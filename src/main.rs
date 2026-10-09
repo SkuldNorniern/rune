@@ -1,8 +1,11 @@
 use std::process::ExitCode;
 
-use rune::browser::DEFAULT_PROFILE;
+use std::rc::Rc;
+
 use rune::engine::NoEngine;
-use rune::ui::{self, EngineHost, EngineSetup, Startup};
+#[cfg(feature = "system")]
+use rune::ui::Identity;
+use rune::ui::{self, EngineHost, EngineSetup};
 
 fn main() -> ExitCode {
     if let Err(e) = aurea::logger::init(log::LevelFilter::Info) {
@@ -17,38 +20,12 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    match ui::run(engine, startup()) {
+    match ui::run(Rc::new(engine), std::env::args().nth(1)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
             ExitCode::FAILURE
         }
-    }
-}
-
-/// The last session, a URL from the command line, and a writer for the
-/// profile's metadata database. Without a writable profile folder the
-/// browser still runs; it just does not save.
-fn startup() -> Startup {
-    let open = std::env::args().nth(1);
-    let db = rune::paths::metadata_db(DEFAULT_PROFILE);
-    if let Some(dir) = db.parent()
-        && let Err(e) = std::fs::create_dir_all(dir)
-    {
-        log::error!(target: "storage", "cannot create {}: {e}", dir.display());
-        return Startup {
-            open,
-            ..Startup::default()
-        };
-    }
-    let session = rune::storage::load(&db);
-    let writer = rune::storage::SessionWriter::spawn(db)
-        .map_err(|e| log::error!(target: "storage", "session writer: {e}"))
-        .ok();
-    Startup {
-        session,
-        open,
-        writer,
     }
 }
 
@@ -75,7 +52,10 @@ fn engine(host: EngineHost) -> EngineSetup {
         let engine = rune::engine::system::SystemEngine::new(
             host.window.clone(),
             host.sink.clone(),
-            host.profile,
+            match host.identity {
+                Identity::Profile(profile) => Some(profile),
+                Identity::Private => None,
+            },
         );
         return EngineSetup {
             engine: Box::new(engine),

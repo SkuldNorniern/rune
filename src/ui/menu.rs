@@ -6,6 +6,7 @@
 use aurea::AureaResult;
 use aurea::render::{DrawingContext, Font};
 
+use super::Request;
 use super::draw::{self, Area, color};
 use super::view::SIDEBAR;
 use crate::app::Command;
@@ -14,14 +15,21 @@ const ITEM: f32 = 30.0;
 const WIDTH: f32 = SIDEBAR - 16.0;
 const PAD: f32 = 4.0;
 
+/// What picking an item does.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuAction {
+    Command(Command),
+    Window(Request),
+}
+
 pub struct Menu {
     at: (f32, f32),
-    items: Vec<(String, Command)>,
+    items: Vec<(String, MenuAction)>,
 }
 
 impl Menu {
     /// `None` when there is nothing to offer.
-    pub fn new(at: (f32, f32), items: Vec<(String, Command)>) -> Option<Self> {
+    pub fn new(at: (f32, f32), items: Vec<(String, MenuAction)>) -> Option<Self> {
         (!items.is_empty()).then_some(Self { at, items })
     }
 
@@ -45,10 +53,10 @@ impl Menu {
         (0..self.items.len()).find(|&i| self.item(size, i).contains(point))
     }
 
-    /// The command of the item at `point`, if any.
-    pub fn pick(&self, size: (f32, f32), point: (f32, f32)) -> Option<Command> {
+    /// The action of the item at `point`, if any.
+    pub fn pick(&self, size: (f32, f32), point: (f32, f32)) -> Option<MenuAction> {
         let index = self.item_at(size, point)?;
-        self.items.get(index).map(|(_, command)| command.clone())
+        self.items.get(index).map(|(_, action)| action.clone())
     }
 
     pub fn draw(

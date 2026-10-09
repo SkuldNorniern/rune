@@ -27,6 +27,11 @@ pub enum Text {
     CloseWorkspaceKeepTabs,
     /// `{}` is the workspace's number.
     WorkspaceNumber,
+    Private,
+    NewProfile,
+    NewPrivateWindow,
+    /// `{}` is the profile's number.
+    ProfileNumber,
 }
 
 impl Lang {
@@ -96,6 +101,14 @@ impl Lang {
             (Self::Ko, Text::CloseWorkspaceKeepTabs) => "작업 공간 닫기, 탭은 유지",
             (Self::En, Text::WorkspaceNumber) => "Workspace {}",
             (Self::Ko, Text::WorkspaceNumber) => "작업 공간 {}",
+            (Self::En, Text::Private) => "Private",
+            (Self::Ko, Text::Private) => "사생활 보호",
+            (Self::En, Text::NewProfile) => "New profile",
+            (Self::Ko, Text::NewProfile) => "새 프로필",
+            (Self::En, Text::NewPrivateWindow) => "New private window",
+            (Self::Ko, Text::NewPrivateWindow) => "새 사생활 보호 창",
+            (Self::En, Text::ProfileNumber) => "Profile {}",
+            (Self::Ko, Text::ProfileNumber) => "프로필 {}",
         }
     }
 }

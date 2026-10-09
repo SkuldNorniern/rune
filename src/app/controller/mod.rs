@@ -256,6 +256,23 @@ impl AppController {
         }
     }
 
+    /// Closes every view and drops the engine, for a window going away.
+    pub fn detach_engine(&mut self) {
+        let views: Vec<TabId> = self
+            .tabs
+            .iter()
+            .filter(|t| t.has_view())
+            .map(Tab::id)
+            .collect();
+        for tab in views {
+            self.engine.handle(EngineCommand::CloseView { tab });
+            if let Some(t) = self.tab_mut(tab) {
+                t.set_has_view(false);
+            }
+        }
+        self.engine = Box::new(crate::engine::fake::FakeEngine::default());
+    }
+
     pub fn engine_name(&self) -> &'static str {
         self.engine.name()
     }

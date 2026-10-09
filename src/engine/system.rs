@@ -25,18 +25,22 @@ pub struct SystemEngine {
     window: Rc<Window>,
     sink: EventSink,
     context: WebContext,
+    /// Incognito views: storage is in memory and gone with the window.
+    private: bool,
     views: HashMap<TabId, View>,
     bounds: Rect,
 }
 
 impl SystemEngine {
-    /// `window` hosts the views; site data goes to the profile's own folder.
-    pub fn new(window: Rc<Window>, sink: EventSink, profile: ProfileId) -> Self {
-        let dir = crate::paths::engine_dir(profile, "system");
+    /// `window` hosts the views. Site data goes to the profile's own
+    /// folder; with no profile (a private window) nothing is kept.
+    pub fn new(window: Rc<Window>, sink: EventSink, profile: Option<ProfileId>) -> Self {
+        let dir = profile.map(|p| crate::paths::engine_dir(p, "system"));
         Self {
             window,
             sink,
-            context: WebContext::new(Some(dir)),
+            private: profile.is_none(),
+            context: WebContext::new(dir),
             views: HashMap::new(),
             bounds: rect(0, 0, 1, 1),
         }
@@ -50,6 +54,7 @@ impl SystemEngine {
         let built = WebViewBuilder::new_with_web_context(&mut self.context)
             .with_bounds(self.bounds)
             .with_visible(false)
+            .with_incognito(self.private)
             .with_on_page_load_handler(move |event, url| {
                 let generation = load_generation.get();
                 match event {

@@ -30,6 +30,7 @@ pub enum Hit {
     CloseTab(TabId),
     Workspace(WorkspaceId),
     NewWorkspace,
+    Profile,
 }
 
 pub struct Layout {
@@ -70,6 +71,10 @@ fn row(index: usize) -> Area {
         SIDEBAR - 16.0,
         ROW - 2.0,
     )
+}
+
+fn profile_area() -> Area {
+    Area::new(8.0, 6.0, SIDEBAR - 16.0, 30.0)
 }
 
 fn chip(index: usize) -> Area {
@@ -122,6 +127,9 @@ pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Opt
     ];
     if let Some((_, hit)) = fixed.into_iter().find(|(a, _)| a.contains(point)) {
         return Some(hit);
+    }
+    if profile_area().contains(point) {
+        return Some(Hit::Profile);
     }
     let workspaces = snapshot.workspaces.len();
     if let Some(i) = (0..workspaces).find(|&i| chip(i).contains(point)) {
@@ -176,15 +184,26 @@ fn sidebar(
         color::BORDER,
     )?;
 
-    let profile = Area::new(16.0, 10.0, SIDEBAR - 32.0, 24.0);
+    let profile = profile_area();
+    if hovered == Some(Hit::Profile) {
+        draw::fill(ctx, profile, color::HOVER)?;
+    }
+    let private = shell.identity == super::Identity::Private;
+    let dot = if private {
+        color::PRIVATE
+    } else {
+        color::ACCENT
+    };
     draw::fill(
         ctx,
-        Area::new(profile.x, profile.y + 8.0, 8.0, 8.0),
-        color::ACCENT,
+        Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0),
+        dot,
     )?;
-    let name = shell.lang.text(Text::DefaultProfile);
-    let label = Area::new(profile.x + 16.0, profile.y, profile.w - 16.0, profile.h);
-    draw::label(ctx, name, label, ui, color::DIM)?;
+    let name = shell.identity_label();
+    let label = Area::new(profile.x + 24.0, profile.y, profile.w - 40.0, profile.h);
+    draw::label(ctx, &name, label, ui, color::DIM)?;
+    let caret = Area::new(profile.right() - 20.0, profile.y, 16.0, profile.h);
+    draw::centred(ctx, "▾", caret, ui, color::DIM)?;
 
     for (i, workspace) in snapshot.workspaces.iter().enumerate() {
         let c = chip(i);

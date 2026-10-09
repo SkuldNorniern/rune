@@ -1,6 +1,7 @@
 //! The browser window. Everything is drawn on one Aurea canvas from
 //! controller snapshots; input becomes controller commands.
 
+mod app;
 mod draw;
 mod lang;
 mod menu;
@@ -11,24 +12,22 @@ mod view;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use aurea::elements::{Orientation, Stack};
-use aurea::render::{Canvas, DrawingContext, RendererBackend, request_canvas_redraw};
-use aurea::{AureaResult, Container, KeyCode, MouseButton, Window, WindowEvent};
+use aurea::render::DrawingContext;
+use aurea::{AureaResult, KeyCode, MouseButton, Window, WindowEvent};
 
 use crate::app::{AppController, Command, Viewport};
 use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
 use crate::browser::{TabId, WorkspaceId};
-use crate::engine::{Engine, EngineEvent, EventQueue, event_queue};
+use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
+use crate::storage::registry::Registry;
+pub use app::{App, EngineFactory, EngineHost, EngineSetup, Identity, Request};
 use draw::Area;
 use lang::{Lang, Text};
+use menu::MenuAction;
 use view::Hit;
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 820;
-const EVENT_QUEUE: usize = 256;
 const WHEEL_STEP: f32 = 48.0;
 
 /// Window state: the controller plus what only the UI cares about.
@@ -37,6 +36,8 @@ pub struct Shell {
     events: EventQueue,
     #[cfg(feature = "celeris")]
     surfaces: Option<crate::engine::celeris::Surfaces>,
+    identity: Identity,
+    registry: Rc<RefCell<Registry>>,
     lang: Lang,
     omnibox: String,
     editing: bool,
@@ -48,6 +49,8 @@ pub struct Shell {
     ime_area: Option<aurea::render::Rect>,
     /// An open context menu.
     menu: Option<menu::Menu>,
+    /// Asks for the application, carried out once the event is handled.
+    requests: Vec<Request>,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
@@ -81,12 +84,42 @@ impl Shell {
         self.saved_revision = Some(revision);
     }
 
-    /// Saves what is left and waits for the write. On window close.
+    /// Saves what is left, waits for the write and lets go of the engine.
+    /// On window close.
     fn shut_down(&mut self) {
         self.persist();
         if let Some(writer) = &mut self.writer {
             writer.finish();
         }
+        self.controller.detach_engine();
+    }
+
+    /// What this window's identity is called in the sidebar.
+    fn identity_label(&self) -> String {
+        match self.identity {
+            Identity::Private => self.lang.text(Text::Private).to_string(),
+            Identity::Profile(id) => App::profile_label(self.lang, &self.registry.borrow(), id),
+        }
+    }
+
+    fn open_profile_menu(&mut self) -> bool {
+        let mut items = Vec::new();
+        for profile in self.registry.borrow().profiles() {
+            if self.identity != Identity::Profile(profile.id) {
+                let label = App::profile_label(self.lang, &self.registry.borrow(), profile.id);
+                items.push((label, MenuAction::Window(Request::OpenProfile(profile.id))));
+            }
+        }
+        items.push((
+            self.lang.text(Text::NewProfile).to_string(),
+            MenuAction::Window(Request::NewProfile),
+        ));
+        items.push((
+            self.lang.text(Text::NewPrivateWindow).to_string(),
+            MenuAction::Window(Request::NewPrivateWindow),
+        ));
+        self.menu = menu::Menu::new(self.mouse, items);
+        true
     }
 
     fn command(&mut self, command: Command) -> bool {
@@ -236,8 +269,12 @@ impl Shell {
             } => {
                 self.mouse = (*x as f32, *y as f32);
                 let picked = self.menu.take().and_then(|m| m.pick(self.size, self.mouse));
-                if let Some(command) = picked {
-                    self.command(command);
+                match picked {
+                    Some(MenuAction::Command(command)) => {
+                        self.command(command);
+                    }
+                    Some(MenuAction::Window(request)) => self.requests.push(request),
+                    None => {}
                 }
                 Some(true)
             }
@@ -266,7 +303,7 @@ impl Shell {
         };
         items.push((
             self.lang.text(pin).to_string(),
-            Command::SetPinned { tab, pinned },
+            MenuAction::Command(Command::SetPinned { tab, pinned }),
         ));
         for (i, workspace) in snapshot.workspaces.iter().enumerate() {
             if workspace.id != snapshot.workspace {
@@ -276,12 +313,12 @@ impl Shell {
                     tab,
                     workspace: workspace.id,
                 };
-                items.push((label, command));
+                items.push((label, MenuAction::Command(command)));
             }
         }
         items.push((
             self.lang.text(Text::CloseTab).to_string(),
-            Command::CloseTab(tab),
+            MenuAction::Command(Command::CloseTab(tab)),
         ));
         self.menu = menu::Menu::new(self.mouse, items);
         true
@@ -294,17 +331,17 @@ impl Shell {
         let items = vec![
             (
                 self.lang.text(Text::CloseWorkspaceKeepTabs).to_string(),
-                Command::DeleteWorkspace {
+                MenuAction::Command(Command::DeleteWorkspace {
                     workspace,
                     close_tabs: false,
-                },
+                }),
             ),
             (
                 self.lang.text(Text::CloseWorkspaceAndTabs).to_string(),
-                Command::DeleteWorkspace {
+                MenuAction::Command(Command::DeleteWorkspace {
                     workspace,
                     close_tabs: true,
-                },
+                }),
             ),
         ];
         self.menu = menu::Menu::new(self.mouse, items);
@@ -353,6 +390,7 @@ impl Shell {
                 self.command(Command::SwitchWorkspace(id)) || was_editing
             }
             (MouseButton::Right, Some(Hit::Workspace(id))) => self.open_workspace_menu(id),
+            (MouseButton::Left, Some(Hit::Profile)) => self.open_profile_menu(),
             (MouseButton::Left, Some(Hit::NewWorkspace)) => {
                 self.command(Command::CreateWorkspace {
                     name: String::new(),
@@ -559,138 +597,11 @@ fn claim_shortcuts(window: &Window) {
     }
 }
 
-/// Builds the window around `make_engine` and runs until it closes.
-/// `start` is opened in the first tab instead of the new-tab page.
-pub fn run<F>(make_engine: F, startup: Startup) -> AureaResult<()>
-where
-    F: FnOnce(EngineHost) -> EngineSetup,
-{
-    let mut window = Window::new("Rune", WIDTH as i32, HEIGHT as i32)?;
-    let canvas = Canvas::new(WIDTH, HEIGHT, RendererBackend::Cpu)?;
-    canvas.set_background_color(draw::color::PAGE);
-    let id = canvas.id();
-    let mut layout = Stack::new(Orientation::Vertical)?;
-    layout.add(canvas.clone())?;
-    window.set_content(layout)?;
-    claim_shortcuts(&window);
-    let window = Rc::new(window);
-
-    // Engine threads wake the UI by asking for a redraw; the draw drains
-    // the queue first.
-    let (sink, events) = event_queue(
-        EVENT_QUEUE,
-        Some(Arc::new(move || request_canvas_redraw(id))),
-    );
-    let setup = make_engine(EngineHost {
-        sink,
-        window: Rc::clone(&window),
-        profile: crate::browser::DEFAULT_PROFILE,
-    });
-    let shell = Rc::new(RefCell::new(Shell {
-        controller: AppController::restore(setup.engine, startup.session),
-        events,
-        #[cfg(feature = "celeris")]
-        surfaces: setup.surfaces,
-        lang: Lang::detect(),
-        omnibox: String::new(),
-        editing: true,
-        replace_on_type: false,
-        preedit: String::new(),
-        ime_area: None,
-        menu: None,
-        mouse: (0.0, 0.0),
-        size: (WIDTH as f32, HEIGHT as f32),
-        page: Area::default(),
-        scroll: HashMap::new(),
-        viewport_sent: None,
-        writer: startup.writer,
-        saved_revision: None,
-    }));
-
-    {
-        let mut s = shell.borrow_mut();
-        if let Some(input) = startup.open {
-            s.command(Command::OpenTab { input: Some(input) });
-        }
-        // Start typing straight away on a new-tab page.
-        s.editing = s
-            .controller
-            .snapshot()
-            .selected_tab()
-            .is_some_and(|t| t.state == crate::browser::LoadState::Internal);
-        s.saved_revision = Some(s.controller.revision());
-    }
-
-    // Native child views can deliver window messages while the shell is
-    // busy inside an engine call; those re-entrant calls back off instead
-    // of borrowing twice.
-    let drawn = Rc::clone(&shell);
-    let ime_window = Rc::clone(&window);
-    let mut ime_sent = None;
-    canvas.set_draw_callback(move |ctx| {
-        let Ok(mut s) = drawn.try_borrow_mut() else {
-            request_canvas_redraw(id);
-            return Ok(());
-        };
-        s.drain_events();
-        s.persist();
-        let result = view::draw(ctx, &mut s);
-        // Keep the input method's candidate window at the omnibox caret.
-        if let Some(area) = s.ime_area
-            && ime_sent != Some(area)
-        {
-            ime_sent = Some(area);
-            let _ = ime_window.set_ime_cursor_area(area);
-        }
-        if let Err(e) = &result {
-            log::error!(target: "ui", "draw: {}", e);
-        }
-        result
-    })?;
-
-    let input = Rc::clone(&shell);
-    window.on_event(move |event| {
-        let Ok(mut s) = input.try_borrow_mut() else {
-            return;
-        };
-        if matches!(event, WindowEvent::CloseRequested) {
-            s.shut_down();
-            return;
-        }
-        let redraw = s.event(&event) || matches!(event, WindowEvent::Resized { .. });
-        s.persist();
-        drop(s);
-        if redraw {
-            request_canvas_redraw(id);
-        }
-    });
-
-    window.show();
-    window.run()
-}
-
-/// What the window starts with.
-#[derive(Default)]
-pub struct Startup {
-    /// The saved session to bring back.
-    pub session: crate::browser::session::Session,
-    /// Opened in a new tab after the session is restored.
-    pub open: Option<String>,
-    /// Where changes are saved; none means nothing is saved.
-    pub writer: Option<SessionWriter>,
-}
-
-/// What an engine factory gets to build its engine.
-pub struct EngineHost {
-    pub sink: crate::engine::EventSink,
-    /// The window native child views attach to.
-    pub window: Rc<Window>,
-    pub profile: crate::browser::ProfileId,
-}
-
-/// What an engine factory hands back to the window.
-pub struct EngineSetup {
-    pub engine: Box<dyn Engine>,
-    #[cfg(feature = "celeris")]
-    pub surfaces: Option<crate::engine::celeris::Surfaces>,
+/// Opens the default profile's window, `open` in a new tab, and runs until
+/// the last window closes.
+pub fn run(factory: EngineFactory, open: Option<String>) -> AureaResult<()> {
+    let registry = crate::storage::registry::Registry::open(crate::paths::registry_db());
+    let app = App::new(factory, registry);
+    let first = app.open_window(Identity::Profile(crate::browser::DEFAULT_PROFILE), open)?;
+    first.run()
 }
