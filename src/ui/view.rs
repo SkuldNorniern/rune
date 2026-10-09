@@ -454,6 +454,18 @@ fn site_icon(
     shell: &mut Shell,
 ) -> AureaResult<()> {
     let small = Font::new(shell.lang.font_family(), 10.0);
+    if let Some(icon) = tab
+        .favicon
+        .as_ref()
+        .filter(|_| tab.state != LoadState::Internal)
+    {
+        let image = aurea::render::Image {
+            width: icon.width,
+            height: icon.height,
+            data: std::sync::Arc::clone(&icon.rgba),
+        };
+        return ctx.draw_image_rect(&image, a.rect());
+    }
     let Some(host) = host(&tab.url).filter(|_| tab.state != LoadState::Internal) else {
         draw::fill(ctx, a, color::HOVER)?;
         return draw::centred(ctx, "+", a, &small, color::DIM);
