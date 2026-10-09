@@ -35,9 +35,17 @@ pub enum Command {
         tab: TabId,
         pinned: bool,
     },
-    /// Opens a new workspace with a new tab and switches to it.
+    /// Opens a new workspace, with the current workspace's profile, a new
+    /// tab, and switches to it.
     CreateWorkspace {
         name: String,
+    },
+    /// Changes whose cookies and storage a workspace browses with. Its open
+    /// pages are closed and load again under the new profile; nothing of
+    /// the old profile's state carries over.
+    SetWorkspaceProfile {
+        workspace: WorkspaceId,
+        profile: Option<ProfileId>,
     },
     SwitchWorkspace(WorkspaceId),
     RenameWorkspace {
@@ -50,8 +58,8 @@ pub enum Command {
         workspace: WorkspaceId,
         close_tabs: bool,
     },
-    /// Moves a tab to another workspace of the same profile. The page stays
-    /// loaded.
+    /// Moves a tab to another workspace. Within one profile the page stays
+    /// loaded; into another profile it loads again there.
     MoveTabToWorkspace {
         tab: TabId,
         workspace: WorkspaceId,
@@ -110,6 +118,7 @@ impl TabSnapshot {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSnapshot {
     pub id: WorkspaceId,
+    pub profile: Option<ProfileId>,
     /// Empty when unnamed.
     pub name: String,
     pub tab_count: usize,
@@ -118,7 +127,8 @@ pub struct WorkspaceSnapshot {
 /// Read-only view of the browser for drawing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
-    pub profile: ProfileId,
+    /// The current workspace's profile; `None` is private.
+    pub profile: Option<ProfileId>,
     pub workspaces: Vec<WorkspaceSnapshot>,
     pub workspace: WorkspaceId,
     /// The current workspace's tabs, in order.
@@ -136,6 +146,7 @@ impl Snapshot {
 struct Workspace {
     id: WorkspaceId,
     name: String,
+    profile: Option<ProfileId>,
     /// The tab to show when this workspace is switched to.
     selected: Option<TabId>,
 }
@@ -144,7 +155,9 @@ struct Workspace {
 /// send [`EngineEvent`]s; nothing else changes tabs.
 pub struct AppController {
     engine: Box<dyn Engine>,
-    profile: ProfileId,
+    /// For workspaces made with no profile of their own: the default
+    /// profile, or `None` in a private window.
+    default_profile: Option<ProfileId>,
     workspaces: Vec<Workspace>,
     current: WorkspaceId,
     /// Every tab of every workspace, each workspace's in its order.
@@ -162,17 +175,27 @@ pub struct AppController {
 }
 
 impl AppController {
-    /// Starts with one profile, one workspace and one new-tab page.
+    /// Starts with one workspace on the default profile and a new-tab page.
     pub fn new(engine: Box<dyn Engine>) -> Self {
-        Self::restore(engine, Session::default())
+        Self::restore(
+            engine,
+            Session::default(),
+            Some(crate::browser::DEFAULT_PROFILE),
+        )
     }
 
     /// Brings back a saved session. Tabs come back unloaded; only the
     /// current workspace's selected tab loads now, the rest when selected.
-    pub fn restore(engine: Box<dyn Engine>, session: Session) -> Self {
+    /// `default_profile` is for workspaces with none: `None` makes a
+    /// private window, whose workspaces are all private.
+    pub fn restore(
+        engine: Box<dyn Engine>,
+        session: Session,
+        default_profile: Option<ProfileId>,
+    ) -> Self {
         let mut controller = Self {
             engine,
-            profile: crate::browser::DEFAULT_PROFILE,
+            default_profile,
             workspaces: Vec::new(),
             current: WorkspaceId::new(0),
             tabs: Vec::new(),
@@ -186,7 +209,9 @@ impl AppController {
             revision: 0,
         };
         for record in &session.workspaces {
-            let workspace = controller.add_workspace(&record.name);
+            // A private window keeps everything private, whatever was saved.
+            let profile = default_profile.and(record.profile);
+            let workspace = controller.add_workspace(&record.name, profile);
             let first = controller.tabs.len();
             for tab in &record.tabs {
                 let id = controller.next_tab_id();
@@ -205,7 +230,7 @@ impl AppController {
             }
         }
         if controller.workspaces.is_empty() {
-            controller.add_workspace("");
+            controller.add_workspace("", default_profile);
         }
         let current = session
             .workspaces
@@ -238,6 +263,7 @@ impl AppController {
                 };
                 WorkspaceRecord {
                     name: ws.name.clone(),
+                    profile: ws.profile,
                     selected: selected.and_then(|s| tabs.iter().position(|t| t.id() == s)),
                     tabs: tabs
                         .iter()
@@ -283,12 +309,13 @@ impl AppController {
 
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            profile: self.profile,
+            profile: self.current_profile(),
             workspaces: self
                 .workspaces
                 .iter()
                 .map(|ws| WorkspaceSnapshot {
                     id: ws.id,
+                    profile: ws.profile,
                     name: ws.name.clone(),
                     tab_count: self.tabs_in(ws.id).count(),
                 })
@@ -353,6 +380,9 @@ impl AppController {
                 true
             }
             Command::SwitchWorkspace(workspace) => self.switch_workspace(workspace),
+            Command::SetWorkspaceProfile { workspace, profile } => {
+                self.set_workspace_profile(workspace, profile)
+            }
             Command::RenameWorkspace { workspace, name } => self.rename_workspace(workspace, name),
             Command::DeleteWorkspace {
                 workspace,
@@ -567,6 +597,7 @@ impl AppController {
         let generation = self.next_generation();
         let visible = self.selected == Some(id);
         let viewport = self.viewport;
+        let profile = self.tab(id).and_then(|t| self.profile_of(t.workspace()));
         let Some(tab) = self.tab_mut(id) else {
             return false;
         };
@@ -582,7 +613,8 @@ impl AppController {
         }
         if !tab.has_view() {
             tab.set_has_view(true);
-            self.engine.handle(EngineCommand::CreateView { tab: id });
+            self.engine
+                .handle(EngineCommand::CreateView { tab: id, profile });
             if let Some(viewport) = viewport {
                 self.engine.handle(viewport.resize(id));
             }

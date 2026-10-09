@@ -1,4 +1,5 @@
 use super::*;
+use crate::browser::DEFAULT_PROFILE;
 use crate::browser::navigation::NEW_TAB_URL;
 use crate::engine::fake::{FakeEngine, FakeLog};
 
@@ -46,13 +47,22 @@ fn first_navigation_creates_the_view_once() {
     let tab = selected(&c);
     go(&mut c, "example.com");
     let commands = log.take();
-    assert_eq!(commands[0], EngineCommand::CreateView { tab });
+    assert_eq!(
+        commands[0],
+        EngineCommand::CreateView {
+            tab,
+            profile: Some(DEFAULT_PROFILE),
+        }
+    );
     assert!(matches!(
         commands.last(),
         Some(EngineCommand::Navigate { url, .. }) if url == "https://example.com"
     ));
     go(&mut c, "example.org");
-    assert!(!log.take().contains(&EngineCommand::CreateView { tab }));
+    assert!(!log.take().contains(&EngineCommand::CreateView {
+        tab,
+        profile: Some(DEFAULT_PROFILE),
+    }));
 }
 
 #[test]
@@ -255,13 +265,20 @@ fn new_views_get_the_current_viewport() {
     c.dispatch(Command::ResizeViewport(viewport));
     go(&mut c, "a.com");
     let commands = log.take();
-    assert_eq!(commands[0], EngineCommand::CreateView { tab });
+    assert_eq!(
+        commands[0],
+        EngineCommand::CreateView {
+            tab,
+            profile: Some(DEFAULT_PROFILE),
+        }
+    );
     assert_eq!(commands[1], viewport.resize(tab));
 }
 
 fn records(urls: &[&str], selected: usize) -> WorkspaceRecord {
     WorkspaceRecord {
         name: String::new(),
+        profile: Some(DEFAULT_PROFILE),
         tabs: urls
             .iter()
             .map(|u| TabRecord {
@@ -452,7 +469,7 @@ fn restore_brings_back_workspaces_and_loads_only_the_current_tab() {
         ],
         current: 1,
     };
-    let c = AppController::restore(Box::new(engine), session.clone());
+    let c = AppController::restore(Box::new(engine), session.clone(), Some(DEFAULT_PROFILE));
     assert_eq!(creates(&log.take()), 1);
     assert_eq!(urls(&c), ["https://w.com"]);
     assert_eq!(c.snapshot().workspaces[1].name, "Work");
@@ -463,7 +480,7 @@ fn restore_brings_back_workspaces_and_loads_only_the_current_tab() {
 fn restore_loads_only_the_selected_tab() {
     let (engine, log) = FakeEngine::new();
     let session = saved(&["https://a.com", "https://b.com", "https://c.com"], 1);
-    let mut c = AppController::restore(Box::new(engine), session);
+    let mut c = AppController::restore(Box::new(engine), session, Some(DEFAULT_PROFILE));
     let snap = c.snapshot();
     assert_eq!(snap.tabs.len(), 3);
     assert_eq!(snap.tabs[0].state, LoadState::Unloaded);
@@ -479,7 +496,11 @@ fn restore_loads_only_the_selected_tab() {
 #[test]
 fn session_round_trips_order_pins_and_selection() {
     let session = saved(&["https://pin.com", "rune://newtab", "https://b.com"], 2);
-    let c = AppController::restore(Box::new(FakeEngine::default()), session.clone());
+    let c = AppController::restore(
+        Box::new(FakeEngine::default()),
+        session.clone(),
+        Some(DEFAULT_PROFILE),
+    );
     assert_eq!(c.session(), session);
     assert!(c.snapshot().tabs[0].pinned);
     assert_eq!(c.snapshot().tabs[1].state, LoadState::Internal);
@@ -487,7 +508,11 @@ fn session_round_trips_order_pins_and_selection() {
 
 #[test]
 fn empty_session_starts_with_a_new_tab() {
-    let c = AppController::restore(Box::new(FakeEngine::default()), Session::default());
+    let c = AppController::restore(
+        Box::new(FakeEngine::default()),
+        Session::default(),
+        Some(DEFAULT_PROFILE),
+    );
     assert_eq!(c.snapshot().tabs.len(), 1);
 }
 
@@ -511,5 +536,90 @@ fn crashed_view_is_recreated_on_reload() {
     c.handle_event(EngineEvent::ViewCrashed { tab });
     assert_eq!(c.snapshot().tabs[0].state, LoadState::Crashed);
     c.dispatch(Command::Reload(tab));
-    assert!(log.take().contains(&EngineCommand::CreateView { tab }));
+    assert!(log.take().contains(&EngineCommand::CreateView {
+        tab,
+        profile: Some(DEFAULT_PROFILE),
+    }));
+}
+
+#[test]
+fn changing_a_workspace_profile_reloads_its_pages_there() {
+    let (mut c, log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "a.com");
+    let workspace = c.snapshot().workspace;
+    log.take();
+    let other = ProfileId::new(2);
+    assert!(c.dispatch(Command::SetWorkspaceProfile {
+        workspace,
+        profile: Some(other)
+    }));
+    let commands = log.take();
+    assert!(commands.contains(&EngineCommand::CloseView { tab }));
+    assert!(commands.contains(&EngineCommand::CreateView {
+        tab,
+        profile: Some(other)
+    }));
+    assert_eq!(c.snapshot().profile, Some(other));
+    // Nothing of the old page's history comes along.
+    assert!(!c.snapshot().tabs[0].can_go_back);
+}
+
+#[test]
+fn moving_a_tab_into_another_profile_loads_it_again() {
+    let (mut c, log) = controller();
+    let home = c.snapshot().workspace;
+    go(&mut c, "a.com");
+    let a = selected(&c);
+    c.dispatch(Command::CreateWorkspace {
+        name: String::new(),
+    });
+    let work = c.snapshot().workspace;
+    c.dispatch(Command::SetWorkspaceProfile {
+        workspace: work,
+        profile: Some(ProfileId::new(2)),
+    });
+    c.dispatch(Command::SwitchWorkspace(home));
+    log.take();
+
+    c.dispatch(Command::MoveTabToWorkspace {
+        tab: a,
+        workspace: work,
+    });
+    assert!(log.take().contains(&EngineCommand::CloseView { tab: a }));
+    c.dispatch(Command::SwitchWorkspace(work));
+    let snap = c.snapshot();
+    let moved = snap.tabs.iter().find(|t| t.id == a).expect("moved tab");
+    assert_eq!(moved.url, "https://a.com");
+}
+
+#[test]
+fn new_workspaces_take_the_current_profile() {
+    let (mut c, _log) = controller();
+    let workspace = c.snapshot().workspace;
+    c.dispatch(Command::SetWorkspaceProfile {
+        workspace,
+        profile: Some(ProfileId::new(3)),
+    });
+    c.dispatch(Command::CreateWorkspace {
+        name: String::new(),
+    });
+    assert_eq!(c.snapshot().profile, Some(ProfileId::new(3)));
+}
+
+#[test]
+fn a_private_window_stays_private() {
+    let (engine, log) = FakeEngine::new();
+    let mut c = AppController::restore(Box::new(engine), saved(&["https://a.com"], 0), None);
+    let workspace = c.snapshot().workspace;
+    assert_eq!(c.snapshot().profile, None);
+    assert!(!c.dispatch(Command::SetWorkspaceProfile {
+        workspace,
+        profile: Some(DEFAULT_PROFILE)
+    }));
+    let tab = selected(&c);
+    assert!(
+        log.take()
+            .contains(&EngineCommand::CreateView { tab, profile: None })
+    );
 }

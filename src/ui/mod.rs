@@ -22,7 +22,7 @@ use crate::browser::{TabId, WorkspaceId};
 use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
 use crate::storage::registry::Registry;
-pub use app::{App, EngineFactory, EngineHost, EngineSetup, Identity, Request};
+pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::Area;
 use lang::{Lang, Text};
 use menu::MenuAction;
@@ -36,7 +36,7 @@ pub struct Shell {
     events: EventQueue,
     #[cfg(feature = "celeris")]
     surfaces: Option<crate::engine::celeris::Surfaces>,
-    identity: Identity,
+    kind: WindowKind,
     registry: Rc<RefCell<Registry>>,
     lang: Lang,
     omnibox: String,
@@ -94,32 +94,61 @@ impl Shell {
         self.controller.detach_engine();
     }
 
-    /// What this window's identity is called in the sidebar.
-    fn identity_label(&self) -> String {
-        match self.identity {
-            Identity::Private => self.lang.text(Text::Private).to_string(),
-            Identity::Profile(id) => App::profile_label(self.lang, &self.registry.borrow(), id),
-        }
+    /// What the current workspace's profile is called in the sidebar.
+    fn profile_label(&self) -> String {
+        let profile = self.controller.snapshot().profile;
+        App::profile_label(self.lang, &self.registry.borrow(), profile)
     }
 
+    /// Profiles for the current workspace, a new profile, a private window.
     fn open_profile_menu(&mut self) -> bool {
+        let snapshot = self.controller.snapshot();
+        let workspace = snapshot.workspace;
         let mut items = Vec::new();
-        for profile in self.registry.borrow().profiles() {
-            if self.identity != Identity::Profile(profile.id) {
-                let label = App::profile_label(self.lang, &self.registry.borrow(), profile.id);
-                items.push((label, MenuAction::Window(Request::OpenProfile(profile.id))));
+        if self.kind == WindowKind::Normal {
+            let registry = self.registry.borrow();
+            for profile in registry.profiles() {
+                let mark = if snapshot.profile == Some(profile.id) {
+                    "✓ "
+                } else {
+                    ""
+                };
+                let name = App::profile_label(self.lang, &registry, Some(profile.id));
+                let command = Command::SetWorkspaceProfile {
+                    workspace,
+                    profile: Some(profile.id),
+                };
+                items.push((format!("{mark}{name}"), MenuAction::Command(command)));
             }
+            drop(registry);
+            items.push((
+                self.lang.text(Text::NewProfile).to_string(),
+                MenuAction::NewProfile,
+            ));
         }
-        items.push((
-            self.lang.text(Text::NewProfile).to_string(),
-            MenuAction::Window(Request::NewProfile),
-        ));
         items.push((
             self.lang.text(Text::NewPrivateWindow).to_string(),
             MenuAction::Window(Request::NewPrivateWindow),
         ));
         self.menu = menu::Menu::new(self.mouse, items);
         true
+    }
+
+    /// Makes a profile and gives it to the current workspace.
+    fn new_profile_for_workspace(&mut self) {
+        let mut registry = self.registry.borrow_mut();
+        let number = registry.profiles().len() + 1;
+        let name = self
+            .lang
+            .text(Text::ProfileNumber)
+            .replace("{}", &number.to_string());
+        let profile = registry.create(&name);
+        drop(registry);
+        let workspace = self.controller.snapshot().workspace;
+        self.command(Command::SetWorkspaceProfile {
+            workspace,
+            profile: Some(profile),
+        });
     }
 
     fn command(&mut self, command: Command) -> bool {
@@ -274,6 +303,9 @@ impl Shell {
                         self.command(command);
                     }
                     Some(MenuAction::Window(request)) => self.requests.push(request),
+                    Some(MenuAction::NewProfile) => {
+                        self.new_profile_for_workspace();
+                    }
                     None => {}
                 }
                 Some(true)
@@ -602,6 +634,6 @@ fn claim_shortcuts(window: &Window) {
 pub fn run(factory: EngineFactory, open: Option<String>) -> AureaResult<()> {
     let registry = crate::storage::registry::Registry::open(crate::paths::registry_db());
     let app = App::new(factory, registry);
-    let first = app.open_window(Identity::Profile(crate::browser::DEFAULT_PROFILE), open)?;
+    let first = app.open_window(WindowKind::Normal, open)?;
     first.run()
 }

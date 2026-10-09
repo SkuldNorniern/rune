@@ -31,8 +31,10 @@ pub struct EngineCapabilities {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineCommand {
+    /// A view browsing as `profile`; `None` is private: nothing kept.
     CreateView {
         tab: TabId,
+        profile: Option<crate::browser::ProfileId>,
     },
     Navigate {
         tab: TabId,

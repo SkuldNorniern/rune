@@ -23,6 +23,11 @@ pub fn data_dir() -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from(".")).join("Rune")
 }
 
+/// The main window's workspaces and tabs, across profiles.
+pub fn session_db() -> PathBuf {
+    data_dir().join("session.sqlite")
+}
+
 /// Which profiles exist.
 pub fn registry_db() -> PathBuf {
     data_dir().join("registry.sqlite")

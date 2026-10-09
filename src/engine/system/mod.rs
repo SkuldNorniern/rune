@@ -25,42 +25,61 @@ struct View {
 pub struct SystemEngine {
     window: Rc<Window>,
     sink: EventSink,
-    context: WebContext,
-    /// Incognito views: storage is in memory and gone with the window.
-    private: bool,
+    /// Where each profile's site data goes; `None` uses the profile folders.
+    data_root: Option<PathBuf>,
+    /// One storage context per profile, made when first needed.
+    contexts: HashMap<ProfileId, WebContext>,
+    /// For private views: incognito, nothing written.
+    private: WebContext,
     views: HashMap<TabId, View>,
     bounds: Rect,
 }
 
 impl SystemEngine {
-    /// `window` hosts the views. Site data goes to the profile's own
-    /// folder; with no profile (a private window) nothing is kept.
-    pub fn new(window: Rc<Window>, sink: EventSink, profile: Option<ProfileId>) -> Self {
-        let dir = profile.map(|p| crate::paths::engine_dir(p, "system"));
-        Self::with_data_dir(window, sink, dir)
+    /// `window` hosts the views. Each view's site data goes to its
+    /// profile's own folder; private views keep nothing.
+    pub fn new(window: Rc<Window>, sink: EventSink) -> Self {
+        Self::with_data_root(window, sink, None)
     }
 
-    /// Site data in `dir`; `None` keeps nothing.
-    pub fn with_data_dir(window: Rc<Window>, sink: EventSink, dir: Option<PathBuf>) -> Self {
+    /// Profile data under `root/<profile id>` instead of the profile folders.
+    pub fn with_data_root(window: Rc<Window>, sink: EventSink, root: Option<PathBuf>) -> Self {
         Self {
             window,
             sink,
-            private: dir.is_none(),
-            context: WebContext::new(dir),
+            data_root: root,
+            contexts: HashMap::new(),
+            private: WebContext::new(None),
             views: HashMap::new(),
             bounds: rect(0, 0, 1, 1),
         }
     }
 
-    fn create_view(&mut self, tab: TabId) {
+    fn context(&mut self, profile: Option<ProfileId>) -> &mut WebContext {
+        let Some(profile) = profile else {
+            return &mut self.private;
+        };
+        let root = self.data_root.clone();
+        self.contexts.entry(profile).or_insert_with(|| {
+            let dir = match root {
+                Some(root) => root.join(profile.get().to_string()),
+                None => crate::paths::engine_dir(profile, "system"),
+            };
+            WebContext::new(Some(dir))
+        })
+    }
+
+    fn create_view(&mut self, tab: TabId, profile: Option<ProfileId>) {
         let generation = Rc::new(Cell::new(0));
         let (load_sink, load_generation) = (self.sink.clone(), Rc::clone(&generation));
         let (title_sink, title_generation) = (self.sink.clone(), Rc::clone(&generation));
         let popup_sink = self.sink.clone();
-        let built = WebViewBuilder::new_with_web_context(&mut self.context)
-            .with_bounds(self.bounds)
+        let bounds = self.bounds;
+        let window = Rc::clone(&self.window);
+        let built = WebViewBuilder::new_with_web_context(self.context(profile))
+            .with_bounds(bounds)
             .with_visible(false)
-            .with_incognito(self.private)
+            .with_incognito(profile.is_none())
             .with_on_page_load_handler(move |event, url| {
                 let generation = load_generation.get();
                 match event {
@@ -94,7 +113,7 @@ impl SystemEngine {
                 popup_sink.post(EngineEvent::OpenTabRequested { tab, url });
                 NewWindowResponse::Deny
             })
-            .build_as_child(&*self.window);
+            .build_as_child(&*window);
         match built {
             Ok(webview) => {
                 #[cfg(windows)]
@@ -143,7 +162,7 @@ impl Engine for SystemEngine {
 
     fn handle(&mut self, command: EngineCommand) {
         match command {
-            EngineCommand::CreateView { tab } => self.create_view(tab),
+            EngineCommand::CreateView { tab, profile } => self.create_view(tab, profile),
             EngineCommand::Navigate {
                 tab,
                 generation,

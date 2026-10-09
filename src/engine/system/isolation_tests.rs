@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use aurea::Window;
 
 use super::SystemEngine;
-use crate::browser::TabId;
+use crate::browser::{ProfileId, TabId};
 use crate::engine::{Engine, EngineCommand, EngineEvent, EventQueue, event_queue};
 
 /// Serves `/set`, which sets a cookie, and `/check`, which puts the
@@ -55,40 +55,44 @@ fn serve() -> String {
     base
 }
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("rune-isolation-{}-{name}", std::process::id()));
+fn temp_root() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("rune-isolation-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
 
+/// One engine, as one window has, with views under different profiles.
 struct Probe {
     window: Rc<Window>,
     engine: SystemEngine,
     events: EventQueue,
-    tab: TabId,
     generation: u64,
 }
 
 impl Probe {
-    fn new(window: &Rc<Window>, dir: Option<PathBuf>, tab: u64) -> Self {
+    fn new(window: &Rc<Window>) -> Self {
         let (sink, events) = event_queue(64, None);
-        let mut engine = SystemEngine::with_data_dir(Rc::clone(window), sink, dir);
-        let tab = TabId::new(tab);
-        engine.handle(EngineCommand::CreateView { tab });
+        let engine = SystemEngine::with_data_root(Rc::clone(window), sink, Some(temp_root()));
         Self {
             window: Rc::clone(window),
             engine,
             events,
-            tab,
             generation: 0,
         }
     }
 
-    /// Loads `url` and returns the first title starting with `prefix`.
-    fn title(&mut self, url: &str, prefix: &str) -> Option<String> {
+    fn view(&mut self, tab: u64, profile: Option<ProfileId>) -> TabId {
+        let tab = TabId::new(tab);
+        self.engine
+            .handle(EngineCommand::CreateView { tab, profile });
+        tab
+    }
+
+    /// Loads `url` in `tab` and returns its first title starting with `prefix`.
+    fn title(&mut self, tab: TabId, url: &str, prefix: &str) -> Option<String> {
         self.generation += 1;
         self.engine.handle(EngineCommand::Navigate {
-            tab: self.tab,
+            tab,
             generation: self.generation,
             url: url.to_string(),
         });
@@ -96,7 +100,10 @@ impl Probe {
         while Instant::now() < deadline {
             let _ = self.window.poll_events();
             while let Some(event) = self.events.try_recv() {
-                if let EngineEvent::TitleChanged { title, .. } = event
+                if let EngineEvent::TitleChanged {
+                    tab: from, title, ..
+                } = event
+                    && from == tab
                     && title.starts_with(prefix)
                 {
                     return Some(title);
@@ -110,30 +117,28 @@ impl Probe {
 
 #[test]
 #[ignore = "creates real WebViews; run with --ignored"]
-fn profiles_and_private_windows_do_not_share_cookies() {
+fn profiles_and_private_views_do_not_share_cookies() {
     let base = serve();
     let window = Rc::new(Window::new("isolation", 400, 300).expect("window"));
     window.show();
+    let mut probe = Probe::new(&window);
+    let first = probe.view(1, Some(ProfileId::new(1)));
+    let second = probe.view(2, Some(ProfileId::new(2)));
+    let private = probe.view(3, None);
 
-    let mut first = Probe::new(&window, Some(temp_dir("a")), 1);
-    assert!(first.title(&format!("{base}/set"), "set").is_some());
+    assert!(probe.title(first, &format!("{base}/set"), "set").is_some());
+    let check = format!("{base}/check");
     assert_eq!(
-        first.title(&format!("{base}/check"), "cookie=").as_deref(),
+        probe.title(first, &check, "cookie=").as_deref(),
         Some("cookie=rune_isolation=1"),
         "the profile that set the cookie sees it"
     );
-
-    let mut second = Probe::new(&window, Some(temp_dir("b")), 2);
     assert_eq!(
-        second.title(&format!("{base}/check"), "cookie=").as_deref(),
+        probe.title(second, &check, "cookie=").as_deref(),
         Some("cookie=")
     );
-
-    let mut private = Probe::new(&window, None, 3);
     assert_eq!(
-        private
-            .title(&format!("{base}/check"), "cookie=")
-            .as_deref(),
+        probe.title(private, &check, "cookie=").as_deref(),
         Some("cookie=")
     );
 }

@@ -2,18 +2,72 @@
 //! share the profile's cookies and storage.
 
 use super::{AppController, Workspace};
-use crate::browser::{Tab, TabId, WorkspaceId};
+use crate::browser::{LoadState, ProfileId, Tab, TabId, WorkspaceId};
 
 impl AppController {
-    pub(super) fn add_workspace(&mut self, name: &str) -> WorkspaceId {
+    pub(super) fn add_workspace(&mut self, name: &str, profile: Option<ProfileId>) -> WorkspaceId {
         let id = WorkspaceId::new(self.next_workspace);
         self.next_workspace += 1;
         self.workspaces.push(Workspace {
             id,
             name: name.to_string(),
+            profile,
             selected: None,
         });
         id
+    }
+
+    pub(super) fn profile_of(&self, workspace: WorkspaceId) -> Option<ProfileId> {
+        self.workspaces
+            .iter()
+            .find(|w| w.id == workspace)
+            .and_then(|w| w.profile)
+    }
+
+    pub(super) fn current_profile(&self) -> Option<ProfileId> {
+        self.profile_of(self.current)
+    }
+
+    /// Closes a tab's page so it loads again from scratch, under whatever
+    /// profile its workspace has now. Loads at once if it is showing.
+    fn reload_under_new_profile(&mut self, id: TabId) {
+        let generation = self.next_generation();
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
+        let had_view = tab.has_view();
+        tab.unload(generation);
+        if had_view {
+            self.engine
+                .handle(crate::engine::EngineCommand::CloseView { tab: id });
+        }
+        let url = self
+            .tab(id)
+            .filter(|t| *t.state() == LoadState::Unloaded)
+            .map(|t| t.url().to_string());
+        if let Some(url) = url
+            && self.selected == Some(id)
+        {
+            self.navigate(id, &url, false);
+        }
+    }
+
+    pub(super) fn set_workspace_profile(
+        &mut self,
+        id: WorkspaceId,
+        profile: Option<ProfileId>,
+    ) -> bool {
+        // A private window stays private.
+        let profile = self.default_profile.and(profile);
+        match self.workspace_mut(id) {
+            Some(ws) if ws.profile != profile => ws.profile = profile,
+            _ => return false,
+        }
+        let tabs: Vec<TabId> = self.tabs_in(id).map(Tab::id).collect();
+        for tab in tabs {
+            self.reload_under_new_profile(tab);
+        }
+        true
     }
 
     pub(super) fn workspace_mut(&mut self, id: WorkspaceId) -> Option<&mut Workspace> {
@@ -45,7 +99,8 @@ impl AppController {
     }
 
     pub(super) fn create_workspace(&mut self, name: &str) {
-        let id = self.add_workspace(name);
+        let profile = self.current_profile();
+        let id = self.add_workspace(name, profile);
         self.switch_workspace(id);
     }
 
@@ -117,7 +172,11 @@ impl AppController {
         {
             ws.selected = next;
         }
+        let crosses_profiles = self.profile_of(from) != self.profile_of(to);
         self.place_in(id, to);
+        if crosses_profiles {
+            self.reload_under_new_profile(id);
+        }
         if from == self.current && self.selected.is_none() {
             match next {
                 Some(next) => {

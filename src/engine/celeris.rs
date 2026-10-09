@@ -164,7 +164,7 @@ impl Engine for CelerisEngine {
 
     fn handle(&mut self, command: EngineCommand) {
         match command {
-            EngineCommand::CreateView { tab } => {
+            EngineCommand::CreateView { tab, .. } => {
                 self.viewports.entry(tab).or_insert(DEFAULT_VIEWPORT);
             }
             EngineCommand::Navigate {

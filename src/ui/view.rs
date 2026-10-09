@@ -188,18 +188,13 @@ fn sidebar(
     if hovered == Some(Hit::Profile) {
         draw::fill(ctx, profile, color::HOVER)?;
     }
-    let private = shell.identity == super::Identity::Private;
-    let dot = if private {
-        color::PRIVATE
-    } else {
-        color::ACCENT
-    };
+    let dot = draw::profile_color(snapshot.profile);
     draw::fill(
         ctx,
         Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0),
         dot,
     )?;
-    let name = shell.identity_label();
+    let name = shell.profile_label();
     let label = Area::new(profile.x + 24.0, profile.y, profile.w - 40.0, profile.h);
     draw::label(ctx, &name, label, ui, color::DIM)?;
     let caret = Area::new(profile.right() - 20.0, profile.y, 16.0, profile.h);
@@ -219,6 +214,9 @@ fn sidebar(
         }
         let tint = if current { color::TEXT } else { color::DIM };
         draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
+        // Whose profile the workspace browses with.
+        let dot = Area::new(c.right() - 7.0, c.bottom() - 7.0, 5.0, 5.0);
+        draw::fill(ctx, dot, draw::profile_color(workspace.profile))?;
     }
     let add = chip(snapshot.workspaces.len());
     if add.right() <= l.sidebar.right() {

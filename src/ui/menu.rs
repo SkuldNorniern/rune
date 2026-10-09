@@ -20,6 +20,8 @@ const PAD: f32 = 4.0;
 pub enum MenuAction {
     Command(Command),
     Window(Request),
+    /// Make a profile and give it to the current workspace.
+    NewProfile,
 }
 
 pub struct Menu {

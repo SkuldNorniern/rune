@@ -23,20 +23,19 @@ const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 820;
 const EVENT_QUEUE: usize = 256;
 
-/// Who a window browses as.
+/// What kind of browser window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Identity {
-    /// A profile: its own cookies, storage, history and saved session.
-    Profile(ProfileId),
-    /// Nothing kept: engine storage is ephemeral and the session unsaved.
+pub enum WindowKind {
+    /// The main window: workspaces each browse with their own profile, and
+    /// the layout is saved.
+    Normal,
+    /// Nothing kept: every view is private and nothing is saved.
     Private,
 }
 
 /// Something a window asks the application to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
-    OpenProfile(ProfileId),
-    NewProfile,
     NewPrivateWindow,
 }
 
@@ -45,7 +44,6 @@ pub struct EngineHost {
     pub sink: crate::engine::EventSink,
     /// The window native child views attach to.
     pub window: Rc<Window>,
-    pub identity: Identity,
 }
 
 /// What an engine factory hands back.
@@ -58,7 +56,6 @@ pub struct EngineSetup {
 pub type EngineFactory = Rc<dyn Fn(EngineHost) -> EngineSetup>;
 
 struct BrowserWindow {
-    identity: Identity,
     window: Rc<Window>,
 }
 
@@ -81,8 +78,12 @@ impl App {
         })
     }
 
-    /// A profile's label: its name, or "Default" for the unnamed default.
-    pub fn profile_label(lang: Lang, registry: &Registry, id: ProfileId) -> String {
+    /// A profile's label: its name, "Default" for the unnamed default, or
+    /// "Private" for none.
+    pub fn profile_label(lang: Lang, registry: &Registry, id: Option<ProfileId>) -> String {
+        let Some(id) = id else {
+            return lang.text(Text::Private).to_string();
+        };
         registry
             .get(id)
             .map(|p| p.name.clone())
@@ -93,75 +94,50 @@ impl App {
     pub fn handle(&self, request: Request) {
         log::debug!(target: "ui", "window request: {request:?}");
         let result = match request {
-            Request::OpenProfile(id) => self.open_or_focus(Identity::Profile(id)),
-            Request::NewProfile => {
-                let mut registry = self.registry.borrow_mut();
-                let number = registry.profiles().len() + 1;
-                let name = self
-                    .lang
-                    .text(Text::ProfileNumber)
-                    .replace("{}", &number.to_string());
-                let id = registry.create(&name);
-                drop(registry);
-                self.open_window(Identity::Profile(id), None).map(|_| ())
-            }
-            Request::NewPrivateWindow => self.open_window(Identity::Private, None).map(|_| ()),
+            Request::NewPrivateWindow => self.open_window(WindowKind::Private, None).map(|_| ()),
         };
         if let Err(e) = result {
             log::error!(target: "ui", "could not open a window: {e}");
         }
     }
 
-    fn open_or_focus(&self, identity: Identity) -> AureaResult<()> {
-        let open = self
-            .windows
-            .borrow()
-            .iter()
-            .find(|w| w.identity == identity)
-            .map(|w| Rc::clone(&w.window));
-        match open {
-            Some(window) => {
-                window.show();
-                Ok(())
-            }
-            None => self.open_window(identity, None).map(|_| ()),
-        }
-    }
-
-    /// The saved session for `identity` and a writer for it; a private
-    /// window gets neither.
-    fn storage(identity: Identity) -> (Session, Option<SessionWriter>) {
-        let Identity::Profile(profile) = identity else {
+    /// The saved layout and a writer for it; a private window gets neither.
+    /// The first time, the layout saved by older builds in the default
+    /// profile's folder is brought over.
+    fn storage(kind: WindowKind) -> (Session, Option<SessionWriter>) {
+        if kind == WindowKind::Private {
             return (Session::default(), None);
-        };
-        let db = crate::paths::metadata_db(profile);
+        }
+        let db = crate::paths::session_db();
         if let Some(dir) = db.parent()
             && let Err(e) = std::fs::create_dir_all(dir)
         {
             log::error!(target: "storage", "cannot create {}: {e}", dir.display());
             return (Session::default(), None);
         }
-        let session = crate::storage::load(&db);
+        let older = crate::paths::metadata_db(DEFAULT_PROFILE);
+        let source = if db.exists() || !older.exists() {
+            &db
+        } else {
+            &older
+        };
+        let session = crate::storage::load(source);
         let writer = SessionWriter::spawn(db)
             .map_err(|e| log::error!(target: "storage", "session writer: {e}"))
             .ok();
         (session, writer)
     }
 
-    fn title(&self, identity: Identity) -> String {
-        match identity {
-            Identity::Private => format!("Rune — {}", self.lang.text(Text::Private)),
-            Identity::Profile(id) if id == DEFAULT_PROFILE => "Rune".to_string(),
-            Identity::Profile(id) => {
-                let label = Self::profile_label(self.lang, &self.registry.borrow(), id);
-                format!("Rune — {label}")
-            }
+    fn title(&self, kind: WindowKind) -> String {
+        match kind {
+            WindowKind::Normal => "Rune".to_string(),
+            WindowKind::Private => format!("Rune — {}", self.lang.text(Text::Private)),
         }
     }
 
-    /// Opens a browser window for `identity`; `open` goes in a new tab.
-    pub fn open_window(&self, identity: Identity, open: Option<String>) -> AureaResult<Rc<Window>> {
-        let mut window = Window::new(&self.title(identity), WIDTH as i32, HEIGHT as i32)?;
+    /// Opens a browser window; `open` goes in a new tab.
+    pub fn open_window(&self, kind: WindowKind, open: Option<String>) -> AureaResult<Rc<Window>> {
+        let mut window = Window::new(&self.title(kind), WIDTH as i32, HEIGHT as i32)?;
         let canvas = Canvas::new(WIDTH, HEIGHT, RendererBackend::Cpu)?;
         canvas.set_background_color(draw::color::PAGE);
         let id = canvas.id();
@@ -180,15 +156,18 @@ impl App {
         let setup = (self.factory)(EngineHost {
             sink,
             window: Rc::clone(&window),
-            identity,
         });
-        let (session, writer) = Self::storage(identity);
+        let (session, writer) = Self::storage(kind);
+        let default_profile = match kind {
+            WindowKind::Normal => Some(DEFAULT_PROFILE),
+            WindowKind::Private => None,
+        };
         let shell = Rc::new(RefCell::new(Shell {
-            controller: AppController::restore(setup.engine, session),
+            controller: AppController::restore(setup.engine, session, default_profile),
             events,
             #[cfg(feature = "celeris")]
             surfaces: setup.surfaces,
-            identity,
+            kind,
             registry: Rc::clone(&self.registry),
             lang: self.lang,
             omnibox: String::new(),
@@ -280,7 +259,6 @@ impl App {
 
         window.show();
         self.windows.borrow_mut().push(BrowserWindow {
-            identity,
             window: Rc::clone(&window),
         });
         Ok(window)

@@ -14,6 +14,8 @@ pub struct TabRecord {
 pub struct WorkspaceRecord {
     /// Empty for an unnamed workspace; the UI labels it.
     pub name: String,
+    /// Whose cookies and storage the workspace's tabs use; `None` private.
+    pub profile: Option<super::ProfileId>,
     pub tabs: Vec<TabRecord>,
     /// Index into `tabs`.
     pub selected: Option<usize>,

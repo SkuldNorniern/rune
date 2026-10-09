@@ -5,6 +5,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, params};
 
+use crate::browser::ProfileId;
 use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
 
 /// Schema steps, applied in order. The schema version is `user_version`;
@@ -26,6 +27,8 @@ const MIGRATIONS: &[&str] = &[
     INSERT INTO workspaces (position, name, current)
         SELECT 0, '', 1 WHERE EXISTS (SELECT 1 FROM tabs);
     ALTER TABLE tabs ADD COLUMN workspace INTEGER NOT NULL DEFAULT 0;",
+    // A profile per workspace; 0 is none. Older workspaces were the default's.
+    "ALTER TABLE workspaces ADD COLUMN profile INTEGER NOT NULL DEFAULT 1;",
 ];
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
@@ -70,8 +73,9 @@ pub fn save_session(conn: &mut Connection, session: &Session) -> rusqlite::Resul
     tx.execute("DELETE FROM tabs", [])?;
     tx.execute("DELETE FROM workspaces", [])?;
     {
-        let mut insert_workspace =
-            tx.prepare("INSERT INTO workspaces (position, name, current) VALUES (?1, ?2, ?3)")?;
+        let mut insert_workspace = tx.prepare(
+            "INSERT INTO workspaces (position, name, current, profile) VALUES (?1, ?2, ?3, ?4)",
+        )?;
         let mut insert_tab = tx.prepare(
             "INSERT INTO tabs (position, url, title, pinned, selected, workspace)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -79,7 +83,13 @@ pub fn save_session(conn: &mut Connection, session: &Session) -> rusqlite::Resul
         let mut position = 0i64;
         for (w, workspace) in session.workspaces.iter().enumerate() {
             let w = w as i64;
-            insert_workspace.execute(params![w, workspace.name, session.current as i64 == w])?;
+            let profile = workspace.profile.map_or(0, |p| p.get() as i64);
+            insert_workspace.execute(params![
+                w,
+                workspace.name,
+                session.current as i64 == w,
+                profile
+            ])?;
             for (i, tab) in workspace.tabs.iter().enumerate() {
                 let selected = workspace.selected == Some(i);
                 insert_tab.execute(params![
@@ -94,17 +104,27 @@ pub fn save_session(conn: &mut Connection, session: &Session) -> rusqlite::Resul
 
 pub fn load_session(conn: &Connection) -> rusqlite::Result<Session> {
     let mut session = Session::default();
-    let mut workspaces = conn.prepare("SELECT name, current FROM workspaces ORDER BY position")?;
+    let mut workspaces =
+        conn.prepare("SELECT name, current, profile FROM workspaces ORDER BY position")?;
     let rows = workspaces.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, bool>(1)?,
+            row.get::<_, i64>(2)?,
+        ))
     })?;
     for (w, row) in rows.enumerate() {
-        let (name, current) = row?;
+        let (name, current, profile) = row?;
         if current {
             session.current = w;
         }
+        let profile = u64::try_from(profile)
+            .ok()
+            .filter(|p| *p != 0)
+            .map(ProfileId::new);
         session.workspaces.push(WorkspaceRecord {
             name,
+            profile,
             ..WorkspaceRecord::default()
         });
     }
@@ -165,11 +185,13 @@ mod tests {
             workspaces: vec![
                 WorkspaceRecord {
                     name: String::new(),
+                    profile: Some(ProfileId::new(1)),
                     tabs: vec![tab("https://a.com", true), tab("rune://newtab", false)],
                     selected: Some(1),
                 },
                 WorkspaceRecord {
                     name: "Work".into(),
+                    profile: Some(ProfileId::new(2)),
                     tabs: vec![tab("https://w.com", false)],
                     selected: Some(0),
                 },
@@ -198,6 +220,7 @@ mod tests {
         assert_eq!(loaded.current, 0);
         assert_eq!(loaded.workspaces[0].tabs[0].url, "https://old.com");
         assert_eq!(loaded.workspaces[0].selected, Some(0));
+        assert_eq!(loaded.workspaces[0].profile, Some(ProfileId::new(1)));
     }
 
     #[test]

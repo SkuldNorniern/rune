@@ -3,8 +3,6 @@ use std::process::ExitCode;
 use std::rc::Rc;
 
 use rune::engine::NoEngine;
-#[cfg(feature = "system")]
-use rune::ui::Identity;
 use rune::ui::{self, EngineHost, EngineSetup};
 
 fn main() -> ExitCode {
@@ -49,14 +47,8 @@ fn engine(host: EngineHost) -> EngineSetup {
 
     #[cfg(feature = "system")]
     if wanted != "celeris" {
-        let engine = rune::engine::system::SystemEngine::new(
-            host.window.clone(),
-            host.sink.clone(),
-            match host.identity {
-                Identity::Profile(profile) => Some(profile),
-                Identity::Private => None,
-            },
-        );
+        let engine =
+            rune::engine::system::SystemEngine::new(host.window.clone(), host.sink.clone());
         return EngineSetup {
             engine: Box::new(engine),
             #[cfg(feature = "celeris")]

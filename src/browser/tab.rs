@@ -176,6 +176,18 @@ impl Tab {
         self.title = title.to_string();
     }
 
+    /// Drops what the page had: the engine view and its history. The URL
+    /// stays and loads again, under whatever profile the tab now has.
+    pub(crate) fn unload(&mut self, generation: u64) {
+        self.has_view = false;
+        self.generation = generation;
+        self.history = vec![self.url.clone()];
+        self.position = 0;
+        if !is_internal(&self.url) {
+            self.state = LoadState::Unloaded;
+        }
+    }
+
     pub(crate) fn set_state(&mut self, state: LoadState) {
         self.state = state;
     }

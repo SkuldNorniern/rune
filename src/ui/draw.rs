@@ -21,6 +21,22 @@ pub mod color {
     pub const PRIVATE: Color = Color::rgb(128, 72, 200);
 }
 
+/// A profile's colour, the same wherever it is shown; private is purple.
+pub fn profile_color(profile: Option<crate::browser::ProfileId>) -> Color {
+    const PALETTE: [Color; 6] = [
+        Color::rgb(56, 104, 214),
+        Color::rgb(30, 140, 100),
+        Color::rgb(214, 110, 40),
+        Color::rgb(190, 60, 110),
+        Color::rgb(20, 140, 170),
+        Color::rgb(150, 120, 30),
+    ];
+    match profile {
+        None => color::PRIVATE,
+        Some(p) => PALETTE[(p.get().saturating_sub(1) % PALETTE.len() as u64) as usize],
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Area {
     pub x: f32,
