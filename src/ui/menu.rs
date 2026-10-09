@@ -24,6 +24,15 @@ pub enum MenuAction {
     NewProfile,
     /// Open a field to rename something.
     Rename(super::RenameTarget),
+    Download(u64, DownloadAction),
+}
+
+/// What to do with a listed download.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadAction {
+    Open,
+    Reveal,
+    Remove,
 }
 
 pub struct Menu {

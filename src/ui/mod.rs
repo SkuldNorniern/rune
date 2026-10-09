@@ -18,6 +18,7 @@ use aurea::render::DrawingContext;
 use aurea::{AureaResult, KeyCode, MouseButton, Window, WindowEvent};
 
 use crate::app::{AppController, Command, Viewport};
+use crate::browser::downloads::{DownloadState, Downloads};
 use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
 use crate::browser::{TabId, WorkspaceId};
 use crate::engine::{EngineEvent, EventQueue};
@@ -26,7 +27,7 @@ use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::Area;
 use lang::{Lang, Text};
-use menu::MenuAction;
+use menu::{DownloadAction, MenuAction};
 use text_input::{Edit, TextInput};
 use view::Hit;
 
@@ -74,6 +75,8 @@ pub struct Shell {
     cursor: aurea::CursorIcon,
     /// Page script messages per tab, newest last.
     console: HashMap<TabId, Vec<(String, String)>>,
+    /// What this window's pages downloaded.
+    downloads: Downloads,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
@@ -100,6 +103,16 @@ impl Shell {
                     }
                     lines.push((level, message));
                     self.console_open
+                }
+                EngineEvent::DownloadStarted { url, path, .. } => {
+                    self.downloads.started(url, path);
+                    true
+                }
+                EngineEvent::DownloadFinished {
+                    url, path, success, ..
+                } => {
+                    self.downloads.finished(url, path, success);
+                    true
                 }
                 event => self.controller.handle_event(event),
             };
@@ -328,14 +341,16 @@ impl Shell {
         match event {
             WindowEvent::MouseMove { x, y, .. } => {
                 let snapshot = self.controller.snapshot();
-                let before = view::hit_test(self.size, &snapshot, self.mouse);
+                let downloads = self.downloads.items();
+                let before = view::hit_test(self.size, &snapshot, downloads, self.mouse);
                 self.mouse = (*x as f32, *y as f32);
                 self.cursor = if self.link_under_pointer().is_some() {
                     aurea::CursorIcon::Pointer
                 } else {
                     aurea::CursorIcon::Default
                 };
-                before != view::hit_test(self.size, &snapshot, self.mouse)
+                let downloads = self.downloads.items();
+                before != view::hit_test(self.size, &snapshot, downloads, self.mouse)
             }
             WindowEvent::MouseButton {
                 button,
@@ -389,6 +404,9 @@ impl Shell {
                         self.new_profile_for_workspace();
                     }
                     Some(MenuAction::Rename(target)) => self.start_rename(target),
+                    Some(MenuAction::Download(id, action)) => {
+                        self.download_action(id, action);
+                    }
                     None => {}
                 }
                 Some(true)
@@ -472,6 +490,50 @@ impl Shell {
         true
     }
 
+    fn open_download_menu(&mut self, id: u64) -> bool {
+        let Some(download) = self.downloads.get(id) else {
+            return false;
+        };
+        let saved = !download.path.as_os_str().is_empty();
+        let mut items = Vec::new();
+        if saved && download.state == DownloadState::Done {
+            items.push((Text::OpenFile, DownloadAction::Open));
+        }
+        if saved {
+            items.push((Text::ShowInFolder, DownloadAction::Reveal));
+        }
+        items.push((Text::RemoveFromList, DownloadAction::Remove));
+        let items = items
+            .into_iter()
+            .map(|(text, action)| {
+                let label = self.lang.text(text).to_string();
+                (label, MenuAction::Download(id, action))
+            })
+            .collect();
+        self.menu = menu::Menu::new(self.mouse, items);
+        self.anim.set(view::Anim::Menu, 0.0);
+        true
+    }
+
+    /// Opens, shows or forgets a download. True when the list changed.
+    fn download_action(&mut self, id: u64, action: DownloadAction) -> bool {
+        let Some(download) = self.downloads.get(id) else {
+            return false;
+        };
+        let path = download.path.clone();
+        let result = match action {
+            DownloadAction::Remove => return self.downloads.remove(id),
+            DownloadAction::Open if download.state != DownloadState::Done => return false,
+            _ if path.as_os_str().is_empty() => return false,
+            DownloadAction::Open => aurea::open_path(&path),
+            DownloadAction::Reveal => aurea::reveal_path(&path),
+        };
+        if let Err(e) = result {
+            log::warn!(target: "ui", "could not open {}: {e:?}", path.display());
+        }
+        false
+    }
+
     /// Moves to the workspace before or after the current one, wrapping.
     fn cycle_workspace(&mut self, forward: bool) -> bool {
         let snapshot = self.controller.snapshot();
@@ -499,7 +561,7 @@ impl Shell {
             self.rename = None;
         }
         let snapshot = self.controller.snapshot();
-        let hit = view::hit_test(self.size, &snapshot, self.mouse);
+        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
         match (button, hit) {
@@ -530,6 +592,10 @@ impl Shell {
             }
             (MouseButton::Right, Some(Hit::Workspace(id))) => self.open_workspace_menu(id),
             (MouseButton::Left, Some(Hit::Profile)) => self.open_profile_menu(),
+            (MouseButton::Left, Some(Hit::Download(id))) => {
+                self.download_action(id, DownloadAction::Open) || was_editing
+            }
+            (MouseButton::Right, Some(Hit::Download(id))) => self.open_download_menu(id),
             (MouseButton::Left, Some(Hit::NewWorkspace)) => {
                 self.command(Command::CreateWorkspace {
                     name: String::new(),

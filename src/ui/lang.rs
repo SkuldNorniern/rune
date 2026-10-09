@@ -41,6 +41,12 @@ pub enum Text {
     RenameProfile,
     WorkspaceName,
     ProfileName,
+    Downloads,
+    Downloading,
+    DownloadFailed,
+    OpenFile,
+    ShowInFolder,
+    RemoveFromList,
 }
 
 impl Lang {
@@ -136,6 +142,18 @@ impl Lang {
             (Self::Ko, Text::WorkspaceName) => "작업 공간 이름",
             (Self::En, Text::ProfileName) => "Profile name",
             (Self::Ko, Text::ProfileName) => "프로필 이름",
+            (Self::En, Text::Downloads) => "Downloads",
+            (Self::Ko, Text::Downloads) => "다운로드",
+            (Self::En, Text::Downloading) => "Downloading…",
+            (Self::Ko, Text::Downloading) => "받는 중…",
+            (Self::En, Text::DownloadFailed) => "Failed",
+            (Self::Ko, Text::DownloadFailed) => "실패",
+            (Self::En, Text::OpenFile) => "Open",
+            (Self::Ko, Text::OpenFile) => "열기",
+            (Self::En, Text::ShowInFolder) => "Show in folder",
+            (Self::Ko, Text::ShowInFolder) => "폴더에서 보기",
+            (Self::En, Text::RemoveFromList) => "Remove from list",
+            (Self::Ko, Text::RemoveFromList) => "목록에서 지우기",
         }
     }
 }

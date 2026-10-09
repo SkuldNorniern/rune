@@ -8,6 +8,7 @@ use super::lang::Text;
 use super::text_input::TextInput;
 use super::{RenameTarget, Shell};
 use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
+use crate::browser::downloads::{Download, DownloadState};
 use crate::browser::{LoadState, TabId, WorkspaceId};
 
 pub const SIDEBAR: f32 = 232.0;
@@ -62,6 +63,7 @@ pub enum Hit {
     Workspace(WorkspaceId),
     NewWorkspace,
     Profile,
+    Download(u64),
 }
 
 pub struct Layout {
@@ -122,6 +124,27 @@ fn row(index: usize) -> Area {
     )
 }
 
+/// How many downloads the foot of the sidebar lists; older ones drop off.
+const DOWNLOAD_ROWS: usize = 3;
+const DOWNLOADS_HEADER: f32 = 24.0;
+
+/// The download rows, newest at the top, for a window `height` tall.
+fn download_rows(height: f32, downloads: &[Download]) -> impl Iterator<Item = (Area, &Download)> {
+    let shown = downloads.len().min(DOWNLOAD_ROWS);
+    downloads.iter().take(shown).enumerate().map(move |(i, d)| {
+        let y = height - 8.0 - (shown - i) as f32 * ROW;
+        (Area::new(8.0, y, SIDEBAR - 16.0, ROW - 2.0), d)
+    })
+}
+
+/// Where the downloads section starts; tabs stop above it.
+fn downloads_top(height: f32, downloads: &[Download]) -> f32 {
+    match downloads.len().min(DOWNLOAD_ROWS) {
+        0 => height,
+        shown => height - 8.0 - shown as f32 * ROW - DOWNLOADS_HEADER,
+    }
+}
+
 fn profile_area() -> Area {
     Area::new(8.0, 6.0, SIDEBAR - 16.0, 30.0)
 }
@@ -165,7 +188,12 @@ fn close_button(row: Area) -> Area {
     )
 }
 
-pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Option<Hit> {
+pub fn hit_test(
+    size: (f32, f32),
+    snapshot: &Snapshot,
+    downloads: &[Download],
+    point: (f32, f32),
+) -> Option<Hit> {
     let l = layout(size, false);
     let fixed = [
         (l.back, Hit::Back),
@@ -187,9 +215,15 @@ pub fn hit_test(size: (f32, f32), snapshot: &Snapshot, point: (f32, f32)) -> Opt
     if chip(workspaces).contains(point) {
         return Some(Hit::NewWorkspace);
     }
+    if let Some((_, d)) = download_rows(size.1, downloads).find(|(a, _)| a.contains(point)) {
+        return Some(Hit::Download(d.id));
+    }
+    let tabs_end = downloads_top(size.1, downloads);
     snapshot.tabs.iter().enumerate().find_map(|(i, tab)| {
         let r = row(i);
-        if close_button(r).contains(point) {
+        if r.bottom() > tabs_end {
+            None
+        } else if close_button(r).contains(point) {
             Some(Hit::CloseTab(tab.id))
         } else if r.contains(point) {
             Some(Hit::Tab(tab.id))
@@ -208,7 +242,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let snapshot = shell.controller.snapshot();
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
-    let hovered = hit_test(size, &snapshot, shell.mouse);
+    let hovered = hit_test(size, &snapshot, shell.downloads.items(), shell.mouse);
 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
@@ -297,9 +331,10 @@ fn sidebar(
     );
     draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, color::TEXT)?;
 
+    let tabs_end = downloads_top(l.sidebar.h, shell.downloads.items());
     for (i, tab) in snapshot.tabs.iter().enumerate() {
         let r = row(i);
-        if r.y > l.sidebar.bottom() {
+        if r.bottom() > tabs_end {
             break;
         }
         let selected = snapshot.selected == Some(tab.id);
@@ -331,6 +366,71 @@ fn sidebar(
             };
             highlight(ctx, close, under, t)?;
             draw::centred(ctx, "×", close, ui, color::DIM)?;
+        }
+    }
+    downloads(ctx, l.sidebar.h, shell, hovered, ui)
+}
+
+/// The latest downloads at the foot of the sidebar.
+fn downloads(
+    ctx: &mut dyn DrawingContext,
+    height: f32,
+    shell: &mut Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+) -> AureaResult<()> {
+    let items: Vec<Download> = shell
+        .downloads
+        .items()
+        .iter()
+        .take(DOWNLOAD_ROWS)
+        .cloned()
+        .collect();
+    if items.is_empty() {
+        return Ok(());
+    }
+    let top = downloads_top(height, &items);
+    draw::fill(
+        ctx,
+        Area::new(16.0, top, SIDEBAR - 32.0, 1.0),
+        color::BORDER,
+    )?;
+    let small = Font::new(shell.lang.font_family(), 11.0);
+    let header = Area::new(16.0, top + 2.0, SIDEBAR - 32.0, DOWNLOADS_HEADER - 2.0);
+    draw::label(
+        ctx,
+        shell.lang.text(Text::Downloads),
+        header,
+        &small,
+        color::DIM,
+    )?;
+    for (r, download) in download_rows(height, &items) {
+        let t = hover(shell, Hit::Download(download.id), hovered);
+        highlight(ctx, r, color::SIDEBAR, t)?;
+        let icon = Area::new(r.x + 6.0, r.y + r.h / 2.0 - 8.0, 16.0, 16.0);
+        let (glyph, mut tile, status) = match download.state {
+            DownloadState::Active => ("↓", color::ACCENT, Some(Text::Downloading)),
+            DownloadState::Done => ("↓", color::DIM, None),
+            DownloadState::Failed => ("!", color::ERROR, Some(Text::DownloadFailed)),
+        };
+        if download.state == DownloadState::Active {
+            shell.anim.keep_busy();
+            let pulse = (shell.anim.time() * 5.0).sin() * 0.5 + 0.5;
+            tile = draw::mix(tile, color::SIDEBAR, pulse * 0.5);
+        }
+        draw::fill(ctx, icon, tile)?;
+        draw::centred(ctx, glyph, icon, &small, color::FIELD)?;
+        let status_w = if status.is_some() { 76.0 } else { 0.0 };
+        let name = Area::new(r.x + 26.0, r.y, r.w - 30.0 - status_w, r.h);
+        draw::label(ctx, &download.name(), name, ui, color::TEXT)?;
+        if let Some(status) = status {
+            let tint = if download.state == DownloadState::Failed {
+                color::ERROR
+            } else {
+                color::DIM
+            };
+            let at = Area::new(r.right() - status_w, r.y, status_w - 4.0, r.h);
+            draw::label(ctx, shell.lang.text(status), at, &small, tint)?;
         }
     }
     Ok(())
