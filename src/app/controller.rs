@@ -34,6 +34,8 @@ pub enum Command {
     },
     /// The page area moved or changed size, in logical pixels.
     ResizeViewport(Viewport),
+    /// Browser chrome wants the keyboard: take it from the page.
+    ReleaseFocus,
 }
 
 /// Where the page area is, in logical pixels relative to the window.
@@ -251,6 +253,15 @@ impl AppController {
                 }
                 _ => false,
             },
+            Command::ReleaseFocus => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::ReleaseFocus { tab });
+                }
+                false
+            }
             Command::ResizeViewport(viewport) => {
                 self.viewport = Some(viewport);
                 let views: Vec<TabId> = self

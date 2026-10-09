@@ -86,6 +86,10 @@ impl SystemEngine {
             .build_as_child(&*self.window);
         match built {
             Ok(webview) => {
+                #[cfg(windows)]
+                if let Err(e) = super::webview2_keys::forward(&webview, tab, self.sink.clone()) {
+                    log::warn!(target: "engine", "browser shortcuts unavailable in pages: {e}");
+                }
                 self.views.insert(
                     tab,
                     View {
@@ -168,6 +172,11 @@ impl Engine for SystemEngine {
             EngineCommand::SetVisible { tab, visible } => {
                 if let Some(view) = self.view(tab) {
                     let _ = view.webview.set_visible(visible);
+                }
+            }
+            EngineCommand::ReleaseFocus { tab } => {
+                if let Some(view) = self.view(tab) {
+                    let _ = view.webview.focus_parent();
                 }
             }
             EngineCommand::CloseView { tab } => {

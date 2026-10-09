@@ -17,10 +17,14 @@ rustls = { version = "0.23.20", features = ["ring"], optional = true }
 wry = { version = "0.57", optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
+[target.'cfg(windows)'.dependencies]
+webview2-com = { version = "0.39", optional = true }
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"], optional = true }
+
 [features]
 default = ["celeris", "system"]
 # Platform WebView (WebView2, WKWebView, WebKitGTK) through Wry.
-system = ["dep:wry"]
+system = ["dep:wry", "dep:webview2-com", "dep:windows"]
 # Celeris engine, drawn into an Aurea canvas.
 celeris = ["dep:celeris", "dep:tokio", "dep:rustls"]
 

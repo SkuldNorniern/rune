@@ -182,7 +182,7 @@ impl Engine for CelerisEngine {
                 // Applies from the next load; Celeris cannot re-layout in place yet.
                 self.viewports.insert(tab, (width.max(1), height.max(1)));
             }
-            EngineCommand::SetVisible { .. } => {}
+            EngineCommand::SetVisible { .. } | EngineCommand::ReleaseFocus { .. } => {}
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
                 let mut state = self.surfaces.lock();

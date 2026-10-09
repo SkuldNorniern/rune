@@ -155,6 +155,7 @@ impl Shell {
         self.editing = true;
         self.replace_on_type = true;
         self.preedit.clear();
+        self.command(Command::ReleaseFocus);
     }
 
     fn submit_omnibox(&mut self) -> bool {

@@ -9,6 +9,8 @@ pub mod celeris;
 pub mod fake;
 #[cfg(feature = "system")]
 pub mod system;
+#[cfg(all(feature = "system", windows))]
+mod webview2_keys;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -56,6 +58,10 @@ pub enum EngineCommand {
         visible: bool,
     },
     CloseView {
+        tab: TabId,
+    },
+    /// Give keyboard focus back to the window, for typing in browser chrome.
+    ReleaseFocus {
         tab: TabId,
     },
 }

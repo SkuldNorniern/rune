@@ -1836,6 +1836,8 @@ dependencies = [
  "rustls",
  "sys-locale",
  "tokio",
+ "webview2-com",
+ "windows",
  "wry",
 ]
 
