@@ -115,7 +115,7 @@ impl AppController {
     pub fn new(engine: Box<dyn Engine>) -> Self {
         let mut controller = Self {
             engine,
-            profile: ProfileId::new(1),
+            profile: crate::browser::DEFAULT_PROFILE,
             workspace: WorkspaceId::new(1),
             tabs: Vec::new(),
             selected: None,

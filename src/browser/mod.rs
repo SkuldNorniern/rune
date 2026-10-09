@@ -31,6 +31,9 @@ id_type!(
     /// An identity: its own cookies, storage, history and permissions.
     ProfileId
 );
+/// The profile every window uses until profile management exists.
+pub const DEFAULT_PROFILE: ProfileId = ProfileId::new(1);
+
 id_type!(
     /// A group of tabs inside a profile. Organisation only, not isolation.
     WorkspaceId
