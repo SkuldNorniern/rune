@@ -15,6 +15,7 @@ celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "07784df2f3e
 tokio = { version = "1.40", features = ["rt-multi-thread"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 wry = { version = "0.57", optional = true }
+rusqlite = { version = "0.40", features = ["bundled"] }
 
 [features]
 default = ["celeris", "system"]

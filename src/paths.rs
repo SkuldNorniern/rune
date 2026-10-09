@@ -23,13 +23,19 @@ pub fn data_dir() -> PathBuf {
     base.unwrap_or_else(|| PathBuf::from(".")).join("Rune")
 }
 
+/// One profile's own folder.
+pub fn profile_dir(profile: ProfileId) -> PathBuf {
+    data_dir().join("profiles").join(profile.get().to_string())
+}
+
+/// Rune's metadata for one profile: session, and later history and bookmarks.
+pub fn metadata_db(profile: ProfileId) -> PathBuf {
+    profile_dir(profile).join("metadata.sqlite")
+}
+
 /// Site data an engine keeps for one profile: cookies, cache, storage.
 pub fn engine_dir(profile: ProfileId, engine: &str) -> PathBuf {
-    data_dir()
-        .join("profiles")
-        .join(profile.get().to_string())
-        .join("engine")
-        .join(engine)
+    profile_dir(profile).join("engine").join(engine)
 }
 
 #[cfg(test)]
