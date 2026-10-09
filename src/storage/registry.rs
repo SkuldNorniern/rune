@@ -146,6 +146,18 @@ impl Registry {
         id
     }
 
+    /// Renames a profile; an empty name is the default label again.
+    pub fn rename(&mut self, id: ProfileId, name: &str) -> bool {
+        match self.profiles.iter_mut().find(|p| p.id == id) {
+            Some(profile) if profile.name != name => {
+                profile.name = name.to_string();
+                self.persist();
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn persist(&self) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(self.profiles.clone());
