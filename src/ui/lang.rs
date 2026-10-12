@@ -53,7 +53,7 @@ impl Lang {
     pub fn detect() -> Self {
         let wanted = std::env::var("RUNE_LANG")
             .ok()
-            .or_else(sys_locale::get_locale)
+            .or_else(aurea::locale)
             .unwrap_or_default();
         if wanted.to_ascii_lowercase().starts_with("ko") {
             Self::Ko
