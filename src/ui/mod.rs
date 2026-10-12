@@ -371,7 +371,7 @@ impl Shell {
                 modifiers,
             } => self.shortcut(
                 *key,
-                modifiers.ctrl || modifiers.meta,
+                modifiers.command(),
                 modifiers.shift,
                 modifiers.alt,
             ),

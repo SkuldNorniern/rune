@@ -60,7 +60,7 @@ impl TextInput {
                 pressed: true,
                 modifiers,
             } => {
-                let ctrl = modifiers.ctrl || modifiers.meta;
+                let ctrl = modifiers.command();
                 match key {
                     KeyCode::Enter => {
                         self.preedit.clear();
