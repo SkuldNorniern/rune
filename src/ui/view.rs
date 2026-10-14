@@ -240,6 +240,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let l = layout(size, shell.console_open);
     shell.sync_viewport(l.page);
     let snapshot = shell.controller.snapshot();
+    shell.images.retain(&snapshot.tabs);
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
     let hovered = hit_test(size, &snapshot, shell.downloads.items(), shell.mouse);
@@ -459,8 +460,8 @@ fn site_icon(
         .as_ref()
         .filter(|_| tab.state != LoadState::Internal)
     {
-        let image = aurea::render::Image::new(icon.width, icon.height, icon.rgba.to_vec());
-        return ctx.draw_image_rect(&image, a.rect());
+        let image = shell.images.favicon(tab.id, icon);
+        return ctx.draw_image_rect(image, a.rect());
     }
     let Some(host) = host(&tab.url).filter(|_| tab.state != LoadState::Internal) else {
         draw::fill(ctx, a, color::HOVER)?;

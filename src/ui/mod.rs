@@ -3,6 +3,7 @@
 
 mod app;
 mod draw;
+mod images;
 mod lang;
 mod menu;
 #[cfg(feature = "celeris")]
@@ -77,6 +78,7 @@ pub struct Shell {
     console: HashMap<TabId, Vec<(String, String)>>,
     /// What this window's pages downloaded.
     downloads: Downloads,
+    images: images::Images,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
