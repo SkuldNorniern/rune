@@ -459,11 +459,7 @@ fn site_icon(
         .as_ref()
         .filter(|_| tab.state != LoadState::Internal)
     {
-        let image = aurea::render::Image {
-            width: icon.width,
-            height: icon.height,
-            data: std::sync::Arc::clone(&icon.rgba),
-        };
+        let image = aurea::render::Image::new(icon.width, icon.height, icon.rgba.to_vec());
         return ctx.draw_image_rect(&image, a.rect());
     }
     let Some(host) = host(&tab.url).filter(|_| tab.state != LoadState::Internal) else {
