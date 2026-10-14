@@ -2,14 +2,14 @@
 name = "rune"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.90"
 description = "A native desktop web browser"
 license = "Apache-2.0"
 repository = "https://github.com/SkuldNorniern/rune"
 
 [dependencies]
 log = "0.4.22"
-aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "809cf09" }
+aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "d04cffb104659dd08f0fc937e6182ce6011d6fa6" }
 celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "1f1c3f961412ff937f4e6ece4d49f3cb35035333", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
