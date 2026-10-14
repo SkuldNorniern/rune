@@ -1,100 +1,111 @@
-//! A one-line text field's editing state: typed text, what an input method
-//! is still composing, and whether the next key replaces everything.
+//! One-line browser fields, edited by Aurea's shared text engine.
 
+use aurea::ui::text_edit::{Direction, Rules, Step, TextEdit};
 use aurea::{KeyCode, WindowEvent};
 
-/// What an event did to a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
     Changed,
-    /// Enter: the text is done.
     Submit,
-    /// Escape: leave without using the text.
     Cancel,
-    /// Handled, nothing to redraw (copy).
     Quiet,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct TextInput {
     pub text: String,
-    /// Text the input method is composing, not yet typed.
-    pub preedit: String,
-    /// The text is selected: the first key typed replaces it.
-    pub select_all: bool,
+    pub edit: TextEdit,
 }
 
 impl TextInput {
-    /// Starts editing `text`, all selected.
     pub fn start(text: &str) -> Self {
-        Self {
-            text: text.to_string(),
-            preedit: String::new(),
-            select_all: true,
-        }
+        let mut input = Self {
+            text: text.to_owned(),
+            edit: TextEdit::new(),
+        };
+        input.edit.select_all(&input.text);
+        input
     }
 
-    fn take_selection(&mut self) {
-        if std::mem::take(&mut self.select_all) {
-            self.text.clear();
-        }
+    fn changed(changed: bool) -> Option<Edit> {
+        Some(if changed { Edit::Changed } else { Edit::Quiet })
     }
 
-    /// Applies one event. `None` lets it fall through to other handlers.
     pub fn event(&mut self, event: &WindowEvent) -> Option<Edit> {
+        self.edit.clamp(&self.text);
         match event {
-            WindowEvent::ImePreedit { text, .. } => {
-                if !text.is_empty() {
-                    self.take_selection();
-                }
-                self.preedit.clone_from(text);
+            WindowEvent::ImePreedit { text, cursor } => {
+                self.edit.set_preedit(&mut self.text, text, *cursor);
                 Some(Edit::Changed)
             }
             WindowEvent::TextInput { text } => {
-                self.take_selection();
-                self.text.push_str(text);
-                Some(Edit::Changed)
+                Self::changed(self.edit.insert(&mut self.text, text, Rules::default()))
             }
             WindowEvent::KeyInput {
                 key,
                 pressed: true,
                 modifiers,
             } => {
-                let ctrl = modifiers.command();
+                if !self.edit.preedit().is_empty() {
+                    if *key == KeyCode::Escape {
+                        self.edit.set_preedit(&mut self.text, "", None);
+                        return Some(Edit::Changed);
+                    }
+                    return Some(Edit::Quiet);
+                }
+                let command = modifiers.command();
+                let step = if command { Step::Word } else { Step::Char };
                 match key {
-                    KeyCode::Enter => {
-                        self.preedit.clear();
-                        Some(Edit::Submit)
-                    }
-                    KeyCode::Escape => {
-                        self.preedit.clear();
-                        Some(Edit::Cancel)
-                    }
+                    KeyCode::Enter => Some(Edit::Submit),
+                    KeyCode::Escape => Some(Edit::Cancel),
                     KeyCode::Backspace => {
-                        if std::mem::take(&mut self.select_all) || ctrl {
-                            self.text.clear();
-                        } else {
-                            self.text.pop();
+                        Self::changed(self.edit.delete(&mut self.text, step, Direction::Back))
+                    }
+                    KeyCode::Delete => {
+                        Self::changed(self.edit.delete(&mut self.text, step, Direction::Forward))
+                    }
+                    KeyCode::A if command => {
+                        self.edit.select_all(&self.text);
+                        Some(Edit::Changed)
+                    }
+                    KeyCode::C if command => {
+                        if self.edit.has_selection() {
+                            let _ = aurea::set_clipboard_text(self.edit.selected(&self.text));
                         }
-                        Some(Edit::Changed)
-                    }
-                    KeyCode::A if ctrl => {
-                        self.select_all = true;
-                        Some(Edit::Changed)
-                    }
-                    KeyCode::C if ctrl => {
-                        let _ = aurea::set_clipboard_text(&self.text);
                         Some(Edit::Quiet)
                     }
-                    KeyCode::V if ctrl => {
-                        if let Some(pasted) = aurea::clipboard_text() {
-                            self.take_selection();
-                            self.text.push_str(pasted.trim());
+                    KeyCode::X if command => {
+                        if self.edit.has_selection()
+                            && aurea::set_clipboard_text(self.edit.selected(&self.text)).is_ok()
+                        {
+                            self.edit.cut(&mut self.text);
+                            Some(Edit::Changed)
+                        } else {
+                            Some(Edit::Quiet)
                         }
-                        Some(Edit::Changed)
                     }
+                    KeyCode::V if command => {
+                        let pasted = aurea::clipboard_text().unwrap_or_default();
+                        Self::changed(self.edit.insert(&mut self.text, &pasted, Rules::default()))
+                    }
+                    KeyCode::Z if command && modifiers.shift => {
+                        Self::changed(self.edit.redo(&mut self.text))
+                    }
+                    KeyCode::Z if command => Self::changed(self.edit.undo(&mut self.text)),
+                    KeyCode::Y if command => Self::changed(self.edit.redo(&mut self.text)),
                     KeyCode::Left | KeyCode::Right | KeyCode::Home | KeyCode::End => {
-                        self.select_all = false;
+                        let step = if matches!(key, KeyCode::Home | KeyCode::End) {
+                            Step::Line
+                        } else {
+                            step
+                        };
+                        let direction = if matches!(key, KeyCode::Left | KeyCode::Home) {
+                            Direction::Back
+                        } else {
+                            Direction::Forward
+                        };
+                        self.edit
+                            .move_caret(&self.text, step, direction, modifiers.shift);
                         Some(Edit::Changed)
                     }
                     _ => None,
@@ -139,13 +150,13 @@ mod tests {
             text: "ㅎ".into(),
             cursor: None,
         });
-        assert_eq!((input.text.as_str(), input.preedit.as_str()), ("", "ㅎ"));
+        assert_eq!((input.text.as_str(), input.edit.preedit()), ("old", "ㅎ"));
         input.event(&typed("한"));
         input.event(&WindowEvent::ImePreedit {
             text: String::new(),
             cursor: None,
         });
-        assert_eq!((input.text.as_str(), input.preedit.as_str()), ("한", ""));
+        assert_eq!((input.text.as_str(), input.edit.preedit()), ("한", ""));
     }
 
     #[test]
@@ -164,5 +175,47 @@ mod tests {
         input.event(&typed("xy"));
         input.event(&key(KeyCode::Backspace));
         assert_eq!(input.text, "x");
+    }
+
+    #[test]
+    fn caret_moves_and_inserts_inside_korean_text() {
+        let mut input = TextInput::start("한국");
+        input.event(&key(KeyCode::End));
+        input.event(&key(KeyCode::Left));
+        input.event(&typed("어"));
+        assert_eq!(input.text, "한어국");
+        input.event(&key(KeyCode::Delete));
+        assert_eq!(input.text, "한어");
+    }
+
+    #[test]
+    fn cancelling_composition_keeps_the_selected_text() {
+        let mut input = TextInput::start("original");
+        input.event(&WindowEvent::ImePreedit {
+            text: "한".into(),
+            cursor: Some(3),
+        });
+        assert_eq!(input.event(&key(KeyCode::Enter)), Some(Edit::Quiet));
+        assert_eq!(input.event(&key(KeyCode::Escape)), Some(Edit::Changed));
+        assert_eq!(input.text, "original");
+        assert!(input.edit.preedit().is_empty());
+        assert_eq!(input.edit.selected(&input.text), "original");
+    }
+
+    #[test]
+    fn shift_selection_and_undo_restore_replaced_text() {
+        let mut input = TextInput::start("abcd");
+        input.event(&key(KeyCode::Home));
+        let mut event = key(KeyCode::Right);
+        if let WindowEvent::KeyInput { modifiers, .. } = &mut event {
+            modifiers.shift = true;
+        }
+        input.event(&event);
+        input.event(&event);
+        assert_eq!(input.edit.selected(&input.text), "ab");
+        input.event(&typed("X"));
+        assert_eq!(input.text, "Xcd");
+        assert!(input.edit.undo(&mut input.text));
+        assert_eq!(input.text, "abcd");
     }
 }

@@ -560,7 +560,7 @@ fn toolbar(
     let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
     if shell.editing {
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        return text_field(ctx, field, inner, &shell.omnibox, hint, ui).map(Some);
+        return text_field(ctx, field, inner, &mut shell.omnibox, hint, ui).map(Some);
     }
     let shown = tab
         .filter(|t| t.state != LoadState::Internal)
@@ -635,36 +635,83 @@ fn text_field(
     ctx: &mut dyn DrawingContext,
     field: Area,
     inner: Area,
-    input: &TextInput,
+    input: &mut TextInput,
     placeholder: &str,
     ui: &Font,
 ) -> AureaResult<Rect> {
-    let typed_w = ctx.measure_text(&input.text, ui)?.width;
-    let composing_w = ctx.measure_text(&input.preedit, ui)?.width;
-    let line = Area::new(inner.x, field.y + 7.0, inner.w, field.h - 14.0);
-
-    if input.select_all && !input.text.is_empty() {
-        let band = Area::new(inner.x - 2.0, line.y, typed_w.min(inner.w) + 4.0, line.h);
-        draw::fill(ctx, band, aurea::render::Color::rgb(200, 218, 250))?;
-    }
-    if input.text.is_empty() && input.preedit.is_empty() {
-        draw::label(ctx, placeholder, inner, ui, color::FAINT)?;
+    input.edit.clamp(&input.text);
+    let preedit = input.edit.preedit();
+    let selection = input.edit.selection();
+    let composing = !preedit.is_empty();
+    let before = if composing {
+        selection.start
     } else {
-        let text = format!("{}{}", input.text, input.preedit);
-        draw::label(ctx, &text, inner, ui, color::TEXT)?;
-    }
-    if !input.preedit.is_empty() {
-        let x = inner.x + typed_w;
-        let underline = Area::new(
-            x,
-            line.bottom() - 2.0,
-            composing_w.min(inner.right() - x),
-            2.0,
-        );
-        draw::fill(ctx, underline, color::TEXT)?;
-    }
-    let caret_x = (inner.x + typed_w + composing_w).min(inner.right());
-    draw::fill(ctx, Area::new(caret_x, line.y, 1.0, line.h), color::TEXT)?;
+        input.edit.caret()
+    };
+    let after = if composing { selection.end } else { before };
+    let shown = if composing {
+        format!(
+            "{}{}{}",
+            &input.text[..before],
+            preedit,
+            &input.text[after..]
+        )
+    } else {
+        input.text.clone()
+    };
+    let shaped = aurea::render::shape_text(&shown, ui)?;
+    let in_preedit = input.edit.preedit_caret().unwrap_or(preedit.len());
+    let preedit_bytes = preedit.len();
+    let caret = shaped.caret_x(before + in_preedit);
+    let width = inner.w.max(0.0);
+    let scroll = input
+        .edit
+        .scroll
+        .min(caret)
+        .max(caret - (width - 1.0).max(0.0));
+    input.edit.scroll = scroll.clamp(0.0, (shaped.width - width + 1.0).max(0.0));
+    let x = inner.x - input.edit.scroll;
+    let line = Area::new(inner.x, field.y + 7.0, width, (field.h - 14.0).max(0.0));
+    let caret_x = (x + caret).clamp(inner.x, inner.x + width);
+
+    ctx.save()?;
+    let result = (|| {
+        ctx.clip_rect(inner.rect())?;
+        if input.edit.has_selection() && !composing {
+            for (left, right) in shaped.selection_spans(selection) {
+                draw::fill(
+                    ctx,
+                    Area::new(x + left, line.y, right - left, line.h),
+                    aurea::render::Color::rgb(200, 218, 250),
+                )?;
+            }
+        }
+        if shown.is_empty() {
+            draw::label(ctx, placeholder, inner, ui, color::FAINT)?;
+        } else {
+            draw::text(
+                ctx,
+                &shown,
+                x,
+                inner.y + (inner.h - ui.size) / 2.0,
+                ui,
+                color::TEXT,
+            )?;
+        }
+        if composing {
+            for (left, right) in shaped.selection_spans(before..before + preedit_bytes) {
+                draw::fill(
+                    ctx,
+                    Area::new(x + left, line.bottom() - 2.0, right - left, 2.0),
+                    color::TEXT,
+                )?;
+            }
+        }
+        draw::fill(ctx, Area::new(caret_x, line.y, 1.0, line.h), color::TEXT)
+    })();
+    let restored = ctx.restore();
+    result?;
+    restored?;
     Ok(Rect::new(caret_x, line.y, 1.0, line.h))
 }
 
@@ -680,10 +727,10 @@ pub fn rename_area(target: RenameTarget) -> Area {
 /// The rename field, when one is open. Returns its caret area.
 fn rename_field(
     ctx: &mut dyn DrawingContext,
-    shell: &Shell,
+    shell: &mut Shell,
     ui: &Font,
 ) -> AureaResult<Option<Rect>> {
-    let Some(rename) = &shell.rename else {
+    let Some(rename) = &mut shell.rename else {
         return Ok(None);
     };
     let field = rename_area(rename.target);
@@ -694,7 +741,7 @@ fn rename_field(
         RenameTarget::Profile(_) => shell.lang.text(Text::ProfileName),
         RenameTarget::Workspace(_) => shell.lang.text(Text::WorkspaceName),
     };
-    text_field(ctx, field, inner, &rename.input, hint, ui).map(Some)
+    text_field(ctx, field, inner, &mut rename.input, hint, ui).map(Some)
 }
 
 /// A toolbar button; `hot` is its eased hover, 0..1.
