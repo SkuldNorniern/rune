@@ -8,6 +8,26 @@ use rune::engine::NoEngine;
 use rune::ui::{self, EngineHost, EngineSetup};
 
 fn main() -> ExitCode {
+    let initial_url = std::env::args().nth(1);
+    match initial_url.as_deref() {
+        Some("--help" | "-h") => {
+            println!(
+                "Rune — A native desktop web browser / 네이티브 데스크톱 웹 브라우저\n\
+                 Usage / 사용법: rune [URL]\n\n\
+                 Options / 옵션:\n\
+                   -h, --help     Show help / 도움말 표시\n\
+                   -V, --version  Show version / 버전 표시\n\n\
+                 RUNE_ENGINE=celeris  Use Celeris / Celeris 사용"
+            );
+            return ExitCode::SUCCESS;
+        }
+        Some("--version" | "-V") => {
+            println!("rune {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
+
     if let Err(e) = aurea::logger::init(log::LevelFilter::Info) {
         eprintln!("logger: {e}");
     }
@@ -20,7 +40,7 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    match ui::run(Rc::new(engine), std::env::args().nth(1)) {
+    match ui::run(Rc::new(engine), initial_url) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
