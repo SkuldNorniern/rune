@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use aurea::render::Image;
 use crate::browser::{Favicon, TabId};
+use aurea::render::Image;
 
 #[derive(Default)]
 pub struct Images {
@@ -13,17 +13,25 @@ pub struct Images {
 
 impl Images {
     pub fn retain(&mut self, tabs: &[crate::app::TabSnapshot]) {
-        self.icons.retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
+        self.icons
+            .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
     }
 
     pub fn favicon(&mut self, tab: TabId, icon: &Favicon) -> &Image {
         let cached = self.icons.entry(tab).or_insert_with(|| {
-            (icon.clone(), Image::new(icon.width, icon.height, icon.rgba.to_vec()))
+            (
+                icon.clone(),
+                Image::new(icon.width, icon.height, icon.rgba.to_vec()),
+            )
         });
-        if cached.0.width != icon.width || cached.0.height != icon.height
+        if cached.0.width != icon.width
+            || cached.0.height != icon.height
             || !Arc::ptr_eq(&cached.0.rgba, &icon.rgba)
         {
-            *cached = (icon.clone(), Image::new(icon.width, icon.height, icon.rgba.to_vec()));
+            *cached = (
+                icon.clone(),
+                Image::new(icon.width, icon.height, icon.rgba.to_vec()),
+            );
         }
         &cached.1
     }
