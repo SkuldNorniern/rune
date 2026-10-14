@@ -188,49 +188,64 @@ fn close_button(row: Area) -> Area {
     )
 }
 
+/// The visible controls from the last frame, reused for pointer motion.
+#[derive(Default)]
+pub struct Hits {
+    regions: Vec<(Area, Hit)>,
+}
+
+impl Hits {
+    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download]) -> Self {
+        let l = layout(size, false);
+        let mut regions = vec![
+            (l.back, Hit::Back),
+            (l.forward, Hit::Forward),
+            (l.reload, Hit::Reload),
+            (l.omnibox, Hit::Omnibox),
+            (l.new_tab, Hit::NewTab),
+            (profile_area(), Hit::Profile),
+        ];
+        for (i, workspace) in snapshot.workspaces.iter().enumerate() {
+            let area = chip(i);
+            if area.right() > l.sidebar.right() {
+                break;
+            }
+            regions.push((area, Hit::Workspace(workspace.id)));
+        }
+        let add = chip(snapshot.workspaces.len());
+        if add.right() <= l.sidebar.right() {
+            regions.push((add, Hit::NewWorkspace));
+        }
+        for (area, download) in download_rows(size.1, downloads) {
+            regions.push((area, Hit::Download(download.id)));
+        }
+        let tabs_end = downloads_top(size.1, downloads);
+        for (i, tab) in snapshot.tabs.iter().enumerate() {
+            let area = row(i);
+            if area.bottom() > tabs_end {
+                break;
+            }
+            regions.push((close_button(area), Hit::CloseTab(tab.id)));
+            regions.push((area, Hit::Tab(tab.id)));
+        }
+        Self { regions }
+    }
+
+    pub fn at(&self, point: (f32, f32)) -> Option<Hit> {
+        self.regions
+            .iter()
+            .find(|(area, _)| area.contains(point))
+            .map(|(_, hit)| *hit)
+    }
+}
+
 pub fn hit_test(
     size: (f32, f32),
     snapshot: &Snapshot,
     downloads: &[Download],
     point: (f32, f32),
 ) -> Option<Hit> {
-    let l = layout(size, false);
-    let fixed = [
-        (l.back, Hit::Back),
-        (l.forward, Hit::Forward),
-        (l.reload, Hit::Reload),
-        (l.omnibox, Hit::Omnibox),
-        (l.new_tab, Hit::NewTab),
-    ];
-    if let Some((_, hit)) = fixed.into_iter().find(|(a, _)| a.contains(point)) {
-        return Some(hit);
-    }
-    if profile_area().contains(point) {
-        return Some(Hit::Profile);
-    }
-    let workspaces = snapshot.workspaces.len();
-    if let Some(i) = (0..workspaces).find(|&i| chip(i).contains(point)) {
-        return Some(Hit::Workspace(snapshot.workspaces[i].id));
-    }
-    if chip(workspaces).contains(point) {
-        return Some(Hit::NewWorkspace);
-    }
-    if let Some((_, d)) = download_rows(size.1, downloads).find(|(a, _)| a.contains(point)) {
-        return Some(Hit::Download(d.id));
-    }
-    let tabs_end = downloads_top(size.1, downloads);
-    snapshot.tabs.iter().enumerate().find_map(|(i, tab)| {
-        let r = row(i);
-        if r.bottom() > tabs_end {
-            None
-        } else if close_button(r).contains(point) {
-            Some(Hit::CloseTab(tab.id))
-        } else if r.contains(point) {
-            Some(Hit::Tab(tab.id))
-        } else {
-            None
-        }
-    })
+    Hits::new(size, snapshot, downloads).at(point)
 }
 
 pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> {
@@ -243,7 +258,8 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     shell.images.retain(&snapshot.tabs);
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
-    let hovered = hit_test(size, &snapshot, shell.downloads.items(), shell.mouse);
+    shell.hits = Hits::new(size, &snapshot, shell.downloads.items());
+    let hovered = shell.hits.at(shell.mouse);
 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
@@ -888,4 +904,34 @@ fn console(
     }
     ctx.restore()?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn workspace_hits_only_cover_visible_chips() {
+        let snapshot = Snapshot {
+            profile: None,
+            workspace: WorkspaceId::new(1),
+            tabs: Vec::new(),
+            selected: None,
+            workspaces: (1..=100)
+                .map(|id| WorkspaceSnapshot {
+                    id: WorkspaceId::new(id),
+                    profile: None,
+                    name: String::new(),
+                    tab_count: 0,
+                })
+                .collect(),
+        };
+        let hits = Hits::new((1280.0, 820.0), &snapshot, &[]);
+        assert_eq!(
+            hits.at((20.0, 50.0)),
+            Some(Hit::Workspace(WorkspaceId::new(1)))
+        );
+        assert_eq!(hits.at((260.0, 50.0)), None);
+        assert!(hits.regions.len() < 15);
+    }
 }

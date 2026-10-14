@@ -194,6 +194,7 @@ impl App {
             console: HashMap::new(),
             downloads: Default::default(),
             images: Default::default(),
+            hits: Default::default(),
             mouse: (0.0, 0.0),
             size: (WIDTH as f32, HEIGHT as f32),
             page: Area::default(),

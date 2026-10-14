@@ -79,6 +79,7 @@ pub struct Shell {
     /// What this window's pages downloaded.
     downloads: Downloads,
     images: images::Images,
+    hits: view::Hits,
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
@@ -342,17 +343,14 @@ impl Shell {
         }
         match event {
             WindowEvent::MouseMove { x, y, .. } => {
-                let snapshot = self.controller.snapshot();
-                let downloads = self.downloads.items();
-                let before = view::hit_test(self.size, &snapshot, downloads, self.mouse);
+                let before = self.hits.at(self.mouse);
                 self.mouse = (*x as f32, *y as f32);
                 self.cursor = if self.link_under_pointer().is_some() {
                     aurea::CursorIcon::Pointer
                 } else {
                     aurea::CursorIcon::Default
                 };
-                let downloads = self.downloads.items();
-                before != view::hit_test(self.size, &snapshot, downloads, self.mouse)
+                before != self.hits.at(self.mouse)
             }
             WindowEvent::MouseButton {
                 button,
