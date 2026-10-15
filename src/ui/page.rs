@@ -183,10 +183,14 @@ mod tests {
         browser.set_text_measure(Arc::new(crate::engine::celeris::AureaMeasure::new(family)));
         browser.set_viewport_size(200, 128);
         let (first, _) = browser.load_html(
-            "<html><head><style>p{font-size:48px;line-height:1.5;color:red}</style></head><body><p>Large text ???</p></body></html>",
+            "<html><head><style>p{font-size:48px;line-height:1.5;color:red;font-weight:500}</style></head><body><p>Large text \u{d55c}\u{ad6d}\u{c5b4}</p></body></html>",
             "https://fixture.invalid/",
         ).await.unwrap();
         assert!(content_height(&first) >= 72.0);
+        let style = first.items().iter().find_map(|item| match item {
+            DisplayItem::Text { style, .. } => Some(style), _ => None,
+        }).unwrap();
+        assert_eq!(crate::engine::celeris::page_font(style, family).weight.number(), 500);
         let mut raster = CpuRasterizer::new(400, 200);
         for (width, frame) in [
             (200.0, first),
@@ -211,7 +215,7 @@ mod tests {
                     assert_eq!(pixel, 0xff11_171f, "page escaped clip at {x},{y}");
                 } else {
                     let (r, g, b) = ((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255);
-                    if r > 100 && g < 150 && b < 150 {
+                    if r > 100 && g < 150 && b < 150 && y < 90 {
                         ink_top = ink_top.min(y);
                         ink_bottom = ink_bottom.max(y);
                     }

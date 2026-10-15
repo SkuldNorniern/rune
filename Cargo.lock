@@ -40,7 +40,7 @@ dependencies = [
 [[package]]
 name = "aurea"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=496a675cfb5472f332563c7a6a830a0b50899832#496a675cfb5472f332563c7a6a830a0b50899832"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
 dependencies = [
  "aurea-animation",
  "aurea-ffi",
@@ -57,7 +57,7 @@ dependencies = [
 [[package]]
 name = "aurea-animation"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=496a675cfb5472f332563c7a6a830a0b50899832#496a675cfb5472f332563c7a6a830a0b50899832"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
 dependencies = [
  "aurea-foundation",
 ]
@@ -65,7 +65,7 @@ dependencies = [
 [[package]]
 name = "aurea-ffi"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=496a675cfb5472f332563c7a6a830a0b50899832#496a675cfb5472f332563c7a6a830a0b50899832"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
 dependencies = [
  "cc",
  "pkg-config",
@@ -74,12 +74,12 @@ dependencies = [
 [[package]]
 name = "aurea-foundation"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=496a675cfb5472f332563c7a6a830a0b50899832#496a675cfb5472f332563c7a6a830a0b50899832"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
 
 [[package]]
 name = "aurea-render"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=496a675cfb5472f332563c7a6a830a0b50899832#496a675cfb5472f332563c7a6a830a0b50899832"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
 dependencies = [
  "aurea-foundation",
  "dwrote",
@@ -96,7 +96,7 @@ dependencies = [
 [[package]]
 name = "aurea-runtime"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=496a675cfb5472f332563c7a6a830a0b50899832#496a675cfb5472f332563c7a6a830a0b50899832"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
 dependencies = [
  "aurea-foundation",
  "log",

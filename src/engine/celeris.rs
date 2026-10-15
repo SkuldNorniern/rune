@@ -93,11 +93,7 @@ pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Fon
         }
         _ => requested,
     };
-    Font::new(family, style.size).with_weight(if style.weight >= 600 {
-        FontWeight::Bold
-    } else {
-        FontWeight::Normal
-    })
+    Font::new(family, style.size).with_weight(FontWeight::from_number(style.weight))
 }
 
 impl TextMeasure for AureaMeasure {
