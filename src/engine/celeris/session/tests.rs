@@ -91,6 +91,31 @@ fn lines(list: &DisplayList) -> usize {
 }
 
 #[test]
+fn liora_dom_mutations_are_published_and_survive_retained_page_resize() {
+    let (url, server) = serve(
+        "<html><body><p id='target'></p><script>var target=document.getElementById('target'); target.setAttribute('style','color:green;font-size:32px'); target.insertAdjacentText('beforeend','Live DOM'); console.log('mutated');</script></body></html>".into()
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 200);
+    navigate(&mut engine, 1, url);
+    let output = finished(&events, 1);
+    server.join().unwrap();
+    assert!(output.iter().any(|event| matches!(event, EngineEvent::Console { message, .. } if message == "mutated")));
+    let first = engine.surfaces().frame(TAB).unwrap();
+    let verify = |frame: &DisplayList| assert!(frame.items().iter().any(|item| matches!(item,
+        celeris::rendering::DisplayItem::Text { content, color, style, .. }
+        if content == "Live DOM" && color.rgba() == (0,128,0,255) && style.size == 32.0)));
+    verify(&first);
+    resize(&mut engine, 800);
+    wait(|| engine.surfaces().frame(TAB).is_some_and(|frame| !Arc::ptr_eq(&frame, &first)));
+    verify(&engine.surfaces().frame(TAB).unwrap());
+    while let Some(event) = events.try_recv() {
+        assert!(!matches!(event, EngineEvent::Console { .. }));
+    }
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
 fn resize_reflows_a_retained_document_and_stop_keeps_the_committed_page() {
     let (url, server) = serve(format!(
         "<html><body><script>console.log('once');</script><p>{}</p></body></html>",
