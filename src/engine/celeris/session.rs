@@ -1,0 +1,300 @@
+//! A page owner that remains alive between navigation and resize commands.
+
+use super::{LOAD_STACK, LoadContext};
+use crate::{browser::TabId, engine::EngineEvent};
+use celeris::{Browser, BrowserConfig, rendering::DisplayList};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+enum Command {
+    Navigate {
+        generation: u64,
+        url: String,
+        interrupt: Arc<AtomicBool>,
+    },
+    Resize((u32, u32)),
+    Stop,
+    Close,
+}
+
+pub(super) struct View {
+    tx: UnboundedSender<Command>,
+    interrupt: Option<Arc<AtomicBool>>,
+}
+
+impl View {
+    pub(super) fn spawn(
+        context: LoadContext,
+        tab: TabId,
+        viewport: (u32, u32),
+    ) -> std::io::Result<Self> {
+        let (tx, rx) = unbounded_channel();
+        std::thread::Builder::new()
+            .name(format!("celeris-page-{}", tab.get()))
+            .stack_size(LOAD_STACK)
+            .spawn(move || {
+                context.runtime.block_on(run(&context, tab, viewport, rx));
+            })?;
+        Ok(Self {
+            tx,
+            interrupt: None,
+        })
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
+    pub(super) fn navigate(&mut self, generation: u64, url: String) -> std::io::Result<()> {
+        self.interrupt();
+        let interrupt = Arc::new(AtomicBool::new(false));
+        self.interrupt = Some(interrupt.clone());
+        self.tx
+            .send(Command::Navigate {
+                generation,
+                url,
+                interrupt,
+            })
+            .map_err(|_| std::io::Error::other("page worker disconnected"))
+    }
+
+    pub(super) fn resize(&self, viewport: (u32, u32)) {
+        let _ = self.tx.send(Command::Resize(viewport));
+    }
+    pub(super) fn stop(&self) {
+        self.interrupt();
+        let _ = self.tx.send(Command::Stop);
+    }
+    fn interrupt(&self) {
+        if let Some(flag) = &self.interrupt {
+            flag.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for View {
+    fn drop(&mut self) {
+        self.interrupt();
+        let _ = self.tx.send(Command::Close);
+    }
+}
+
+struct Document {
+    browser: Browser,
+    generation: u64,
+}
+
+enum LoadResult {
+    Finished(Result<DisplayList, String>),
+    Replaced(Command),
+    Stopped,
+    Closed,
+}
+
+fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
+    context.surfaces.lock().wanted.get(&tab) == Some(&generation)
+}
+
+fn console(
+    context: &LoadContext,
+    tab: TabId,
+    generation: u64,
+    rx: &std::sync::mpsc::Receiver<(String, String)>,
+) {
+    for (level, message) in rx.try_iter() {
+        if wanted(context, tab, generation) {
+            context.sink.send(EngineEvent::Console {
+                tab,
+                level,
+                message,
+            });
+        }
+    }
+}
+
+fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
+    let Some(page) = page else { return };
+    page.browser.set_viewport_size(viewport.0, viewport.1);
+    let Some(frame) = page.browser.reflow() else {
+        return;
+    };
+    let mut state = context.surfaces.lock();
+    if state.committed.get(&tab) != Some(&page.generation) {
+        return;
+    }
+    state.frames.insert(tab, Arc::new(frame));
+    drop(state);
+    context.sink.send(EngineEvent::FrameReady { tab });
+}
+
+async fn load(
+    browser: &mut Browser,
+    context: &LoadContext,
+    tab: TabId,
+    generation: u64,
+    url: &str,
+    viewport: &mut (u32, u32),
+    rx: &mut UnboundedReceiver<Command>,
+    output: &std::sync::mpsc::Receiver<(String, String)>,
+    page: &mut Option<Document>,
+) -> LoadResult {
+    let future = browser.load_url(url);
+    tokio::pin!(future);
+    let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
+    loop {
+        tokio::select! {
+            result = &mut future => return LoadResult::Finished(result.map(|(frame, _)| frame).map_err(|error| error.to_string())),
+            command = rx.recv() => match command {
+                Some(Command::Resize(size)) => { *viewport = size; reflow(context, tab, page, size); },
+                Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
+                Some(Command::Stop) => return LoadResult::Stopped,
+                Some(Command::Close) | None => return LoadResult::Closed,
+            },
+            _ = tick.tick() => console(context, tab, generation, output),
+        }
+    }
+}
+
+async fn run(
+    context: &LoadContext,
+    tab: TabId,
+    mut viewport: (u32, u32),
+    mut rx: UnboundedReceiver<Command>,
+) {
+    let mut page = None;
+    let mut pending = None;
+    loop {
+        let command = match pending.take() {
+            Some(command) => command,
+            None => match rx.recv().await {
+                Some(command) => command,
+                None => break,
+            },
+        };
+        match command {
+            Command::Close => break,
+            Command::Stop => reflow(context, tab, &mut page, viewport),
+            Command::Resize(size) => {
+                viewport = size;
+                // Collapse consecutive resize messages, preserving command order.
+                while let Ok(command) = rx.try_recv() {
+                    if let Command::Resize(size) = command {
+                        viewport = size;
+                    } else {
+                        pending = Some(command);
+                        break;
+                    }
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::Navigate {
+                generation,
+                url,
+                interrupt,
+            } => {
+                if interrupt.load(Ordering::Relaxed) || !wanted(context, tab, generation) {
+                    continue;
+                }
+                if !context
+                    .sink
+                    .send(EngineEvent::NavigationStarted { tab, generation })
+                {
+                    break;
+                }
+                let mut browser = match Browser::new(BrowserConfig {
+                    headless: false,
+                    debug: false,
+                    enable_javascript: true,
+                }) {
+                    Ok(browser) => browser,
+                    Err(error) => {
+                        context.sink.send(EngineEvent::LoadFailed {
+                            tab,
+                            generation,
+                            message: error.to_string(),
+                        });
+                        continue;
+                    }
+                };
+                let initial_viewport = viewport;
+                browser.set_viewport_size(viewport.0, viewport.1);
+                browser.set_text_measure(context.measure.clone());
+                browser.set_interrupt_flag(Some(interrupt.clone()));
+                let (tx, output) = std::sync::mpsc::channel();
+                browser.set_console_log_sender(tx);
+                let outcome = load(
+                    &mut browser,
+                    context,
+                    tab,
+                    generation,
+                    &url,
+                    &mut viewport,
+                    &mut rx,
+                    &output,
+                    &mut page,
+                )
+                .await;
+                console(context, tab, generation, &output);
+                match outcome {
+                    LoadResult::Closed => break,
+                    LoadResult::Stopped => reflow(context, tab, &mut page, viewport),
+                    LoadResult::Replaced(command) => pending = Some(command),
+                    LoadResult::Finished(Err(message)) => {
+                        if wanted(context, tab, generation) && !interrupt.load(Ordering::Relaxed) {
+                            context.sink.send(EngineEvent::LoadFailed {
+                                tab,
+                                generation,
+                                message,
+                            });
+                        }
+                    }
+                    LoadResult::Finished(Ok(mut frame)) => {
+                        if interrupt.load(Ordering::Relaxed) {
+                            continue;
+                        }
+                        if viewport != initial_viewport {
+                            browser.set_viewport_size(viewport.0, viewport.1);
+                            if let Some(updated) = browser.reflow() {
+                                frame = updated;
+                            }
+                        }
+                        let mut state = context.surfaces.lock();
+                        if state.wanted.get(&tab) != Some(&generation) {
+                            continue;
+                        }
+                        state.frames.insert(tab, Arc::new(frame));
+                        state.committed.insert(tab, generation);
+                        drop(state);
+                        let title = browser.title().map(str::to_string);
+                        page = Some(Document {
+                            browser,
+                            generation,
+                        });
+                        context.sink.send(EngineEvent::NavigationCommitted {
+                            tab,
+                            generation,
+                            url,
+                        });
+                        if let Some(title) = title {
+                            context.sink.send(EngineEvent::TitleChanged {
+                                tab,
+                                generation,
+                                title,
+                            });
+                        }
+                        context.sink.send(EngineEvent::FrameReady { tab });
+                        context
+                            .sink
+                            .send(EngineEvent::NavigationFinished { tab, generation });
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
