@@ -6,8 +6,6 @@ use celeris::rendering::{DisplayItem, DisplayList};
 
 use super::draw::{self, Area, color};
 
-const TEXT_SIZE: f32 = 16.0;
-const LINE: f32 = 24.0;
 const SCROLLBAR: f32 = 8.0;
 const PLACEHOLDER: Color = Color::rgb(255, 247, 222);
 const THUMB: Color = Color::rgb(190, 194, 200);
@@ -31,7 +29,7 @@ pub fn link_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
 pub fn content_height(list: &DisplayList) -> f32 {
     list.items().iter().fold(0.0f32, |max, item| {
         let bottom = match item {
-            DisplayItem::Text { y, .. } => *y + LINE,
+            DisplayItem::Text { y, style, .. } => *y + style.line_height.max(style.size),
             DisplayItem::Rectangle { y, height, .. }
             | DisplayItem::Image { y, height, .. }
             | DisplayItem::Button { y, height, .. }
@@ -49,7 +47,6 @@ pub fn paint(
     family: &str,
 ) -> AureaResult<()> {
     draw::fill(ctx, area, color::PAGE)?;
-    let font = Font::new(family, TEXT_SIZE);
     let small = Font::new(family, 12.0);
     let (top, bottom) = (scroll, scroll + area.h);
 
@@ -58,7 +55,7 @@ pub fn paint(
     ctx.translate(area.x, area.y - scroll)?;
     let mut result = Ok(());
     for item in list.items() {
-        result = item_paint(ctx, item, top, bottom, &font, &small);
+        result = item_paint(ctx, item, top, bottom, family, &small);
         if result.is_err() {
             break;
         }
@@ -81,7 +78,7 @@ fn item_paint(
     item: &DisplayItem,
     top: f32,
     bottom: f32,
-    font: &Font,
+    family: &str,
     small: &Font,
 ) -> AureaResult<()> {
     let visible = |y: f32, h: f32| y + h >= top && y <= bottom;
@@ -108,12 +105,14 @@ fn item_paint(
             x,
             y,
             color: c,
+            style,
         } => {
-            if !visible(*y, LINE) {
+            if !visible(*y, style.line_height.max(style.size)) {
                 return Ok(());
             }
             let (r, g, b, a) = c.rgba();
-            draw::text(ctx, content, *x, *y, font, Color::rgba(r, g, b, a))
+            let font = crate::engine::celeris::page_font(style, family);
+            draw::text(ctx, content, *x, *y, &font, Color::rgba(r, g, b, a))
         }
         DisplayItem::Image {
             x,

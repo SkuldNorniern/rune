@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure};
+use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure, TextStyle};
 
 use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
 use crate::browser::TabId;
@@ -59,12 +59,42 @@ impl AureaMeasure {
     }
 }
 
+/// Font selection shared by page measurement and painting.
+pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Font {
+    use aurea::render::{Font, FontWeight};
+    let requested = style.families.first().map(String::as_str).unwrap_or("sans-serif");
+    let family = match requested.to_ascii_lowercase().as_str() {
+        "sans-serif" | "system-ui" => fallback,
+        "serif" => {
+            if cfg!(target_os = "windows") { "Times New Roman" }
+            else if cfg!(target_os = "macos") { "Times" }
+            else { "Noto Serif" }
+        }
+        "monospace" => {
+            if cfg!(target_os = "windows") { "Consolas" }
+            else if cfg!(target_os = "macos") { "Menlo" }
+            else { "DejaVu Sans Mono" }
+        }
+        _ => requested,
+    };
+    Font::new(family, style.size).with_weight(
+        if style.weight >= 600 { FontWeight::Bold } else { FontWeight::Normal }
+    )
+}
+
 impl TextMeasure for AureaMeasure {
     fn width(&self, text: &str, font_size: f32) -> f32 {
         let font = aurea::render::Font::new(&self.family, font_size);
         aurea::render::measure_text(text, &font)
             .map(|m| m.width)
             .unwrap_or_else(|_| EstimatedMeasure.width(text, font_size))
+    }
+
+    fn width_styled(&self, text: &str, style: &TextStyle) -> f32 {
+        let font = page_font(style, &self.family);
+        aurea::render::measure_text(text, &font)
+            .map(|m| m.width)
+            .unwrap_or_else(|_| EstimatedMeasure.width(text, style.size))
     }
 }
 
