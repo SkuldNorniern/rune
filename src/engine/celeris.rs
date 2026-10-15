@@ -159,7 +159,7 @@ impl CelerisEngine {
         let result = self.ensure_view(tab).and_then(|()| {
             self.views
                 .get_mut(&tab)
-                .ok_or_else(|| std::io::Error::other("page worker unavailable"))?
+                .ok_or_else(|| std::io::Error::other("Page worker unavailable. / 페이지 작업자를 사용할 수 없습니다."))?
                 .navigate(generation, url)
         });
         if let Err(error) = result {

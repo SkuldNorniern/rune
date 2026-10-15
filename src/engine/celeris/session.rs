@@ -58,7 +58,7 @@ impl View {
                 url,
                 interrupt,
             })
-            .map_err(|_| std::io::Error::other("page worker disconnected"))
+            .map_err(|_| std::io::Error::other("Page worker disconnected. / 페이지 작업자 연결이 끊어졌습니다."))
     }
 
     pub(super) fn resize(&self, viewport: (u32, u32)) {
