@@ -160,3 +160,67 @@ fn item_paint(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aurea::render::{CpuRasterizer, Renderer};
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn styled_page_raster_stays_clipped_when_scrolled_and_reflowed() {
+        let mut browser = celeris::Browser::new(celeris::BrowserConfig {
+            headless: true,
+            debug: false,
+            enable_javascript: false,
+        })
+        .unwrap();
+        let family = if cfg!(target_os = "windows") {
+            "Segoe UI"
+        } else {
+            "DejaVu Sans"
+        };
+        browser.set_text_measure(Arc::new(crate::engine::celeris::AureaMeasure::new(family)));
+        browser.set_viewport_size(200, 128);
+        let (first, _) = browser.load_html(
+            "<html><head><style>p{font-size:48px;line-height:1.5;color:red}</style></head><body><p>Large text ???</p></body></html>",
+            "https://fixture.invalid/",
+        ).await.unwrap();
+        assert!(content_height(&first) >= 72.0);
+        let mut raster = CpuRasterizer::new(400, 200);
+        for (width, frame) in [
+            (200.0, first),
+            (300.0, {
+                browser.set_viewport_size(300, 128);
+                browser.reflow().unwrap()
+            }),
+        ] {
+            let area = Area::new(40.0, 32.0, width, 128.0);
+            {
+                let mut ctx = raster.begin_frame().unwrap();
+                ctx.clear(Color::rgb(17, 23, 31)).unwrap();
+                paint(ctx.as_mut(), area, &frame, 16.0, family).unwrap();
+            }
+            raster.end_frame().unwrap();
+            let mut ink_top = 200;
+            let mut ink_bottom = 0;
+            for (index, pixel) in raster.pixels().iter().copied().enumerate() {
+                let x = index % 400;
+                let y = index / 400;
+                if !area.contains((x as f32, y as f32)) {
+                    assert_eq!(pixel, 0xff11_171f, "page escaped clip at {x},{y}");
+                } else {
+                    let (r, g, b) = ((pixel >> 16) & 255, (pixel >> 8) & 255, pixel & 255);
+                    if r > 100 && g < 150 && b < 150 {
+                        ink_top = ink_top.min(y);
+                        ink_bottom = ink_bottom.max(y);
+                    }
+                }
+            }
+            assert!(
+                ink_bottom > ink_top + 24,
+                "large CSS text must reach the native painter"
+            );
+        }
+    }
+}

@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "celeris"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/celeris?rev=0afedb26c24eecfd08a5cebb30b17c2d9dd272e4#0afedb26c24eecfd08a5cebb30b17c2d9dd272e4"
+source = "git+https://github.com/SkuldNorniern/celeris?rev=5168d20af850286a515c7dc27482a98a160230df#5168d20af850286a515c7dc27482a98a160230df"
 dependencies = [
  "flate2",
  "liora",
