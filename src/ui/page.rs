@@ -208,6 +208,18 @@ mod tests {
             for pixel in raster.pixels() { bytes.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]); }
             std::fs::write(output.join(format!("{name}.ppm")), bytes).unwrap();
         }
+        if let Ok(wanted) = std::env::var("RUNE_AUDIT_FOLLOW") {
+            let (href, point) = frame.items().iter().find_map(|item| match item {
+                DisplayItem::Link {href,x,y,width,height} if href.contains(&wanted) => Some((href.clone(),(*x+width/2.0,*y+height/2.0))),
+                _=>None,
+            }).expect("requested visible link must have a hit rectangle");
+            assert_eq!(super::link_at(&frame,point),Some(href.as_str()));
+            let target=crate::browser::navigation::resolve_link(&url,&href).expect("link URL resolves");
+            let (next,content)=browser.load_url(&target).await.unwrap();
+            assert!(!next.items().is_empty());
+            std::fs::write(output.join("follow-content.txt"),content).unwrap();
+            std::fs::write(output.join("follow.txt"),format!("url={target}\ntitle={}\nitems={}\n",browser.title().unwrap_or(""),next.items().len())).unwrap();
+        }
     }
 
     use super::*;
