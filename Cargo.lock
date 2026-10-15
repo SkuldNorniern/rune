@@ -254,7 +254,7 @@ dependencies = [
 [[package]]
 name = "celeris"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/celeris?rev=b4d0c35a33d2aa4a7231c564fa617e3ebc1c6c4b#b4d0c35a33d2aa4a7231c564fa617e3ebc1c6c4b"
+source = "git+https://github.com/SkuldNorniern/celeris?rev=9b67d0762eaf3f186fcc0f1b0e2510c1e3bc441d#9b67d0762eaf3f186fcc0f1b0e2510c1e3bc441d"
 dependencies = [
  "flate2",
  "liora",
@@ -1380,7 +1380,7 @@ dependencies = [
 [[package]]
 name = "liora"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/liora?rev=4826191132f7987256188b644478b7387862394c#4826191132f7987256188b644478b7387862394c"
+source = "git+https://github.com/SkuldNorniern/liora?rev=a823d156c53839d2e9fa5ad0c7b0bb9c1e5649fc#a823d156c53839d2e9fa5ad0c7b0bb9c1e5649fc"
 dependencies = [
  "inksac",
  "lamina",
