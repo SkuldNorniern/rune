@@ -130,17 +130,28 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
     context.sink.send(EngineEvent::FrameReady { tab });
 }
 
-async fn load(
-    browser: &mut Browser,
-    context: &LoadContext,
+struct PageLoad<'a> {
+    context: &'a LoadContext,
     tab: TabId,
     generation: u64,
-    url: &str,
+    url: &'a str,
+    output: &'a std::sync::mpsc::Receiver<(String, String)>,
+}
+
+async fn load(
+    browser: &mut Browser,
+    scope: PageLoad<'_>,
     viewport: &mut (u32, u32),
     rx: &mut UnboundedReceiver<Command>,
-    output: &std::sync::mpsc::Receiver<(String, String)>,
     page: &mut Option<Document>,
 ) -> LoadResult {
+    let PageLoad {
+        context,
+        tab,
+        generation,
+        url,
+        output,
+    } = scope;
     let future = browser.load_url(url);
     tokio::pin!(future);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
@@ -227,13 +238,15 @@ async fn run(
                 browser.set_console_log_sender(tx);
                 let outcome = load(
                     &mut browser,
-                    context,
-                    tab,
-                    generation,
-                    &url,
+                    PageLoad {
+                        context,
+                        tab,
+                        generation,
+                        url: &url,
+                        output: &output,
+                    },
                     &mut viewport,
                     &mut rx,
-                    &output,
                     &mut page,
                 )
                 .await;
