@@ -163,6 +163,53 @@ fn item_paint(
 
 #[cfg(test)]
 mod tests {
+    /// Project-specific capture hook; the shared runner converts and reviews
+    /// artifacts. A passing capture is not a site compatibility assertion.
+    #[tokio::test]
+    #[ignore = "Requires an explicit live URL and artifact directory"]
+    async fn capture_live_page_for_audit() {
+        use std::io::Write;
+        use aurea::render::{CpuRasterizer, Renderer};
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let url = std::env::var("RUNE_AUDIT_URL").expect("RUNE_AUDIT_URL");
+        let output = std::path::PathBuf::from(std::env::var("RUNE_AUDIT_DIR").expect("RUNE_AUDIT_DIR"));
+        std::fs::create_dir_all(&output).unwrap();
+        let mut browser = celeris::Browser::new(celeris::BrowserConfig {
+            headless: false, debug: false, enable_javascript: true,
+        }).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        browser.set_console_log_sender(tx);
+        browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
+        browser.set_viewport_size(1200, 800);
+        let (frame, content) = browser.load_url(&url).await.unwrap();
+        std::fs::write(output.join("content.txt"), content).unwrap();
+        let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
+        let mut items = std::fs::File::create(output.join("items.tsv")).unwrap();
+        for item in frame.items() {
+            match item {
+                DisplayItem::Text {content, x, y, style, ..} => writeln!(items, "text\t{x}\t{y}\t{}\t{}", style.size, clean(content)).unwrap(),
+                DisplayItem::Link {href, x, y, width, height} => writeln!(items, "link\t{x}\t{y}\t{width}\t{height}\t{}", clean(href)).unwrap(),
+                DisplayItem::Image {url, ..} => writeln!(items, "image\t{}", clean(url)).unwrap(),
+                DisplayItem::Button {text, ..} => writeln!(items, "button\t{}", clean(text)).unwrap(),
+                _ => (),
+            }
+        }
+        let height = super::content_height(&frame);
+        std::fs::write(output.join("summary.txt"), format!("url={url}\ntitle={}\nheight={height}\nitems={}\n", browser.title().unwrap_or(""), frame.items().len())).unwrap();
+        std::fs::write(output.join("console.txt"), rx.try_iter().map(|(level, message)| format!("{level}: {message}\n")).collect::<String>()).unwrap();
+        for (name, scroll) in [("top", 0.0), ("middle", (height * 0.5 - 400.0).max(0.0)), ("bottom", (height - 800.0).max(0.0))] {
+            let mut raster = CpuRasterizer::new(1200, 800);
+            {
+                let mut ctx = raster.begin_frame().unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1200.0, 800.0), &frame, scroll, "Segoe UI").unwrap();
+            }
+            raster.end_frame().unwrap();
+            let mut bytes = b"P6\n1200 800\n255\n".to_vec();
+            for pixel in raster.pixels() { bytes.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]); }
+            std::fs::write(output.join(format!("{name}.ppm")), bytes).unwrap();
+        }
+    }
+
     use super::*;
     use aurea::render::{CpuRasterizer, Renderer};
     use std::sync::Arc;
