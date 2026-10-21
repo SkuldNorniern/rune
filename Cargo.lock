@@ -40,7 +40,7 @@ dependencies = [
 [[package]]
 name = "aurea"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=11159b0630d15aaedf37a993fcb7fcfba5e84cc9#11159b0630d15aaedf37a993fcb7fcfba5e84cc9"
 dependencies = [
  "aurea-animation",
  "aurea-ffi",
@@ -57,7 +57,7 @@ dependencies = [
 [[package]]
 name = "aurea-animation"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=11159b0630d15aaedf37a993fcb7fcfba5e84cc9#11159b0630d15aaedf37a993fcb7fcfba5e84cc9"
 dependencies = [
  "aurea-foundation",
 ]
@@ -65,7 +65,7 @@ dependencies = [
 [[package]]
 name = "aurea-ffi"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=11159b0630d15aaedf37a993fcb7fcfba5e84cc9#11159b0630d15aaedf37a993fcb7fcfba5e84cc9"
 dependencies = [
  "cc",
  "pkg-config",
@@ -74,12 +74,12 @@ dependencies = [
 [[package]]
 name = "aurea-foundation"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=11159b0630d15aaedf37a993fcb7fcfba5e84cc9#11159b0630d15aaedf37a993fcb7fcfba5e84cc9"
 
 [[package]]
 name = "aurea-render"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=11159b0630d15aaedf37a993fcb7fcfba5e84cc9#11159b0630d15aaedf37a993fcb7fcfba5e84cc9"
 dependencies = [
  "aurea-foundation",
  "dwrote",
@@ -96,7 +96,7 @@ dependencies = [
 [[package]]
 name = "aurea-runtime"
 version = "0.1.0"
-source = "git+https://github.com/SkuldNorniern/aurea?rev=6067682612e2a5657a0499fe8388a6fc3503fcbb#6067682612e2a5657a0499fe8388a6fc3503fcbb"
+source = "git+https://github.com/SkuldNorniern/aurea?rev=11159b0630d15aaedf37a993fcb7fcfba5e84cc9#11159b0630d15aaedf37a993fcb7fcfba5e84cc9"
 dependencies = [
  "aurea-foundation",
  "log",
@@ -539,7 +539,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -2808,7 +2808,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
