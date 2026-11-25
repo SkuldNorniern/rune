@@ -16,8 +16,7 @@ fn main() -> ExitCode {
                  Usage / 사용법: rune [URL]\n\n\
                  Options / 옵션:\n\
                    -h, --help     Show help / 도움말 표시\n\
-                   -V, --version  Show version / 버전 표시\n\n\
-                 RUNE_ENGINE=celeris  Use Celeris / Celeris 사용"
+                   -V, --version  Show version / 버전 표시"
             );
             return ExitCode::SUCCESS;
         }
@@ -49,46 +48,25 @@ fn main() -> ExitCode {
     }
 }
 
-/// The platform WebView by default; `RUNE_ENGINE=celeris` picks Celeris,
-/// and a Celeris test window always gets Celeris.
+/// Celeris, with Liora for scripts, in every window.
 fn engine(host: EngineHost) -> EngineSetup {
-    let wanted = if host.kind == ui::WindowKind::EngineTest {
-        "celeris".to_string()
-    } else {
-        std::env::var("RUNE_ENGINE").unwrap_or_default()
-    };
-
     #[cfg(feature = "celeris")]
-    if wanted == "celeris" || !cfg!(feature = "system") {
-        match rune::engine::celeris::CelerisEngine::new(
-            host.sink.clone(),
-            Arc::new(rune::engine::celeris::AureaMeasure::new(
-                ui::page_font_family(),
-            )),
-        ) {
-            Ok(engine) => {
-                let surfaces = Some(engine.surfaces());
-                return EngineSetup {
-                    engine: Box::new(engine),
-                    surfaces,
-                };
-            }
-            Err(e) => log::error!(target: "engine", "Celeris failed to start: {e}"),
+    match rune::engine::celeris::CelerisEngine::new(
+        host.sink.clone(),
+        Arc::new(rune::engine::celeris::AureaMeasure::new(
+            ui::page_font_family(),
+        )),
+    ) {
+        Ok(engine) => {
+            let surfaces = Some(engine.surfaces());
+            return EngineSetup {
+                engine: Box::new(engine),
+                surfaces,
+            };
         }
+        Err(e) => log::error!(target: "engine", "Celeris failed to start: {e}"),
     }
 
-    #[cfg(feature = "system")]
-    if wanted != "celeris" {
-        let engine =
-            rune::engine::system::SystemEngine::new(host.window.clone(), host.sink.clone());
-        return EngineSetup {
-            engine: Box::new(engine),
-            #[cfg(feature = "celeris")]
-            surfaces: None,
-        };
-    }
-
-    let _ = wanted;
     EngineSetup {
         engine: Box::new(NoEngine::new(host.sink)),
         #[cfg(feature = "celeris")]

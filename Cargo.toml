@@ -13,21 +13,10 @@ aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "d1feff7ea70e8ee
 celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "bcba90a7624f09c0a5dcf3df9dc5823a864f8503", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
-wry = { version = "0.57", features = ["devtools"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
-# Wry's macOS and Linux child views take Aurea's own window handle, which comes with `wgpu`.
-[target.'cfg(not(windows))'.dependencies]
-aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "d1feff7ea70e8ee26cced2bd783a1e938acba37e", features = ["wgpu"] }
-
-[target.'cfg(windows)'.dependencies]
-webview2-com = { version = "0.39", optional = true }
-windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"], optional = true }
-
 [features]
-default = ["celeris", "system"]
-# Platform WebView (WebView2, WKWebView, WebKitGTK) through Wry.
-system = ["dep:wry", "dep:webview2-com", "dep:windows"]
+default = ["celeris"]
 # Celeris engine, drawn into an Aurea canvas.
 celeris = ["dep:celeris", "dep:tokio", "dep:rustls"]
 
