@@ -374,9 +374,9 @@ async fn load_images(
     for item in frame.items() {
         if let celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } = item
             && !images.contains_key(url)
-            && let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, MAX_IMAGE_BYTES)
+            && let Some(decoded) = super::PageImage::decode(data, MAX_IMAGE_BYTES)
         {
-            images.insert(url.clone(), aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba));
+            images.insert(url.clone(), decoded);
         }
     }
     let mut state = context.surfaces.lock();

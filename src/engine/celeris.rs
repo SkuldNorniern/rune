@@ -37,7 +37,24 @@ struct SurfaceState {
 }
 
 /// A page's decoded images, by source as written in the page.
-pub type PageImages = HashMap<String, aurea::render::Image>;
+pub type PageImages = HashMap<String, PageImage>;
+
+/// One decoded page image.
+pub enum PageImage {
+    Raster(aurea::render::Image),
+    Vector(aurea::render::VectorImage),
+}
+
+impl PageImage {
+    /// Decodes an image file: PNG, JPEG, GIF or SVG.
+    pub fn decode(data: &[u8], max_bytes: usize) -> Option<Self> {
+        if let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, max_bytes) {
+            return Some(PageImage::Raster(aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba)));
+        }
+        let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
+        text.contains("<svg").then(|| aurea::render::VectorImage::parse(text).ok()).flatten().map(PageImage::Vector)
+    }
+}
 
 impl SurfaceState {
     /// Keeps `frame` as `tab`'s picture unless the tab is hidden. Returns

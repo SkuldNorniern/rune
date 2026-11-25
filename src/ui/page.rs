@@ -32,7 +32,10 @@ pub fn content_height(list: &DisplayList) -> f32 {
             DisplayItem::Rectangle { y, height, .. }
             | DisplayItem::Image { y, height, .. }
             | DisplayItem::Button { y, height, .. }
-            | DisplayItem::Link { y, height, .. } => *y + *height,
+            | DisplayItem::Link { y, height, .. }
+            | DisplayItem::RoundedBox { y, height, .. }
+            | DisplayItem::Vector { y, height, .. } => *y + *height,
+            DisplayItem::Clip { .. } | DisplayItem::Unclip => 0.0,
         };
         max.max(bottom)
     })
@@ -127,8 +130,11 @@ fn item_paint(
             if !visible(*y, *height) {
                 return Ok(());
             }
-            if let Some(image) = images.and_then(|i| i.get(url)) {
-                return ctx.draw_image_rect(image, aurea::render::Rect::new(*x, *y, *width, *height));
+            let dest = aurea::render::Rect::new(*x, *y, *width, *height);
+            match images.and_then(|i| i.get(url)) {
+                Some(crate::engine::celeris::PageImage::Raster(image)) => return ctx.draw_image_rect(image, dest),
+                Some(crate::engine::celeris::PageImage::Vector(vector)) => return vector.draw(ctx, dest, Color::rgb(0, 0, 0)),
+                None => {}
             }
             // Not decoded (yet): outline the box and show the alt text.
             if alt.is_empty() {
@@ -140,6 +146,59 @@ fn item_paint(
         }
         // Link regions are for hit testing; underlines come as rectangles.
         DisplayItem::Link { .. } => Ok(()),
+        DisplayItem::RoundedBox {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            fill,
+            border,
+            border_color,
+        } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            let rect = aurea::render::Rect::new(*x, *y, *width, *height);
+            if let Some(fill) = fill {
+                let (r, g, b, a) = fill.rgba();
+                ctx.draw_round_rect(rect, *radius, &draw::fill_paint(Color::rgba(r, g, b, a)))?;
+            }
+            if *border > 0.0 {
+                let (r, g, b, a) = border_color.rgba();
+                let inset = aurea::render::Rect::new(x + border / 2.0, y + border / 2.0, width - border, height - border);
+                let paint = aurea::render::Paint::new()
+                    .color(Color::rgba(r, g, b, a))
+                    .style(aurea::render::PaintStyle::Stroke)
+                    .stroke_width(*border);
+                ctx.draw_round_rect(inset, (radius - border / 2.0).max(0.0), &paint)?;
+            }
+            Ok(())
+        }
+        DisplayItem::Vector {
+            markup,
+            x,
+            y,
+            width,
+            height,
+            color: c,
+        } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            let (r, g, b, a) = c.rgba();
+            with_vector(markup, |vector| vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a)))
+        }
+        DisplayItem::Clip {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            ctx.save()?;
+            ctx.clip_rect(aurea::render::Rect::new(*x, *y, *width, *height))
+        }
+        DisplayItem::Unclip => ctx.restore(),
         DisplayItem::Button {
             text,
             x,
@@ -156,6 +215,31 @@ fn item_paint(
             draw::centred(ctx, text, area, small, color::TEXT)
         }
     }
+}
+
+thread_local! {
+    /// Parsed inline SVG, by markup. Pages repeat the same icons.
+    static VECTORS: std::cell::RefCell<std::collections::HashMap<std::sync::Arc<str>, Option<aurea::render::VectorImage>>> = Default::default();
+}
+
+/// Runs `draw` with the parsed vector for `markup`; nothing when it does not parse.
+fn with_vector(
+    markup: &std::sync::Arc<str>,
+    draw: impl FnOnce(&aurea::render::VectorImage) -> AureaResult<()>,
+) -> AureaResult<()> {
+    VECTORS.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() > 512 {
+            cache.clear();
+        }
+        let entry = cache
+            .entry(std::sync::Arc::clone(markup))
+            .or_insert_with(|| aurea::render::VectorImage::parse(markup).ok());
+        match entry {
+            Some(vector) => draw(vector),
+            None => Ok(()),
+        }
+    })
 }
 
 #[cfg(test)]
@@ -183,9 +267,9 @@ mod tests {
         let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
         for item in frame.items() {
             if let DisplayItem::Image { url, data: Some(data), .. } = item
-                && let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, 64 << 20)
+                && let Some(decoded) = crate::engine::celeris::PageImage::decode(data, 64 << 20)
             {
-                images.insert(url.clone(), aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba));
+                images.insert(url.clone(), decoded);
             }
         }
         std::fs::write(output.join("content.txt"), content).unwrap();
