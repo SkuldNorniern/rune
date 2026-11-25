@@ -7,9 +7,8 @@ use celeris::rendering::{DisplayItem, DisplayList};
 use super::draw::{self, Area, color};
 
 const SCROLLBAR: f32 = 8.0;
-const PLACEHOLDER: Color = Color::rgb(255, 247, 222);
+const PLACEHOLDER: Color = Color::rgb(210, 214, 220);
 const THUMB: Color = Color::rgb(190, 194, 200);
-const LINK: Color = Color::rgb(0, 0, 238);
 
 /// The `href` of the link at `point`, in page content coordinates.
 pub fn link_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
@@ -122,27 +121,16 @@ fn item_paint(
             alt,
             ..
         } => {
-            if !visible(*y, *height) {
+            // Images are not decoded yet: outline the box and show the alt text.
+            if !visible(*y, *height) || alt.is_empty() {
                 return Ok(());
             }
             let area = Area::new(*x, *y, width.max(1.0), height.max(1.0));
-            draw::fill(ctx, area, PLACEHOLDER)?;
-            draw::outline(ctx, area, 1.0, color::BORDER)?;
+            draw::outline(ctx, area, 1.0, PLACEHOLDER)?;
             draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, color::DIM)
         }
-        DisplayItem::Link {
-            x,
-            y,
-            width,
-            height,
-            ..
-        } => {
-            if !visible(*y, *height) {
-                return Ok(());
-            }
-            let underline = Area::new(*x, *y + height - 4.0, *width, 1.0);
-            draw::fill(ctx, underline, LINK)
-        }
+        // Link regions are for hit testing; underlines come as rectangles.
+        DisplayItem::Link { .. } => Ok(()),
         DisplayItem::Button {
             text,
             x,

@@ -103,15 +103,32 @@ impl AureaMeasure {
 
 /// Font selection shared by page measurement and painting.
 pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Font {
-    use aurea::render::{Font, FontWeight};
-    let requested = style
+    use aurea::render::{Font, FontStyle, FontWeight};
+    // The first family the system has, generic names mapped to real ones;
+    // web fonts that were never downloaded fall through to the next.
+    let family = style
         .families
-        .first()
-        .map(String::as_str)
-        .unwrap_or("sans-serif");
-    let family = match requested.to_ascii_lowercase().as_str() {
-        "sans-serif" | "system-ui" => fallback,
-        "serif" => {
+        .iter()
+        .find_map(|requested| installed_family(requested, fallback))
+        .unwrap_or(fallback);
+    let font = Font::new(family, style.size).with_weight(FontWeight::from_number(style.weight));
+    if style.italic { font.with_style(FontStyle::Italic) } else { font }
+}
+
+/// A family name the platform's fonts can serve, for a CSS family name.
+fn installed_family<'f>(requested: &'f str, fallback: &'f str) -> Option<&'f str> {
+    let lower = requested.trim().to_ascii_lowercase();
+    let generic = match lower.as_str() {
+        "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" | "segoe ui" | "helvetica neue" | "helvetica" | "arial" | "roboto" | "google sans" | "google sans text" | "noto sans" | "open sans" => {
+            if lower == "arial" || lower == "helvetica" || lower == "helvetica neue" {
+                return Some(if cfg!(target_os = "windows") { "Arial" } else { fallback });
+            }
+            return Some(fallback);
+        }
+        "serif" | "ui-serif" | "times" | "times new roman" | "georgia" => {
+            if lower == "georgia" && cfg!(target_os = "windows") {
+                return Some("Georgia");
+            }
             if cfg!(target_os = "windows") {
                 "Times New Roman"
             } else if cfg!(target_os = "macos") {
@@ -120,7 +137,7 @@ pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Fon
                 "Noto Serif"
             }
         }
-        "monospace" => {
+        "monospace" | "ui-monospace" | "consolas" | "courier" | "courier new" | "menlo" | "monaco" | "sfmono-regular" | "roboto mono" | "source code pro" => {
             if cfg!(target_os = "windows") {
                 "Consolas"
             } else if cfg!(target_os = "macos") {
@@ -129,9 +146,10 @@ pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Fon
                 "DejaVu Sans Mono"
             }
         }
-        _ => requested,
+        "verdana" | "tahoma" | "calibri" | "trebuchet ms" | "malgun gothic" | "segoe ui emoji" if cfg!(target_os = "windows") => return Some(requested.trim()),
+        _ => return None,
     };
-    Font::new(family, style.size).with_weight(FontWeight::from_number(style.weight))
+    Some(generic)
 }
 
 impl TextMeasure for AureaMeasure {
