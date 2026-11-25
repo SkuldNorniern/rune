@@ -42,6 +42,7 @@ pub fn paint(
     ctx: &mut dyn DrawingContext,
     area: Area,
     list: &DisplayList,
+    images: Option<&crate::engine::celeris::PageImages>,
     scroll: f32,
     family: &str,
 ) -> AureaResult<()> {
@@ -54,7 +55,7 @@ pub fn paint(
     ctx.translate(area.x, area.y - scroll)?;
     let mut result = Ok(());
     for item in list.items() {
-        result = item_paint(ctx, item, top, bottom, family, &small);
+        result = item_paint(ctx, item, images, top, bottom, family, &small);
         if result.is_err() {
             break;
         }
@@ -75,6 +76,7 @@ pub fn paint(
 fn item_paint(
     ctx: &mut dyn DrawingContext,
     item: &DisplayItem,
+    images: Option<&crate::engine::celeris::PageImages>,
     top: f32,
     bottom: f32,
     family: &str,
@@ -114,6 +116,7 @@ fn item_paint(
             draw::text(ctx, content, *x, *y, &font, Color::rgba(r, g, b, a))
         }
         DisplayItem::Image {
+            url,
             x,
             y,
             width,
@@ -121,8 +124,14 @@ fn item_paint(
             alt,
             ..
         } => {
-            // Images are not decoded yet: outline the box and show the alt text.
-            if !visible(*y, *height) || alt.is_empty() {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            if let Some(image) = images.and_then(|i| i.get(url)) {
+                return ctx.draw_image_rect(image, aurea::render::Rect::new(*x, *y, *width, *height));
+            }
+            // Not decoded (yet): outline the box and show the alt text.
+            if alt.is_empty() {
                 return Ok(());
             }
             let area = Area::new(*x, *y, width.max(1.0), height.max(1.0));
@@ -170,6 +179,15 @@ mod tests {
         browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
         browser.set_viewport_size(1200, 800);
         let (frame, content) = browser.load_url(&url).await.unwrap();
+        let mut images = crate::engine::celeris::PageImages::new();
+        let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
+        for item in frame.items() {
+            if let DisplayItem::Image { url, data: Some(data), .. } = item
+                && let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, 64 << 20)
+            {
+                images.insert(url.clone(), aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba));
+            }
+        }
         std::fs::write(output.join("content.txt"), content).unwrap();
         let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
         let mut items = std::fs::File::create(output.join("items.tsv")).unwrap();
@@ -189,7 +207,7 @@ mod tests {
             let mut raster = CpuRasterizer::new(1200, 800);
             {
                 let mut ctx = raster.begin_frame().unwrap();
-                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1200.0, 800.0), &frame, scroll, "Segoe UI").unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1200.0, 800.0), &frame, Some(&images), scroll, "Segoe UI").unwrap();
             }
             raster.end_frame().unwrap();
             let mut bytes = b"P6\n1200 800\n255\n".to_vec();
@@ -250,7 +268,7 @@ mod tests {
             {
                 let mut ctx = raster.begin_frame().unwrap();
                 ctx.clear(Color::rgb(17, 23, 31)).unwrap();
-                paint(ctx.as_mut(), area, &frame, 16.0, family).unwrap();
+                paint(ctx.as_mut(), area, &frame, None, 16.0, family).unwrap();
             }
             raster.end_frame().unwrap();
             let mut ink_top = 200;

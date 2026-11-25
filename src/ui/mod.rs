@@ -283,7 +283,8 @@ impl Shell {
         #[cfg(feature = "celeris")]
         if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
             let scroll = self.scroll.get(&_tab).copied().unwrap_or(0.0);
-            page::paint(_ctx, _area, &frame, scroll, _family)?;
+            let images = self.surfaces.as_ref().and_then(|s| s.images(_tab));
+            page::paint(_ctx, _area, &frame, images.as_deref(), scroll, _family)?;
             return Ok(true);
         }
         Ok(false)

@@ -32,7 +32,12 @@ struct SurfaceState {
     /// Tabs not on screen keep their document but no display list; showing
     /// one lays it out again.
     hidden: std::collections::HashSet<TabId>,
+    /// Each page's decoded images.
+    images: HashMap<TabId, Arc<PageImages>>,
 }
+
+/// A page's decoded images, by source as written in the page.
+pub type PageImages = HashMap<String, aurea::render::Image>;
 
 impl SurfaceState {
     /// Keeps `frame` as `tab`'s picture unless the tab is hidden. Returns
@@ -55,6 +60,11 @@ impl Surfaces {
     /// The latest display list for `tab`.
     pub fn frame(&self, tab: TabId) -> Option<Arc<DisplayList>> {
         self.lock().frames.get(&tab).cloned()
+    }
+
+    /// The decoded images of `tab`'s page.
+    pub fn images(&self, tab: TabId) -> Option<Arc<PageImages>> {
+        self.lock().images.get(&tab).cloned()
     }
 }
 
@@ -320,6 +330,7 @@ impl Engine for CelerisEngine {
                 state.wanted.remove(&tab);
                 state.committed.remove(&tab);
                 state.hidden.remove(&tab);
+                state.images.remove(&tab);
                 drop(state);
                 self.views.remove(&tab);
             }

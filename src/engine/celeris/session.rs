@@ -328,11 +328,68 @@ async fn run(
                         context
                             .sink
                             .send(EngineEvent::NavigationFinished { tab, generation });
+                        pending = load_images(context, tab, &mut page, &mut viewport, &mut rx).await;
                     }
                 }
             }
         }
     }
+}
+
+/// Largest image file decoded.
+const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Fetches and decodes the committed page's images, then publishes a frame
+/// laid out with them. A command other than a resize stops the wait and is
+/// returned to be handled next.
+async fn load_images(
+    context: &LoadContext,
+    tab: TabId,
+    page: &mut Option<Document>,
+    viewport: &mut (u32, u32),
+    rx: &mut UnboundedReceiver<Command>,
+) -> Option<Command> {
+    let document = page.as_mut()?;
+    let loaded = {
+        let future = document.browser.load_images();
+        tokio::pin!(future);
+        loop {
+            tokio::select! {
+                loaded = &mut future => break loaded,
+                command = rx.recv() => match command {
+                    Some(Command::Resize(size)) => *viewport = size,
+                    Some(Command::Redraw) => {}
+                    Some(command) => return Some(command),
+                    None => return Some(Command::Close),
+                },
+            }
+        }
+    };
+    if !loaded {
+        return None;
+    }
+    document.browser.set_viewport_size(viewport.0, viewport.1);
+    let frame = document.browser.reflow()?;
+    let mut images = super::PageImages::new();
+    for item in frame.items() {
+        if let celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } = item
+            && !images.contains_key(url)
+            && let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, MAX_IMAGE_BYTES)
+        {
+            images.insert(url.clone(), aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba));
+        }
+    }
+    let mut state = context.surfaces.lock();
+    if state.committed.get(&tab) != Some(&document.generation) {
+        return None;
+    }
+    state.images.insert(tab, Arc::new(images));
+    let shown = state.publish(tab, frame);
+    drop(state);
+    if shown {
+        context.sink.send(EngineEvent::FrameReady { tab });
+    }
+    None
 }
 
 #[cfg(test)]
