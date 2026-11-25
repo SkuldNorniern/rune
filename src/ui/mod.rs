@@ -362,8 +362,8 @@ impl Shell {
                 self.mouse = (*x as f32, *y as f32);
                 self.click(*button)
             }
-            WindowEvent::MouseWheel { delta_y, .. } => {
-                self.page.contains(self.mouse) && self.scroll_by(-(*delta_y as f32) * WHEEL_STEP)
+            WindowEvent::Scroll(scroll) => {
+                self.page.contains(self.mouse) && self.scroll_by(-scroll.delta_y as f32)
             }
             WindowEvent::KeyInput {
                 key,

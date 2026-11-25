@@ -144,7 +144,7 @@ impl SystemEngine {
                     success,
                 });
             })
-            .build_as_child(&*window);
+            .build_as_child(&parent::Parent(&window));
         match built {
             Ok(webview) => {
                 #[cfg(windows)]
@@ -253,5 +253,6 @@ impl Engine for SystemEngine {
 }
 
 mod favicon;
+mod parent;
 #[cfg(test)]
 mod isolation_tests;
