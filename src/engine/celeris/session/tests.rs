@@ -228,3 +228,75 @@ fn stop_close_and_replacement_cancel_an_inflight_http_request() {
         }
     }
 }
+
+/// `/set` sets a cookie; any other path puts the cookies it got in its title.
+fn serve_cookies() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0; 1];
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            let head = String::from_utf8_lossy(&head).to_string();
+            let cookie = head
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("cookie").then(|| value.trim().to_string())
+                })
+                .unwrap_or_default();
+            let (extra, body) = if head.starts_with("GET /set") {
+                ("Set-Cookie: rune=1; Path=/\r\n", "<title>set</title>".to_string())
+            } else {
+                ("", format!("<title>cookie={cookie}</title>"))
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    base
+}
+
+fn title_after(engine: &mut CelerisEngine, events: &EventQueue, tab: TabId, generation: u64, url: String) -> String {
+    engine.handle(EngineCommand::Navigate { tab, generation, url });
+    let mut title = None;
+    wait(|| {
+        while let Some(event) = events.try_recv() {
+            if let EngineEvent::TitleChanged { tab: from, generation: g, title: t } = event
+                && from == tab
+                && g == generation
+            {
+                title = Some(t);
+            }
+        }
+        title.is_some()
+    });
+    title.unwrap()
+}
+
+#[test]
+fn tabs_of_one_profile_share_cookies_and_private_tabs_do_not() {
+    let base = serve_cookies();
+    let (sink, events) = event_queue(256, None);
+    let mut engine =
+        CelerisEngine::new(sink, Arc::new(celeris::rendering::EstimatedMeasure)).unwrap();
+    let profile = Some(crate::browser::ProfileId::new(9001));
+    let (first, second, private) = (TabId::new(11), TabId::new(12), TabId::new(13));
+    for (tab, profile) in [(first, profile), (second, profile), (private, None)] {
+        engine.handle(EngineCommand::CreateView { tab, profile });
+    }
+    assert_eq!(title_after(&mut engine, &events, first, 1, format!("{base}/set")), "set");
+    let check = format!("{base}/check");
+    assert_eq!(title_after(&mut engine, &events, first, 2, check.clone()), "cookie=rune=1");
+    assert_eq!(title_after(&mut engine, &events, second, 1, check.clone()), "cookie=rune=1");
+    assert_eq!(title_after(&mut engine, &events, private, 1, check), "cookie=");
+}

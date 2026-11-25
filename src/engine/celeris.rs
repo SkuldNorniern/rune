@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure, TextStyle};
 
 use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
-use crate::browser::TabId;
+use crate::browser::{ProfileId, TabId};
 
 mod session;
 
@@ -46,7 +46,25 @@ pub struct CelerisEngine {
     runtime: Arc<tokio::runtime::Runtime>,
     measure: Arc<dyn TextMeasure>,
     viewports: HashMap<TabId, (u32, u32)>,
+    /// Whose cookies and cache each tab uses; `None` is private.
+    profiles: HashMap<TabId, Option<ProfileId>>,
+    /// Private tabs of this window share one network, gone with the window.
+    private: celeris::Network,
     views: HashMap<TabId, session::View>,
+}
+
+/// One network per profile for the whole process, so every window and tab
+/// of a profile shares cookies, cache and connections.
+fn profile_network(profile: ProfileId) -> celeris::Network {
+    static NETWORKS: std::sync::OnceLock<Mutex<HashMap<ProfileId, celeris::Network>>> =
+        std::sync::OnceLock::new();
+    NETWORKS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(profile)
+        .or_default()
+        .clone()
 }
 
 /// Measures text with Aurea in the family Rune paints Celeris pages with,
@@ -126,6 +144,8 @@ impl CelerisEngine {
             runtime: Arc::new(runtime),
             measure,
             viewports: HashMap::new(),
+            profiles: HashMap::new(),
+            private: celeris::Network::new(),
             views: HashMap::new(),
         })
     }
@@ -143,8 +163,13 @@ impl CelerisEngine {
             .get(&tab)
             .copied()
             .unwrap_or(DEFAULT_VIEWPORT);
+        let network = match self.profiles.get(&tab).copied().flatten() {
+            Some(profile) => profile_network(profile),
+            None => self.private.clone(),
+        };
         let context = LoadContext {
             runtime: Arc::clone(&self.runtime),
+            network,
             sink: self.sink.clone(),
             surfaces: self.surfaces.clone(),
             measure: Arc::clone(&self.measure),
@@ -175,6 +200,7 @@ impl CelerisEngine {
 /// Shared services; each view owns its documents on one dedicated thread.
 struct LoadContext {
     runtime: Arc<tokio::runtime::Runtime>,
+    network: celeris::Network,
     sink: EventSink,
     surfaces: Surfaces,
     measure: Arc<dyn TextMeasure>,
@@ -194,8 +220,12 @@ impl Engine for CelerisEngine {
 
     fn handle(&mut self, command: EngineCommand) {
         match command {
-            EngineCommand::CreateView { tab, .. } => {
+            EngineCommand::CreateView { tab, profile } => {
                 self.viewports.entry(tab).or_insert(DEFAULT_VIEWPORT);
+                if self.profiles.insert(tab, profile) != Some(profile) {
+                    // A view of another profile must not keep this one's state.
+                    self.views.remove(&tab);
+                }
                 if self.ensure_view(tab).is_err() {
                     self.sink.post(EngineEvent::ViewCrashed { tab });
                 }
@@ -225,6 +255,7 @@ impl Engine for CelerisEngine {
             | EngineCommand::OpenDevTools { .. } => {}
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
+                self.profiles.remove(&tab);
                 // Clear publication permission before signalling the worker.
                 let mut state = self.surfaces.lock();
                 state.frames.remove(&tab);
