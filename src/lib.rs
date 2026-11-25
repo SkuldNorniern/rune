@@ -10,3 +10,6 @@ pub mod engine;
 pub mod paths;
 pub mod storage;
 pub mod ui;
+
+#[cfg(test)]
+mod test_alloc;
