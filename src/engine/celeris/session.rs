@@ -16,6 +16,8 @@ enum Command {
         interrupt: Arc<AtomicBool>,
     },
     Resize((u32, u32)),
+    /// Lay the current document out again, for a tab coming back on screen.
+    Redraw,
     Stop,
     Close,
 }
@@ -36,6 +38,7 @@ impl View {
             .name(format!("celeris-page-{}", tab.get()))
             .stack_size(LOAD_STACK)
             .spawn(move || {
+                let _live = Live::count(&context.live);
                 context.runtime.block_on(run(&context, tab, viewport, rx));
             })?;
         Ok(Self {
@@ -64,6 +67,9 @@ impl View {
     pub(super) fn resize(&self, viewport: (u32, u32)) {
         let _ = self.tx.send(Command::Resize(viewport));
     }
+    pub(super) fn redraw(&self) {
+        let _ = self.tx.send(Command::Redraw);
+    }
     pub(super) fn stop(&self) {
         self.interrupt();
         let _ = self.tx.send(Command::Stop);
@@ -79,6 +85,22 @@ impl Drop for View {
     fn drop(&mut self) {
         self.interrupt();
         let _ = self.tx.send(Command::Close);
+    }
+}
+
+/// Counts a running page thread until dropped.
+struct Live(Arc<std::sync::atomic::AtomicUsize>);
+
+impl Live {
+    fn count(live: &Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        live.fetch_add(1, Ordering::SeqCst);
+        Self(Arc::clone(live))
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -125,9 +147,11 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
     if state.committed.get(&tab) != Some(&page.generation) {
         return;
     }
-    state.frames.insert(tab, Arc::new(frame));
+    let shown = state.publish(tab, frame);
     drop(state);
-    context.sink.send(EngineEvent::FrameReady { tab });
+    if shown {
+        context.sink.send(EngineEvent::FrameReady { tab });
+    }
 }
 
 struct PageLoad<'a> {
@@ -160,6 +184,7 @@ async fn load(
             result = &mut future => return LoadResult::Finished(result.map(|(frame, _)| frame).map_err(|error| error.to_string())),
             command = rx.recv() => match command {
                 Some(Command::Resize(size)) => { *viewport = size; reflow(context, tab, page, size); },
+                Some(Command::Redraw) => reflow(context, tab, page, *viewport),
                 Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
                 Some(Command::Stop) => return LoadResult::Stopped,
                 Some(Command::Close) | None => return LoadResult::Closed,
@@ -187,7 +212,7 @@ async fn run(
         };
         match command {
             Command::Close => break,
-            Command::Stop => reflow(context, tab, &mut page, viewport),
+            Command::Stop | Command::Redraw => reflow(context, tab, &mut page, viewport),
             Command::Resize(size) => {
                 viewport = size;
                 // Collapse consecutive resize messages, preserving command order.
@@ -279,7 +304,7 @@ async fn run(
                         if state.wanted.get(&tab) != Some(&generation) {
                             continue;
                         }
-                        state.frames.insert(tab, Arc::new(frame));
+                        state.publish(tab, frame);
                         state.committed.insert(tab, generation);
                         drop(state);
                         let title = browser.title().map(str::to_string);

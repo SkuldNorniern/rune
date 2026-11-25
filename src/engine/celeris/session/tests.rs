@@ -300,3 +300,22 @@ fn tabs_of_one_profile_share_cookies_and_private_tabs_do_not() {
     assert_eq!(title_after(&mut engine, &events, second, 1, check.clone()), "cookie=rune=1");
     assert_eq!(title_after(&mut engine, &events, private, 1, check), "cookie=");
 }
+
+#[test]
+fn hidden_tabs_drop_their_picture_and_get_it_back_when_shown() {
+    let (url, server) = serve("<html><body><p>Shown again</p></body></html>".into());
+    let (mut engine, events) = rig();
+    engine.handle(EngineCommand::SetVisible { tab: TAB, visible: true });
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let surfaces = engine.surfaces();
+    assert!(surfaces.frame(TAB).is_some());
+
+    engine.handle(EngineCommand::SetVisible { tab: TAB, visible: false });
+    assert!(surfaces.frame(TAB).is_none(), "a hidden tab keeps no display list");
+
+    engine.handle(EngineCommand::SetVisible { tab: TAB, visible: true });
+    wait(|| surfaces.frame(TAB).is_some());
+    assert!(lines(&surfaces.frame(TAB).unwrap()) > 0);
+}

@@ -9,6 +9,8 @@ use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure, TextStyle};
 use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
 use crate::browser::{ProfileId, TabId};
 
+#[cfg(test)]
+mod leak_tests;
 mod session;
 
 const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
@@ -27,6 +29,22 @@ struct SurfaceState {
     /// dropped, which is how stop and superseded loads are handled.
     wanted: HashMap<TabId, u64>,
     committed: HashMap<TabId, u64>,
+    /// Tabs not on screen keep their document but no display list; showing
+    /// one lays it out again.
+    hidden: std::collections::HashSet<TabId>,
+}
+
+impl SurfaceState {
+    /// Keeps `frame` as `tab`'s picture unless the tab is hidden. Returns
+    /// whether it was kept.
+    fn publish(&mut self, tab: TabId, frame: DisplayList) -> bool {
+        if self.hidden.contains(&tab) {
+            self.frames.remove(&tab);
+            return false;
+        }
+        self.frames.insert(tab, Arc::new(frame));
+        true
+    }
 }
 
 impl Surfaces {
@@ -51,6 +69,8 @@ pub struct CelerisEngine {
     /// Private tabs of this window share one network, gone with the window.
     private: celeris::Network,
     views: HashMap<TabId, session::View>,
+    /// Page threads still running, for leak checks.
+    live: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// One network per profile for the whole process, so every window and tab
@@ -147,11 +167,17 @@ impl CelerisEngine {
             profiles: HashMap::new(),
             private: celeris::Network::new(),
             views: HashMap::new(),
+            live: Arc::default(),
         })
     }
 
     pub fn surfaces(&self) -> Surfaces {
         self.surfaces.clone()
+    }
+
+    /// Page threads still running; closed tabs' threads end soon after.
+    pub fn live_pages(&self) -> usize {
+        self.live.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn ensure_view(&mut self, tab: TabId) -> std::io::Result<()> {
@@ -173,6 +199,7 @@ impl CelerisEngine {
             sink: self.sink.clone(),
             surfaces: self.surfaces.clone(),
             measure: Arc::clone(&self.measure),
+            live: Arc::clone(&self.live),
         };
         let view = session::View::spawn(context, tab, viewport)?;
         self.views.insert(tab, view);
@@ -204,6 +231,7 @@ struct LoadContext {
     sink: EventSink,
     surfaces: Surfaces,
     measure: Arc<dyn TextMeasure>,
+    live: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Engine for CelerisEngine {
@@ -250,8 +278,20 @@ impl Engine for CelerisEngine {
                     view.resize(viewport);
                 }
             }
-            EngineCommand::SetVisible { .. }
-            | EngineCommand::ReleaseFocus { .. }
+            EngineCommand::SetVisible { tab, visible } => {
+                let mut state = self.surfaces.lock();
+                if visible {
+                    state.hidden.remove(&tab);
+                    drop(state);
+                    if let Some(view) = self.views.get(&tab) {
+                        view.redraw();
+                    }
+                } else {
+                    state.hidden.insert(tab);
+                    state.frames.remove(&tab);
+                }
+            }
+            EngineCommand::ReleaseFocus { .. }
             | EngineCommand::OpenDevTools { .. } => {}
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
@@ -261,6 +301,7 @@ impl Engine for CelerisEngine {
                 state.frames.remove(&tab);
                 state.wanted.remove(&tab);
                 state.committed.remove(&tab);
+                state.hidden.remove(&tab);
                 drop(state);
                 self.views.remove(&tab);
             }
