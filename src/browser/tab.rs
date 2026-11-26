@@ -197,6 +197,28 @@ impl Tab {
         }
     }
 
+    /// The page moved to `url` without loading: a new history entry, or
+    /// with `replace` the current one rewritten.
+    pub(crate) fn change_url(&mut self, url: &str, replace: bool) {
+        if !replace {
+            self.history.truncate(self.position + 1);
+            self.history.push(url.to_string());
+            self.position = self.history.len() - 1;
+        }
+        self.commit(url);
+    }
+
+    /// Moves `delta` entries through history, if there are that many, and
+    /// returns the URL to load.
+    pub(crate) fn step_by(&mut self, delta: i32) -> Option<String> {
+        let target = self.position as i64 + i64::from(delta);
+        if delta == 0 || target < 0 || target >= self.history.len() as i64 {
+            return None;
+        }
+        self.position = target as usize;
+        self.history.get(self.position).cloned()
+    }
+
     /// Steps through history and returns the URL to load.
     pub(crate) fn step(&mut self, forward: bool) -> Option<String> {
         if forward && self.can_go_forward() {

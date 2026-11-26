@@ -452,6 +452,24 @@ impl AppController {
             self.open_tab(Some(url.clone()));
             return true;
         }
+        // Script-driven navigation, checked against the tab's current page.
+        match &event {
+            EngineEvent::PageNavigation { tab, generation, url, replace } => {
+                let current = self.tab(*tab).is_some_and(|t| t.generation() == *generation);
+                let web = url.starts_with("https://") || url.starts_with("http://");
+                return current && web && self.navigate(*tab, url, !replace);
+            }
+            EngineEvent::HistoryStep { tab, generation, delta } => {
+                if !self.tab(*tab).is_some_and(|t| t.generation() == *generation) {
+                    return false;
+                }
+                return match self.tab_mut(*tab).and_then(|t| t.step_by(*delta)) {
+                    Some(url) => self.navigate(*tab, &url, false),
+                    None => false,
+                };
+            }
+            _ => {}
+        }
         let selected = self.selected;
         let Some(tab) = self.tab_mut(event.tab()) else {
             log::debug!(target: "controller", "dropped event for closed tab: {:?}", event);
@@ -475,6 +493,8 @@ impl AppController {
                 tab.set_has_view(false);
             }
             EngineEvent::FrameReady { tab: id } => return Some(id) == selected,
+            EngineEvent::PageUrlChanged { url, replace, .. } => tab.change_url(&url, replace),
+            EngineEvent::PageNavigation { .. } | EngineEvent::HistoryStep { .. } => return false,
             // Window concerns, handled before events reach the controller.
             EngineEvent::OpenTabRequested { .. }
             | EngineEvent::Shortcut { .. }

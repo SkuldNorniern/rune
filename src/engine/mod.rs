@@ -139,6 +139,28 @@ pub enum EngineEvent {
         path: Option<std::path::PathBuf>,
         success: bool,
     },
+    /// The page's script asked to load `url` (`location.href = ...`). With
+    /// `replace`, the new page takes the current history entry.
+    PageNavigation {
+        tab: TabId,
+        generation: u64,
+        url: String,
+        replace: bool,
+    },
+    /// The page changed its address without loading (`history.pushState`,
+    /// a fragment change): the address bar and history follow.
+    PageUrlChanged {
+        tab: TabId,
+        generation: u64,
+        url: String,
+        replace: bool,
+    },
+    /// The page asked to move `delta` entries through the tab's history.
+    HistoryStep {
+        tab: TabId,
+        generation: u64,
+        delta: i32,
+    },
 }
 
 impl EngineEvent {
@@ -156,7 +178,10 @@ impl EngineEvent {
             | Self::Shortcut { tab, .. }
             | Self::Console { tab, .. }
             | Self::DownloadStarted { tab, .. }
-            | Self::DownloadFinished { tab, .. } => *tab,
+            | Self::DownloadFinished { tab, .. }
+            | Self::PageNavigation { tab, .. }
+            | Self::PageUrlChanged { tab, .. }
+            | Self::HistoryStep { tab, .. } => *tab,
         }
     }
 
@@ -168,7 +193,10 @@ impl EngineEvent {
             | Self::TitleChanged { generation, .. }
             | Self::NavigationFinished { generation, .. }
             | Self::LoadFailed { generation, .. }
-            | Self::FaviconChanged { generation, .. } => Some(*generation),
+            | Self::FaviconChanged { generation, .. }
+            | Self::PageNavigation { generation, .. }
+            | Self::PageUrlChanged { generation, .. }
+            | Self::HistoryStep { generation, .. } => Some(*generation),
             Self::ViewCrashed { .. }
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }

@@ -623,3 +623,32 @@ fn a_private_window_stays_private() {
             .contains(&EngineCommand::CreateView { tab, profile: None })
     );
 }
+
+#[test]
+fn pages_change_their_address_and_navigate_from_script() {
+    let (mut c, log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "a.com");
+    let generation = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationCommitted { tab, generation, url: "https://a.com/".into() });
+
+    // pushState: a new entry, no load.
+    log.take();
+    assert!(c.handle_event(EngineEvent::PageUrlChanged { tab, generation, url: "https://a.com/next".into(), replace: false }));
+    assert!(log.take().iter().all(|command| !matches!(command, EngineCommand::Navigate { .. })));
+    let snap = c.snapshot();
+    assert_eq!(snap.tabs[0].url, "https://a.com/next");
+    assert!(snap.tabs[0].can_go_back);
+
+    // location.replace: loads, taking the current entry.
+    assert!(c.handle_event(EngineEvent::PageNavigation { tab, generation, url: "https://b.com/".into(), replace: true }));
+    let replaced = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationCommitted { tab, generation: replaced, url: "https://b.com/".into() });
+    // history.back(): the entry before, which is the first page.
+    assert!(c.handle_event(EngineEvent::HistoryStep { tab, generation: replaced, delta: -1 }));
+    assert_eq!(c.snapshot().tabs[0].url, "https://a.com/");
+
+    // Only web URLs, and only from the page the tab still shows.
+    assert!(!c.handle_event(EngineEvent::PageNavigation { tab, generation: replaced, url: "file:///etc/passwd".into(), replace: false }));
+    assert!(!c.handle_event(EngineEvent::PageNavigation { tab, generation, url: "https://c.com/".into(), replace: false }));
+}

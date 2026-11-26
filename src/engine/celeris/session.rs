@@ -120,6 +120,18 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
     context.surfaces.lock().wanted.get(&tab) == Some(&generation)
 }
 
+/// Hands the page's navigation and history requests to the window.
+fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &mut Browser) {
+    for request in browser.take_page_requests() {
+        let event = match request {
+            celeris::PageRequest::Navigate { url, replace } => EngineEvent::PageNavigation { tab, generation, url, replace },
+            celeris::PageRequest::UrlChanged { url, replace } => EngineEvent::PageUrlChanged { tab, generation, url, replace },
+            celeris::PageRequest::Traverse { delta } => EngineEvent::HistoryStep { tab, generation, delta },
+        };
+        context.sink.send(event);
+    }
+}
+
 fn console(
     context: &LoadContext,
     tab: TabId,
@@ -328,6 +340,10 @@ async fn run(
                         context
                             .sink
                             .send(EngineEvent::NavigationFinished { tab, generation });
+                        // After the commit, so an address the page set wins.
+                        if let Some(document) = page.as_mut() {
+                            page_requests(context, tab, generation, &mut document.browser);
+                        }
                         pending = load_images(context, tab, &mut page, &mut viewport, &mut rx).await;
                     }
                 }
