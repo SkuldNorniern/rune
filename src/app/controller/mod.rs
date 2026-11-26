@@ -70,6 +70,11 @@ pub enum Command {
     ReleaseFocus,
     /// The selected page's developer tools, where the engine has them.
     OpenDevTools,
+    /// The user used a form control of the selected page.
+    PageControl {
+        node: usize,
+        action: crate::engine::ControlAction,
+    },
 }
 
 /// Where the page area is, in logical pixels relative to the window.
@@ -405,6 +410,15 @@ impl AppController {
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
                     self.engine.handle(EngineCommand::OpenDevTools { tab });
+                }
+                false
+            }
+            Command::PageControl { node, action } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PageControl { tab, node, action });
                 }
                 false
             }

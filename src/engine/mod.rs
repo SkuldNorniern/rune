@@ -66,6 +66,24 @@ pub enum EngineCommand {
     OpenDevTools {
         tab: TabId,
     },
+    /// The user used one of the page's form controls, which the engine
+    /// named by `node` in the frame it drew.
+    PageControl {
+        tab: TabId,
+        node: usize,
+        action: ControlAction,
+    },
+}
+
+/// What the user did to a form control.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ControlAction {
+    /// Clicked it (checkbox, radio button, button).
+    Activate,
+    /// Typed: the field's whole text is now this.
+    SetValue(String),
+    /// Pressed Enter in it: submit its form.
+    Submit,
 }
 
 #[derive(Clone, Debug, PartialEq)]

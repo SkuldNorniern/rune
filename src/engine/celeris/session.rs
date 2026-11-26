@@ -18,6 +18,11 @@ enum Command {
     Resize((u32, u32)),
     /// Lay the current document out again, for a tab coming back on screen.
     Redraw,
+    /// The user used a form control of the current document.
+    Control {
+        node: usize,
+        action: crate::engine::ControlAction,
+    },
     Stop,
     Close,
 }
@@ -69,6 +74,10 @@ impl View {
     }
     pub(super) fn redraw(&self) {
         let _ = self.tx.send(Command::Redraw);
+    }
+
+    pub(super) fn control(&self, node: usize, action: crate::engine::ControlAction) {
+        let _ = self.tx.send(Command::Control { node, action });
     }
     pub(super) fn stop(&self) {
         self.interrupt();
@@ -197,6 +206,8 @@ async fn load(
             command = rx.recv() => match command {
                 Some(Command::Resize(size)) => { *viewport = size; reflow(context, tab, page, size); },
                 Some(Command::Redraw) => reflow(context, tab, page, *viewport),
+                // The document those controls belong to is being replaced.
+                Some(Command::Control { .. }) => {}
                 Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
                 Some(Command::Stop) => return LoadResult::Stopped,
                 Some(Command::Close) | None => return LoadResult::Closed,
@@ -225,6 +236,19 @@ async fn run(
         match command {
             Command::Close => break,
             Command::Stop | Command::Redraw => reflow(context, tab, &mut page, viewport),
+            Command::Control { node, action } => {
+                if let Some(document) = page.as_mut() {
+                    let browser = &mut document.browser;
+                    match action {
+                        crate::engine::ControlAction::Activate => browser.activate(node),
+                        crate::engine::ControlAction::SetValue(value) => browser.set_control_value(node, &value),
+                        crate::engine::ControlAction::Submit => browser.submit(node),
+                    };
+                    let generation = document.generation;
+                    page_requests(context, tab, generation, &mut document.browser);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
             Command::Resize(size) => {
                 viewport = size;
                 // Collapse consecutive resize messages, preserving command order.

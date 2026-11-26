@@ -338,6 +338,11 @@ impl Engine for CelerisEngine {
             }
             EngineCommand::ReleaseFocus { .. }
             | EngineCommand::OpenDevTools { .. } => {}
+            EngineCommand::PageControl { tab, node, action } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.control(node, action);
+                }
+            }
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
                 self.profiles.remove(&tab);
