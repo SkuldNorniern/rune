@@ -180,6 +180,7 @@ impl App {
             lang: self.lang,
             omnibox: TextInput::default(),
             rename: None,
+            page_field: None,
             editing: true,
             ime_area: None,
             menu: None,

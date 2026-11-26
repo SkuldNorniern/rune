@@ -44,6 +44,16 @@ pub struct Rename {
     input: TextInput,
 }
 
+/// A page's text field the user is typing in. Rune edits it (so the input
+/// method works as in its own fields) and sends each change to the engine.
+pub struct PageField {
+    tab: TabId,
+    control: page::Control,
+    input: TextInput,
+    /// The text last sent to the engine.
+    sent: String,
+}
+
 const WHEEL_STEP: f32 = 48.0;
 /// Console messages kept per tab.
 const CONSOLE_LINES: usize = 500;
@@ -62,6 +72,8 @@ pub struct Shell {
     editing: bool,
     /// A name being typed in place, when renaming.
     rename: Option<Rename>,
+    /// The page field being typed in.
+    page_field: Option<PageField>,
     /// Where the omnibox caret was last drawn, for the input method.
     ime_area: Option<aurea::render::Rect>,
     /// An open context menu.
@@ -264,6 +276,82 @@ impl Shell {
         None
     }
 
+    /// The form control under the pointer, in the selected page.
+    fn control_under_pointer(&self) -> Option<(TabId, page::Control)> {
+        if !self.page.contains(self.mouse) {
+            return None;
+        }
+        #[cfg(feature = "celeris")]
+        {
+            let snapshot = self.controller.snapshot();
+            let tab = snapshot.selected_tab()?;
+            let frame = self.surfaces.as_ref()?.frame(tab.id)?;
+            let scroll = self.scroll.get(&tab.id).copied().unwrap_or(0.0);
+            let point = (self.mouse.0 - self.page.x, self.mouse.1 - self.page.y + scroll);
+            page::control_at(&frame, point).map(|control| (tab.id, control))
+        }
+        #[cfg(not(feature = "celeris"))]
+        None
+    }
+
+    /// Clicking a form control: text fields take the keyboard, the others
+    /// are clicked in the page.
+    fn use_control(&mut self, tab: TabId, control: page::Control) -> bool {
+        use celeris::rendering::ControlKind;
+        match control.kind {
+            ControlKind::Text | ControlKind::Password | ControlKind::TextArea => {
+                self.editing = false;
+                self.rename = None;
+                let input = TextInput::at_end(&control.value);
+                let sent = control.value.clone();
+                self.page_field = Some(PageField { tab, control, input, sent });
+                true
+            }
+            _ => {
+                self.page_field = None;
+                self.command(Command::PageControl { node: control.node, action: crate::engine::ControlAction::Activate });
+                true
+            }
+        }
+    }
+
+    /// Typing in a page field. `None` lets the event fall through.
+    fn page_field_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        let field = self.page_field.as_mut()?;
+        let multiline = field.control.kind == celeris::rendering::ControlKind::TextArea;
+        let enter = matches!(event, WindowEvent::KeyInput { key: KeyCode::Enter, pressed: true, .. });
+        let outcome = if multiline && enter && field.input.edit.preedit().is_empty() {
+            field.input.newline().then_some(Edit::Changed).unwrap_or(Edit::Quiet)
+        } else {
+            field.input.event(event)?
+        };
+        let node = field.control.node;
+        match outcome {
+            Edit::Changed => {
+                if field.input.text != field.sent {
+                    field.sent = field.input.text.clone();
+                    let value = field.sent.clone();
+                    self.command(Command::PageControl { node, action: crate::engine::ControlAction::SetValue(value) });
+                }
+                Some(true)
+            }
+            Edit::Submit => {
+                if field.input.text != field.sent {
+                    let value = field.input.text.clone();
+                    self.command(Command::PageControl { node, action: crate::engine::ControlAction::SetValue(value) });
+                }
+                self.page_field = None;
+                self.command(Command::PageControl { node, action: crate::engine::ControlAction::Submit });
+                Some(true)
+            }
+            Edit::Cancel => {
+                self.page_field = None;
+                Some(true)
+            }
+            Edit::Quiet => Some(false),
+        }
+    }
+
     fn content_height(&self, _tab: TabId) -> f32 {
         #[cfg(feature = "celeris")]
         if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
@@ -334,6 +422,11 @@ impl Shell {
         }
         if self.rename.is_some()
             && let Some(redraw) = self.rename_event(event)
+        {
+            return redraw;
+        }
+        if self.page_field.is_some()
+            && let Some(redraw) = self.page_field_event(event)
         {
             return redraw;
         }
@@ -565,6 +658,18 @@ impl Shell {
         let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
+        if button == MouseButton::Left
+            && hit.is_none()
+            && let Some((page_tab, control)) = self.control_under_pointer()
+        {
+            // Clicking the field being typed in keeps what was typed.
+            if self.page_field.as_ref().is_some_and(|f| f.tab == page_tab && f.control.node == control.node) {
+                return false;
+            }
+            return self.use_control(page_tab, control);
+        }
+        let had_field = self.page_field.take().is_some();
+        let was_editing = was_editing || had_field;
         match (button, hit) {
             (MouseButton::Left, None) if self.link_under_pointer().is_some() => {
                 match (tab, self.link_under_pointer()) {

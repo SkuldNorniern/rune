@@ -24,6 +24,28 @@ pub fn link_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
     })
 }
 
+/// A form control of the page, from the frame the engine drew.
+#[derive(Clone, Debug)]
+pub struct Control {
+    pub node: usize,
+    pub kind: celeris::rendering::ControlKind,
+    pub value: String,
+    /// In page content coordinates.
+    pub area: Area,
+}
+
+/// The form control at `point`, in page content coordinates.
+pub fn control_at(list: &DisplayList, point: (f32, f32)) -> Option<Control> {
+    list.items().iter().rev().find_map(|item| match item {
+        DisplayItem::Control { node, kind, value, x, y, width, height }
+            if Area::new(*x, *y, *width, *height).contains(point) =>
+        {
+            Some(Control { node: *node, kind: *kind, value: value.clone(), area: Area::new(*x, *y, *width, *height) })
+        }
+        _ => None,
+    })
+}
+
 /// The bottom edge of the lowest item.
 pub fn content_height(list: &DisplayList) -> f32 {
     list.items().iter().fold(0.0f32, |max, item| {
@@ -33,6 +55,7 @@ pub fn content_height(list: &DisplayList) -> f32 {
             | DisplayItem::Image { y, height, .. }
             | DisplayItem::Button { y, height, .. }
             | DisplayItem::Link { y, height, .. }
+            | DisplayItem::Control { y, height, .. }
             | DisplayItem::RoundedBox { y, height, .. }
             | DisplayItem::Vector { y, height, .. } => *y + *height,
             DisplayItem::Clip { .. } | DisplayItem::Unclip => 0.0,
@@ -145,7 +168,7 @@ fn item_paint(
             draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, color::DIM)
         }
         // Link regions are for hit testing; underlines come as rectangles.
-        DisplayItem::Link { .. } => Ok(()),
+        DisplayItem::Link { .. } | DisplayItem::Control { .. } => Ok(()),
         DisplayItem::RoundedBox {
             x,
             y,

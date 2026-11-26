@@ -27,6 +27,23 @@ impl TextInput {
         input
     }
 
+    /// Starts editing `text` with the caret after it, as clicking into a
+    /// page's field does.
+    pub fn at_end(text: &str) -> Self {
+        let mut input = Self {
+            text: text.to_owned(),
+            edit: TextEdit::new(),
+        };
+        input.edit.move_caret(&input.text, Step::Line, Direction::Forward, false);
+        input
+    }
+
+    /// Inserts a line break at the caret (multi-line fields).
+    pub fn newline(&mut self) -> bool {
+        self.edit.clamp(&self.text);
+        self.edit.insert(&mut self.text, "\n", Rules { multiline: true, ..Rules::default() })
+    }
+
     fn changed(changed: bool) -> Option<Edit> {
         Some(if changed { Edit::Changed } else { Edit::Quiet })
     }
@@ -217,5 +234,16 @@ mod tests {
         assert_eq!(input.text, "Xcd");
         assert!(input.edit.undo(&mut input.text));
         assert_eq!(input.text, "abcd");
+    }
+
+    #[test]
+    fn page_fields_start_with_the_caret_after_their_text() {
+        let mut input = TextInput::at_end("안녕");
+        input.event(&typed("하세요"));
+        assert_eq!(input.text, "안녕하세요");
+        assert!(input.newline());
+        input.event(&typed("x"));
+        assert_eq!(input.text, "안녕하세요
+x");
     }
 }

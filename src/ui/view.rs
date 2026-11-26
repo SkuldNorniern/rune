@@ -267,6 +267,9 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell)?;
+    if let Some(caret) = page_field(ctx, l.page, &snapshot, shell, &ui)? {
+        shell.ime_area = Some(caret);
+    }
     loading_bar(ctx, l.page, &snapshot, shell)?;
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui)?;
@@ -729,6 +732,39 @@ fn text_field(
     result?;
     restored?;
     Ok(Rect::new(caret_x, line.y, 1.0, line.h))
+}
+
+/// The page field being typed in, drawn over the page where the engine
+/// drew it. Returns its caret area.
+fn page_field(
+    ctx: &mut dyn DrawingContext,
+    page: Area,
+    snapshot: &crate::app::Snapshot,
+    shell: &mut Shell,
+    ui: &Font,
+) -> AureaResult<Option<Rect>> {
+    let Some(field) = &mut shell.page_field else {
+        return Ok(None);
+    };
+    if snapshot.selected != Some(field.tab) {
+        shell.page_field = None;
+        return Ok(None);
+    }
+    let scroll = shell.scroll.get(&field.tab).copied().unwrap_or(0.0);
+    let area = field.control.area;
+    let at = Area::new(page.x + area.x, page.y + area.y - scroll, area.w.max(24.0), area.h.max(ui.size + 8.0));
+    if at.bottom() < page.y || at.y > page.bottom() {
+        return Ok(None);
+    }
+    draw::fill(ctx, at, color::FIELD)?;
+    draw::outline(ctx, at, 2.0, color::ACCENT)?;
+    let inner = Area::new(at.x + 4.0, at.y, (at.w - 8.0).max(0.0), at.h);
+    if field.control.kind == celeris::rendering::ControlKind::Password {
+        // Only the length of a password shows.
+        let mut masked = TextInput::at_end(&"•".repeat(field.input.text.chars().count()));
+        return text_field(ctx, at, inner, &mut masked, "", ui).map(Some);
+    }
+    text_field(ctx, at, inner, &mut field.input, "", ui).map(Some)
 }
 
 /// Where a rename field goes: over the profile label, or over the new-tab
