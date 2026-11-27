@@ -276,7 +276,8 @@ mod tests {
         use aurea::render::{CpuRasterizer, Renderer};
         let _ = rustls::crypto::ring::default_provider().install_default();
         let url = std::env::var("RUNE_AUDIT_URL").expect("RUNE_AUDIT_URL");
-        let _ = celeris::logger::init(log::LevelFilter::Warn);
+        let level = if std::env::var("RUNE_AUDIT_LOG").is_ok_and(|l| l == "info") { log::LevelFilter::Debug } else { log::LevelFilter::Warn };
+        let _ = celeris::logger::init(level);
         let output = std::path::PathBuf::from(std::env::var("RUNE_AUDIT_DIR").expect("RUNE_AUDIT_DIR"));
         std::fs::create_dir_all(&output).unwrap();
         let mut browser = celeris::Browser::new(celeris::BrowserConfig {
