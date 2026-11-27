@@ -410,15 +410,7 @@ async fn load_images(
     }
     document.browser.set_viewport_size(viewport.0, viewport.1);
     let frame = document.browser.reflow()?;
-    let mut images = super::PageImages::new();
-    for item in frame.items() {
-        if let celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } = item
-            && !images.contains_key(url)
-            && let Some(decoded) = super::PageImage::decode(data, MAX_IMAGE_BYTES)
-        {
-            images.insert(url.clone(), decoded);
-        }
-    }
+    let images = decode_images(&frame);
     let mut state = context.surfaces.lock();
     if state.committed.get(&tab) != Some(&document.generation) {
         return None;
@@ -430,6 +422,26 @@ async fn load_images(
         context.sink.send(EngineEvent::FrameReady { tab });
     }
     None
+}
+
+/// The frame's images, each decoded once, on the engine's worker threads.
+fn decode_images(frame: &celeris::rendering::DisplayList) -> super::PageImages {
+    let mut seen = std::collections::HashSet::new();
+    let pending: Vec<(&String, &[u8])> = frame
+        .items()
+        .iter()
+        .filter_map(|item| match item {
+            celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } => Some((url, &data[..])),
+            _ => None,
+        })
+        .filter(|(url, _)| seen.insert(*url))
+        .collect();
+    let decoded = celeris::parallel::map(&pending, |(_, data)| super::PageImage::decode(data, MAX_IMAGE_BYTES));
+    pending
+        .iter()
+        .zip(decoded)
+        .filter_map(|((url, _), image)| Some(((*url).clone(), image?)))
+        .collect()
 }
 
 #[cfg(test)]
