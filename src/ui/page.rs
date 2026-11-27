@@ -276,6 +276,7 @@ mod tests {
         use aurea::render::{CpuRasterizer, Renderer};
         let _ = rustls::crypto::ring::default_provider().install_default();
         let url = std::env::var("RUNE_AUDIT_URL").expect("RUNE_AUDIT_URL");
+        let _ = celeris::logger::init(log::LevelFilter::Warn);
         let output = std::path::PathBuf::from(std::env::var("RUNE_AUDIT_DIR").expect("RUNE_AUDIT_DIR"));
         std::fs::create_dir_all(&output).unwrap();
         let mut browser = celeris::Browser::new(celeris::BrowserConfig {
@@ -285,7 +286,20 @@ mod tests {
         browser.set_console_log_sender(tx);
         browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
         browser.set_viewport_size(1200, 800);
-        let (frame, content) = browser.load_url(&url).await.unwrap();
+        let (mut frame, mut content) = browser.load_url(&url).await.unwrap();
+        // Follow navigations the page's scripts ask for (challenges, redirects).
+        let mut followed = String::new();
+        for _ in 0..3 {
+            let next = browser.take_page_requests().into_iter().find_map(|request| match request {
+                celeris::PageRequest::Navigate { url, .. } => Some(url),
+                _ => None,
+            });
+            let Some(next) = next else { break };
+            followed.push_str(&next);
+            followed.push('\n');
+            (frame, content) = browser.load_url(&next).await.unwrap();
+        }
+        std::fs::write(output.join("followed.txt"), followed).unwrap();
         let mut images = crate::engine::celeris::PageImages::new();
         let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
         for item in frame.items() {
