@@ -10,7 +10,7 @@ repository = "https://github.com/SkuldNorniern/rune"
 [dependencies]
 log = "0.4.22"
 aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "d1feff7ea70e8ee26cced2bd783a1e938acba37e" }
-celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "4f9792bfd81bdc3242e10c13d6b81a1e05184047", optional = true }
+celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "abb601e478f549a8a99a5af23009962187b1f4c2", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
@@ -29,6 +29,7 @@ panic = "deny"
 
 # Celeris -> Liora -> Lamina: Lamina's own crates.io patch is ignored for dependents.
 [patch.crates-io]
-lamina-platform = { git = "https://github.com/SkuldNorniern/lamina", rev = "85eeb63308efa1ff40b505c69d09a1a50a44253c" }
-lamina-mir = { git = "https://github.com/SkuldNorniern/lamina", rev = "85eeb63308efa1ff40b505c69d09a1a50a44253c" }
-lamina-codegen = { git = "https://github.com/SkuldNorniern/lamina", rev = "85eeb63308efa1ff40b505c69d09a1a50a44253c" }
+lamina-platform = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
+lamina-mir = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
+lamina-codegen = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
+lamina-ras = { git = "https://github.com/Project-Lamina/ras", rev = "c403d903c076b0a2996f9a123a1a8c2514f9b638" }
