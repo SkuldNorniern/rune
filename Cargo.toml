@@ -10,7 +10,7 @@ repository = "https://github.com/SkuldNorniern/rune"
 [dependencies]
 log = "0.4.22"
 aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "b6845421216677756cb5a44c029eebcf007b6418" }
-celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "2ef622c2fb26267682732fa8f17076c50d452950", optional = true }
+celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "488c085e1db5715371e588743e171522b9e8d573", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
