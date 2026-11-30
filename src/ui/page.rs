@@ -257,7 +257,7 @@ fn with_vector(
         }
         let entry = cache
             .entry(std::sync::Arc::clone(markup))
-            .or_insert_with(|| aurea::render::VectorImage::parse(markup).ok());
+            .or_insert_with(|| aurea::render::VectorImage::parse_approximate(markup).ok());
         match entry {
             Some(vector) => draw(vector),
             None => Ok(()),
@@ -311,6 +311,7 @@ mod tests {
             }
         }
         std::fs::write(output.join("content.txt"), content).unwrap();
+        std::fs::write(output.join("dom.html"), browser.document_html().unwrap_or_default()).unwrap();
         let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");
         let mut items = std::fs::File::create(output.join("items.tsv")).unwrap();
         for item in frame.items() {

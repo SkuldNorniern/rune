@@ -52,7 +52,7 @@ impl PageImage {
             return Some(PageImage::Raster(aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba)));
         }
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
-        text.contains("<svg").then(|| aurea::render::VectorImage::parse(text).ok()).flatten().map(PageImage::Vector)
+        text.contains("<svg").then(|| aurea::render::VectorImage::parse_approximate(text).ok()).flatten().map(PageImage::Vector)
     }
 }
 
