@@ -212,11 +212,17 @@ fn item_paint(
                 return Ok(());
             }
             // Not decoded (yet): nothing, since a filled box would be wrong.
-            if let Some(crate::engine::celeris::PageImage::Vector(vector)) = images.and_then(|i| i.get(&crate::engine::celeris::mask_key(url))) {
-                let (r, g, b, a) = c.rgba();
-                return vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a));
+            let (r, g, b, a) = c.rgba();
+            match images.and_then(|i| i.get(&crate::engine::celeris::mask_key(url))) {
+                Some(crate::engine::celeris::PageImage::Vector(vector)) => {
+                    vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a))
+                }
+                Some(crate::engine::celeris::PageImage::Raster(image)) => {
+                    let tinted = crate::engine::celeris::tint_mask(image, [r, g, b, a]);
+                    ctx.draw_image_rect(&tinted, aurea::render::Rect::new(*x, *y, *width, *height))
+                }
+                None => Ok(()),
             }
-            Ok(())
         }
         DisplayItem::Vector {
             markup,

@@ -59,6 +59,9 @@ impl PageImage {
     /// are replaced by `currentColor`, which takes the box's background.
     /// Raster masks are not drawn.
     pub fn decode_mask(data: &[u8], max_bytes: usize) -> Option<Self> {
+        if let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, max_bytes) {
+            return Some(PageImage::Raster(aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba)));
+        }
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
         text.contains("<svg")
             .then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(&mask_markup(text))).ok())
@@ -110,6 +113,17 @@ pub fn svg_for_aurea(svg: &str) -> String {
         }
     }
     out
+}
+
+/// A raster mask's pixels as `color` through the image's alpha: the shape is
+/// the mask's alpha, and its own colours are ignored, as with CSS masks.
+pub fn tint_mask(image: &aurea::render::Image, color: [u8; 4]) -> aurea::render::Image {
+    let mut rgba = Vec::with_capacity(image.data.len());
+    for texel in image.data.chunks_exact(4) {
+        let alpha = (texel[3] as u32 * color[3] as u32 / 255) as u8;
+        rgba.extend_from_slice(&[color[0], color[1], color[2], alpha]);
+    }
+    aurea::render::Image::new(image.width, image.height, rgba)
 }
 
 /// Key of a `mask-image` in [`PageImages`], apart from the same URL as an `<img>`.
@@ -497,6 +511,19 @@ mod logo_svg_tests {
         raster.end_frame().unwrap();
         let blue = raster.pixels().iter().filter(|p| **p == 0xff0e65c0).count();
         assert!(blue > 100, "blue pixels: {blue}");
+    }
+
+    #[test]
+    fn tint_mask_keeps_the_alpha_and_takes_the_colour() {
+        let image = aurea::render::Image::new(2, 1, vec![9, 9, 9, 255, 1, 2, 3, 0]);
+        let tinted = super::tint_mask(&image, [10, 20, 30, 128]);
+        assert_eq!(&tinted.data[..], &[10, 20, 30, 128, 10, 20, 30, 0]);
+    }
+
+    #[test]
+    fn raster_mask_decodes_to_pixels() {
+        let data = include_bytes!("../../tests/fixtures/mask-square.png");
+        assert!(matches!(super::PageImage::decode_mask(data, 1 << 20), Some(super::PageImage::Raster(_))));
     }
 
     #[test]
