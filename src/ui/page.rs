@@ -57,6 +57,7 @@ pub fn content_height(list: &DisplayList) -> f32 {
             | DisplayItem::Link { y, height, .. }
             | DisplayItem::Control { y, height, .. }
             | DisplayItem::RoundedBox { y, height, .. }
+            | DisplayItem::Mask { y, height, .. }
             | DisplayItem::Vector { y, height, .. } => *y + *height,
             DisplayItem::Clip { .. } | DisplayItem::Unclip => 0.0,
         };
@@ -198,6 +199,25 @@ fn item_paint(
             }
             Ok(())
         }
+        DisplayItem::Mask {
+            url,
+            x,
+            y,
+            width,
+            height,
+            color: c,
+            ..
+        } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            // Not decoded (yet): nothing, since a filled box would be wrong.
+            if let Some(crate::engine::celeris::PageImage::Vector(vector)) = images.and_then(|i| i.get(&crate::engine::celeris::mask_key(url))) {
+                let (r, g, b, a) = c.rgba();
+                return vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a));
+            }
+            Ok(())
+        }
         DisplayItem::Vector {
             markup,
             x,
@@ -308,6 +328,11 @@ mod tests {
                 && let Some(decoded) = crate::engine::celeris::PageImage::decode(data, 64 << 20)
             {
                 images.insert(url.clone(), decoded);
+            }
+            if let DisplayItem::Mask { url, data: Some(data), .. } = item
+                && let Some(decoded) = crate::engine::celeris::PageImage::decode_mask(data, 64 << 20)
+            {
+                images.insert(crate::engine::celeris::mask_key(url), decoded);
             }
         }
         std::fs::write(output.join("content.txt"), content).unwrap();

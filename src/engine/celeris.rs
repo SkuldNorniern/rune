@@ -54,6 +54,48 @@ impl PageImage {
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
         text.contains("<svg").then(|| aurea::render::VectorImage::parse_approximate(text).ok()).flatten().map(PageImage::Vector)
     }
+
+    /// Decodes a `mask-image` file. Only its shape matters, so its own fills
+    /// are replaced by `currentColor`, which takes the box's background.
+    /// Raster masks are not drawn.
+    pub fn decode_mask(data: &[u8], max_bytes: usize) -> Option<Self> {
+        let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
+        text.contains("<svg")
+            .then(|| aurea::render::VectorImage::parse_approximate(&mask_markup(text)).ok())
+            .flatten()
+            .map(PageImage::Vector)
+    }
+}
+
+/// Key of a `mask-image` in [`PageImages`], apart from the same URL as an `<img>`.
+pub fn mask_key(url: &str) -> String {
+    format!("mask:{url}")
+}
+
+/// SVG text with every `fill` attribute removed and `fill="currentColor"` on the root.
+fn mask_markup(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len() + 24);
+    let mut rest = svg;
+    while let Some(at) = rest.find(" fill=") {
+        let after = &rest[at + " fill=".len()..];
+        let Some(quote) = after.chars().next().filter(|c| *c == '"' || *c == '\'') else {
+            break;
+        };
+        let Some(end) = after[1..].find(quote) else {
+            break;
+        };
+        out.push_str(&rest[..at]);
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    match out.find("<svg") {
+        Some(at) => {
+            let insert = at + "<svg".len();
+            out.insert_str(insert, " fill=\"currentColor\"");
+            out
+        }
+        None => out,
+    }
 }
 
 impl SurfaceState {
@@ -356,6 +398,39 @@ impl Engine for CelerisEngine {
                 drop(state);
                 self.views.remove(&tab);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod mask_fixture_tests {
+    #[test]
+    fn wikipedia_icons_parse_approximately() {
+        for svg in [include_str!("../../tests/fixtures/wiki-icon-search.svg"), include_str!("../../tests/fixtures/wiki-icon-menu.svg")] {
+            let parsed = aurea::render::VectorImage::parse_approximate(svg);
+            assert!(parsed.is_ok(), "{:?}", parsed.err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use super::mask_markup;
+
+    #[test]
+    fn mask_markup_replaces_fills_with_current_colour() {
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" viewBox="0 0 20 20" fill-rule="evenodd"><g fill="#000"><path d="M1 1h2v2H1z"/></g></svg>"##;
+        let out = mask_markup(svg);
+        assert!(out.starts_with(r##"<svg fill="currentColor" xmlns"##), "{out}");
+        assert!(!out.contains("#000"), "{out}");
+        assert!(out.contains(r##"fill-rule="evenodd""##), "{out}");
+        assert!(aurea::render::VectorImage::parse_approximate(&out).is_ok());
+    }
+
+    #[test]
+    fn wikipedia_icons_decode_as_masks() {
+        for svg in [include_str!("../../tests/fixtures/wiki-icon-search.svg"), include_str!("../../tests/fixtures/wiki-icon-menu.svg")] {
+            assert!(super::PageImage::decode_mask(svg.as_bytes(), 1 << 20).is_some());
         }
     }
 }

@@ -427,20 +427,24 @@ async fn load_images(
 /// The frame's images, each decoded once, on the engine's worker threads.
 fn decode_images(frame: &celeris::rendering::DisplayList) -> super::PageImages {
     let mut seen = std::collections::HashSet::new();
-    let pending: Vec<(&String, &[u8])> = frame
+    // Images and masks share the map; a mask's key is kept apart from its URL.
+    let pending: Vec<(String, &[u8], bool)> = frame
         .items()
         .iter()
         .filter_map(|item| match item {
-            celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } => Some((url, &data[..])),
+            celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } => Some((url.clone(), &data[..], false)),
+            celeris::rendering::DisplayItem::Mask { url, data: Some(data), .. } => Some((super::mask_key(url), &data[..], true)),
             _ => None,
         })
-        .filter(|(url, _)| seen.insert(*url))
+        .filter(|(key, _, _)| seen.insert(key.clone()))
         .collect();
-    let decoded = celeris::parallel::map(&pending, |(_, data)| super::PageImage::decode(data, MAX_IMAGE_BYTES));
+    let decoded = celeris::parallel::map(&pending, |(_, data, mask)| {
+        if *mask { super::PageImage::decode_mask(data, MAX_IMAGE_BYTES) } else { super::PageImage::decode(data, MAX_IMAGE_BYTES) }
+    });
     pending
-        .iter()
+        .into_iter()
         .zip(decoded)
-        .filter_map(|((url, _), image)| Some(((*url).clone(), image?)))
+        .filter_map(|((key, _, _), image)| Some((key, image?)))
         .collect()
 }
 
