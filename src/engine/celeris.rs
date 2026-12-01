@@ -8,6 +8,7 @@ use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure, TextStyle};
 
 use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
 use crate::browser::{ProfileId, TabId};
+use crate::paths::engine_dir;
 
 #[cfg(test)]
 mod leak_tests;
@@ -211,7 +212,7 @@ fn profile_network(profile: ProfileId) -> celeris::Network {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .entry(profile)
-        .or_default()
+        .or_insert_with(|| celeris::Network::with_indexed_db_dir(engine_dir(profile, "celeris").join("indexeddb")))
         .clone()
 }
 
