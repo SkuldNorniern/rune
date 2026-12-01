@@ -343,3 +343,19 @@ fn a_live_page_timer_that_comes_due_after_load_repaints_the_page() {
     });
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+#[test]
+fn a_live_page_clock_keeps_repainting() {
+    let (url, server) = serve(
+        "<html><body><p id='p'>tick 0</p><script>var n=0;setInterval(function(){n++;document.getElementById('p').textContent='tick '+n;},150);</script></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let shows = |frame: &DisplayList, text: &str| frame.items().iter().any(|item| matches!(item,
+        celeris::rendering::DisplayItem::Text { content, .. } if content == text));
+    wait(|| engine.surfaces().frame(TAB).is_some_and(|frame| shows(&frame, "tick 3")));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
