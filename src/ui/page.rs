@@ -326,6 +326,12 @@ mod tests {
             followed.push('\n');
             (frame, content) = browser.load_url(&next).await.unwrap();
         }
+        // Timers and task queues the page starts after load (IndexedDB, timers) run
+        // while the live page would pump them.
+        for _ in 0..40 {
+            browser.pump();
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
         std::fs::write(output.join("followed.txt"), followed).unwrap();
         let mut images = crate::engine::celeris::PageImages::new();
         let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
