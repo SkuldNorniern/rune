@@ -445,6 +445,11 @@ impl Engine for CelerisEngine {
                     view.control(node, action);
                 }
             }
+            EngineCommand::PagePointer { tab, x, y } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.pointer(x, y);
+                }
+            }
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
                 self.profiles.remove(&tab);

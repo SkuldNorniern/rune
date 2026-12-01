@@ -75,6 +75,11 @@ pub enum Command {
         node: usize,
         action: crate::engine::ControlAction,
     },
+    /// A click on the selected page, in page content coordinates.
+    PagePointer {
+        x: f32,
+        y: f32,
+    },
 }
 
 /// Where the page area is, in logical pixels relative to the window.
@@ -419,6 +424,15 @@ impl AppController {
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
                     self.engine.handle(EngineCommand::PageControl { tab, node, action });
+                }
+                false
+            }
+            Command::PagePointer { x, y } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PagePointer { tab, x, y });
                 }
                 false
             }

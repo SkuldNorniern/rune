@@ -73,6 +73,13 @@ pub enum EngineCommand {
         node: usize,
         action: ControlAction,
     },
+    /// A click on the selected page, at (x, y) in page content coordinates
+    /// (the scroll offset included). The engine hit-tests it and runs its scripts.
+    PagePointer {
+        tab: TabId,
+        x: f32,
+        y: f32,
+    },
 }
 
 /// What the user did to a form control.

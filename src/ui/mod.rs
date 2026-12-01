@@ -671,14 +671,12 @@ impl Shell {
         let had_field = self.page_field.take().is_some();
         let was_editing = was_editing || had_field;
         match (button, hit) {
-            (MouseButton::Left, None) if self.link_under_pointer().is_some() => {
-                match (tab, self.link_under_pointer()) {
-                    (Some(tab), Some(url)) => {
-                        self.scroll.remove(&tab);
-                        self.command(Command::Navigate { tab, input: url })
-                    }
-                    _ => was_editing,
-                }
+            (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
+                // The engine hit-tests the page, runs its scripts, and follows links.
+                let scroll = tab.and_then(|t| self.scroll.get(&t).copied()).unwrap_or(0.0);
+                let x = self.mouse.0 - self.page.x;
+                let y = self.mouse.1 - self.page.y + scroll;
+                self.command(Command::PagePointer { x, y }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
                 self.focus_omnibox();

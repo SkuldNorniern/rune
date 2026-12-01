@@ -19,6 +19,10 @@ enum Command {
     /// Lay the current document out again, for a tab coming back on screen.
     Redraw,
     /// The user used a form control of the current document.
+    Pointer {
+        x: f32,
+        y: f32,
+    },
     Control {
         node: usize,
         action: crate::engine::ControlAction,
@@ -78,6 +82,9 @@ impl View {
 
     pub(super) fn control(&self, node: usize, action: crate::engine::ControlAction) {
         let _ = self.tx.send(Command::Control { node, action });
+    }
+    pub(super) fn pointer(&self, x: f32, y: f32) {
+        let _ = self.tx.send(Command::Pointer { x, y });
     }
     pub(super) fn stop(&self) {
         self.interrupt();
@@ -242,7 +249,7 @@ async fn load(
                 Some(Command::Resize(size)) => { *viewport = size; reflow(context, tab, page, size); },
                 Some(Command::Redraw) => reflow(context, tab, page, *viewport),
                 // The document those controls belong to is being replaced.
-                Some(Command::Control { .. }) => {}
+                Some(Command::Control { .. }) | Some(Command::Pointer { .. }) => {}
                 Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
                 Some(Command::Stop) => return LoadResult::Stopped,
                 Some(Command::Close) | None => return LoadResult::Closed,
@@ -281,6 +288,14 @@ async fn run(
                         crate::engine::ControlAction::SetValue(value) => browser.set_control_value(node, &value),
                         crate::engine::ControlAction::Submit => browser.submit(node),
                     };
+                    let generation = document.generation;
+                    page_requests(context, tab, generation, &mut document.browser);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::Pointer { x, y } => {
+                if let Some(document) = page.as_mut() {
+                    document.browser.click(x, y).await;
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
                 }

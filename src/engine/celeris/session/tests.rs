@@ -359,3 +359,36 @@ fn a_live_page_clock_keeps_repainting() {
     wait(|| engine.surfaces().frame(TAB).is_some_and(|frame| shows(&frame, "tick 3")));
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+#[test]
+fn a_click_on_a_link_asks_the_page_to_navigate() {
+    let (url, server) = serve(
+        "<html><body style='margin:0'><a href='/next' style='display:block;height:40px'>go</a></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let frame = engine.surfaces().frame(TAB).unwrap();
+    let (x, y) = frame
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            celeris::rendering::DisplayItem::Link { x, y, width, height, .. } => Some((x + width / 2.0, y + height / 2.0)),
+            _ => None,
+        })
+        .expect("the link is in the frame");
+    engine.handle(EngineCommand::PagePointer { tab: TAB, x, y });
+    let mut navigated: Option<String> = None;
+    wait(|| {
+        while let Some(event) = events.try_recv() {
+            if let EngineEvent::PageNavigation { url, .. } = event {
+                navigated = Some(url);
+            }
+        }
+        navigated.is_some()
+    });
+    assert!(navigated.unwrap().ends_with("/next"));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
