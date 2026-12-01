@@ -293,6 +293,30 @@ fn with_vector(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test(flavor = "multi_thread")]
+    async fn clicking_an_anchor_finds_its_link_for_block_and_inline_boxes() {
+        for html in [
+            "<html><body><p>see <a href='/next'>go now</a> please</p></body></html>",
+            "<html><body><a href='/next' style='display:block;width:200px;height:40px'>go</a></body></html>",
+            "<html><body><div><a href='/next'>plain</a></div></body></html>",
+            "<html><body><p><a href='/img' style='display:inline-block;width:40px;height:40px'><span style='display:inline-block;width:20px;height:20px'></span></a></p></body></html>",
+            "<html><body><p><a href='/wrap'><img src='x.png' width=30 height=30></a></p></body></html>",
+        ] {
+            let mut browser = celeris::Browser::new(celeris::BrowserConfig {
+                headless: false, debug: false, enable_javascript: true,
+            }).unwrap();
+            browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
+            browser.set_viewport_size(1200, 800);
+            let (frame, _) = browser.load_html(html, "https://example.test/").await.unwrap();
+            // The click path's lookup: the pointer at the anchor's centre finds its href.
+            let (href, x, y, w, h) = frame.items().iter().find_map(|item| match item {
+                celeris::rendering::DisplayItem::Link { href, x, y, width, height } => Some((href.clone(), *x, *y, *width, *height)),
+                _ => None,
+            }).unwrap_or_else(|| panic!("no link in {html}"));
+            assert_eq!(super::link_at(&frame, (x + w / 2.0, y + h / 2.0)), Some(href.as_str()), "{html}");
+        }
+    }
+
     /// Project-specific capture hook; the shared runner converts and reviews
     /// artifacts. A passing capture is not a site compatibility assertion.
     #[tokio::test(flavor = "multi_thread")]
