@@ -295,7 +295,7 @@ fn with_vector(
 mod tests {
     /// Project-specific capture hook; the shared runner converts and reviews
     /// artifacts. A passing capture is not a site compatibility assertion.
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     #[ignore = "Requires an explicit live URL and artifact directory"]
     async fn capture_live_page_for_audit() {
         use std::io::Write;
@@ -328,7 +328,7 @@ mod tests {
         }
         // Timers and task queues the page starts after load (IndexedDB, timers) run
         // while the live page would pump them.
-        for _ in 0..40 {
+        for _ in 0..150 {
             browser.pump();
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
