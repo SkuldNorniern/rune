@@ -158,6 +158,41 @@ fn console(
     }
 }
 
+/// How often a live page gets its due timers and messages run.
+const PUMP_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+
+/// Runs the live page's due work and repaints when it ran anything.
+fn pump(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
+    let ran = match page.as_mut() {
+        Some(document) => document.browser.pump(),
+        None => false,
+    };
+    if ran {
+        reflow(context, tab, page, viewport);
+    }
+}
+
+/// The next command. While a page is live, its timers keep running in the
+/// meantime; with no page there is nothing to run and the wait is plain.
+async fn next_command(
+    context: &LoadContext,
+    tab: TabId,
+    rx: &mut UnboundedReceiver<Command>,
+    tick: &mut tokio::time::Interval,
+    page: &mut Option<Document>,
+    viewport: (u32, u32),
+) -> Option<Command> {
+    loop {
+        if page.is_none() {
+            return rx.recv().await;
+        }
+        tokio::select! {
+            command = rx.recv() => return command,
+            _ = tick.tick() => pump(context, tab, page, viewport),
+        }
+    }
+}
+
 fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
     let Some(page) = page else { return };
     page.browser.set_viewport_size(viewport.0, viewport.1);
@@ -225,10 +260,12 @@ async fn run(
 ) {
     let mut page = None;
     let mut pending = None;
+    let mut tick = tokio::time::interval(PUMP_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let command = match pending.take() {
             Some(command) => command,
-            None => match rx.recv().await {
+            None => match next_command(context, tab, &mut rx, &mut tick, &mut page, viewport).await {
                 Some(command) => command,
                 None => break,
             },

@@ -319,3 +319,27 @@ fn hidden_tabs_drop_their_picture_and_get_it_back_when_shown() {
     wait(|| surfaces.frame(TAB).is_some());
     assert!(lines(&surfaces.frame(TAB).unwrap()) > 0);
 }
+
+#[test]
+fn a_live_page_timer_that_comes_due_after_load_repaints_the_page() {
+    // Longer than the load-time drain waits for, so only the live pump runs it.
+    let (url, server) = serve(
+        "<html><body><p id='p'>early</p><script>setTimeout(function(){document.getElementById('p').textContent='late';},5100);</script></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let first = engine.surfaces().frame(TAB).unwrap();
+    assert!(first.items().iter().any(|item| matches!(item,
+        celeris::rendering::DisplayItem::Text { content, .. } if content == "early")));
+    wait(|| {
+        engine
+            .surfaces()
+            .frame(TAB)
+            .is_some_and(|frame| frame.items().iter().any(|item| matches!(item,
+                celeris::rendering::DisplayItem::Text { content, .. } if content == "late")))
+    });
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
