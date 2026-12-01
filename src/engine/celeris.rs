@@ -500,6 +500,12 @@ mod logo_svg_tests {
     }
 
     #[test]
+    fn search_icon_data_url_decodes_as_mask() {
+        let data = include_bytes!("../../tests/fixtures/wiki-search-icon.svg");
+        assert!(super::PageImage::decode_mask(data, 1 << 20).is_some());
+    }
+
+    #[test]
     fn gradient_filled_icon_parses() {
         let data = include_bytes!("../../tests/fixtures/wiki-enwiki.svg");
         assert!(super::PageImage::decode(data, 1 << 20).is_some());
