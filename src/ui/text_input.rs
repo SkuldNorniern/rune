@@ -102,7 +102,7 @@ impl TextInput {
                         }
                     }
                     KeyCode::V if command => {
-                        let pasted = aurea::clipboard_text().unwrap_or_default();
+                        let pasted = aurea::clipboard_text().ok().flatten().unwrap_or_default();
                         Self::changed(self.edit.insert(&mut self.text, &pasted, Rules::default()))
                     }
                     KeyCode::Z if command && modifiers.shift => {
