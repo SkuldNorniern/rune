@@ -277,7 +277,7 @@ fn with_vector(
         }
         let entry = cache
             .entry(std::sync::Arc::clone(markup))
-            .or_insert_with(|| aurea::render::VectorImage::parse_approximate(markup).ok());
+            .or_insert_with(|| aurea::render::VectorImage::parse_approximate(&crate::engine::celeris::svg_for_aurea(markup)).ok());
         match entry {
             Some(vector) => draw(vector),
             None => Ok(()),

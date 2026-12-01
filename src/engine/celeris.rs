@@ -52,7 +52,7 @@ impl PageImage {
             return Some(PageImage::Raster(aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba)));
         }
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
-        text.contains("<svg").then(|| aurea::render::VectorImage::parse_approximate(text).ok()).flatten().map(PageImage::Vector)
+        text.contains("<svg").then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(text)).ok()).flatten().map(PageImage::Vector)
     }
 
     /// Decodes a `mask-image` file. Only its shape matters, so its own fills
@@ -61,10 +61,55 @@ impl PageImage {
     pub fn decode_mask(data: &[u8], max_bytes: usize) -> Option<Self> {
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
         text.contains("<svg")
-            .then(|| aurea::render::VectorImage::parse_approximate(&mask_markup(text)).ok())
+            .then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(&mask_markup(text))).ok())
             .flatten()
             .map(PageImage::Vector)
     }
+}
+
+/// SVG text that aurea can draw. Aurea paints the contents of `<defs>` and
+/// `<clipPath>` as if they were drawn, so those blocks are removed (they are
+/// never painted directly), and paint servers it cannot draw (`url(#id)`
+/// gradients and patterns) become black.
+pub fn svg_for_aurea(svg: &str) -> String {
+    const NEVER_PAINTED: [&str; 9] = ["defs", "clipPath", "mask", "symbol", "pattern", "linearGradient", "radialGradient", "filter", "marker"];
+    let mut out = svg.to_string();
+    for name in NEVER_PAINTED {
+        let open = format!("<{name}");
+        let close = format!("</{name}>");
+        while let Some(at) = out.find(&open) {
+            let after = out[at + open.len()..].chars().next();
+            if !matches!(after, Some(c) if c.is_whitespace() || c == '>' || c == '/') {
+                break;
+            }
+            let Some(tag_end) = out[at..].find('>').map(|e| at + e) else {
+                break;
+            };
+            let end = if out[..tag_end].ends_with('/') {
+                tag_end + 1
+            } else {
+                match out[tag_end..].find(&close) {
+                    Some(e) => tag_end + e + close.len(),
+                    None => break,
+                }
+            };
+            out.replace_range(at..end, "");
+        }
+    }
+    for quote in [b'"', b'\''] {
+        let quote = quote as char;
+        for prefix in ["fill=", "stroke="] {
+            let pattern = format!("{prefix}{quote}url(");
+            while let Some(at) = out.find(&pattern) {
+                let Some(close) = out[at + pattern.len()..].find(quote) else {
+                    break;
+                };
+                let end = at + pattern.len() + close + 1;
+                out.replace_range(at..end, &format!("{prefix}{quote}#000{quote}"));
+            }
+        }
+    }
+    out
 }
 
 /// Key of a `mask-image` in [`PageImages`], apart from the same URL as an `<img>`.
@@ -434,3 +479,30 @@ mod mask_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod logo_svg_tests {
+    use aurea::render::{CpuRasterizer, Color, Rect, Renderer};
+
+    #[test]
+    fn wikipedia_wordmark_draws_its_blue_mark() {
+        let data = include_bytes!("../../tests/fixtures/wiki-wordmark.svg");
+        let image = super::PageImage::decode(data, 1 << 20).expect("decodes");
+        let super::PageImage::Vector(vector) = image else { panic!("not vector") };
+        let mut raster = CpuRasterizer::new(200, 60);
+        {
+            let mut ctx = raster.begin_frame().unwrap();
+            vector.draw(ctx.as_mut(), Rect::new(10.0, 10.0, 140.0, 22.0), Color::rgb(0, 0, 0)).unwrap();
+        }
+        raster.end_frame().unwrap();
+        let blue = raster.pixels().iter().filter(|p| **p == 0xff0e65c0).count();
+        assert!(blue > 100, "blue pixels: {blue}");
+    }
+
+    #[test]
+    fn gradient_filled_icon_parses() {
+        let data = include_bytes!("../../tests/fixtures/wiki-enwiki.svg");
+        assert!(super::PageImage::decode(data, 1 << 20).is_some());
+    }
+}
+
