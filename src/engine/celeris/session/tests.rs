@@ -644,3 +644,54 @@ fn a_middle_press_on_a_link_reaches_the_window() {
     }
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+/// Loads `url` and prints, for each image the frame draws, whether its bytes arrived and
+/// whether the painter decoded it. Needs the network; run with `--ignored --nocapture`.
+fn report_page_images(url: &str) {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (mut engine, events) = rig();
+    resize(&mut engine, 1000);
+    navigate(&mut engine, 1, url.into());
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut loaded = false;
+    while !loaded && Instant::now() < end {
+        while let Some(event) = events.try_recv() {
+            loaded |= matches!(event, EngineEvent::NavigationFinished { .. } | EngineEvent::LoadFailed { .. });
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(loaded, "the page finished loading");
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut decoded = None;
+    while decoded.is_none() && Instant::now() < end {
+        decoded = engine.surfaces().images(TAB);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let decoded = decoded.unwrap_or_default();
+    let frame = engine.surfaces().frame(TAB).expect("the page has a frame");
+    let (mut total, mut with_bytes, mut painted) = (0, 0, 0);
+    for item in frame.items() {
+        if let celeris::rendering::DisplayItem::Image { url, data, .. } = item {
+            total += 1;
+            let head = data.as_ref().map(|d| d.iter().take(4).copied().collect::<Vec<u8>>());
+            with_bytes += usize::from(data.is_some());
+            let ok = decoded.contains_key(url);
+            painted += usize::from(ok);
+            eprintln!("IMG decoded={ok} bytes={:?} head={head:02x?} {url}", data.as_ref().map(|d| d.len()));
+        }
+    }
+    eprintln!("IMAGES items={total} with_bytes={with_bytes} decoded={painted}");
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+#[ignore]
+fn live_wikipedia_image_formats() {
+    report_page_images("https://en.wikipedia.org/wiki/Main_Page");
+}
+
+#[test]
+#[ignore]
+fn live_claude_login_image_formats() {
+    report_page_images("https://claude.ai/login");
+}
