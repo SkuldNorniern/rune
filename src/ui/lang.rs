@@ -11,6 +11,7 @@ pub enum Lang {
 pub enum Text {
     FindPlaceholder,
     FindNoMatches,
+    ZoomReset,
     NewTab,
     NewTabTitle,
     OmniboxPlaceholder,
@@ -90,6 +91,8 @@ impl Lang {
             (Self::Ko, Text::FindPlaceholder) => "페이지에서 찾기",
             (Self::En, Text::FindNoMatches) => "No matches",
             (Self::Ko, Text::FindNoMatches) => "일치 없음",
+            (Self::En, Text::ZoomReset) => "Click to reset zoom",
+            (Self::Ko, Text::ZoomReset) => "클릭하여 확대/축소 초기화",
             (Self::En, Text::NewTab) => "New tab",
             (Self::Ko, Text::NewTab) => "새 탭",
             (Self::En, Text::NewTabTitle) => "New Tab",

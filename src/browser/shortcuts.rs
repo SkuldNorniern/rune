@@ -7,6 +7,9 @@ pub enum Shortcut {
     CloseTab,
     ReopenClosedTab,
     Find,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
     FocusOmnibox,
     NextTab,
     PreviousTab,
@@ -31,6 +34,9 @@ pub enum Key {
     Left,
     Right,
     F12,
+    Equals,
+    Minus,
+    Zero,
 }
 
 /// Held modifiers. `ctrl` is Command on macOS.
@@ -41,7 +47,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 10] = [
+const KEYS: [Key; 13] = [
     Key::T,
     Key::W,
     Key::L,
@@ -52,6 +58,9 @@ const KEYS: [Key; 10] = [
     Key::Left,
     Key::Right,
     Key::F12,
+    Key::Equals,
+    Key::Minus,
+    Key::Zero,
 ];
 
 /// Every key and modifier combination that is a shortcut.
@@ -80,6 +89,9 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::W, true, false, false) => Some(Shortcut::CloseTab),
         (Key::L, true, false, false) => Some(Shortcut::FocusOmnibox),
         (Key::F, true, false, false) => Some(Shortcut::Find),
+        (Key::Equals, true, false, false) | (Key::Equals, true, true, false) => Some(Shortcut::ZoomIn),
+        (Key::Minus, true, false, false) => Some(Shortcut::ZoomOut),
+        (Key::Zero, true, false, false) => Some(Shortcut::ZoomReset),
         (Key::Tab, true, false, false) => Some(Shortcut::NextTab),
         (Key::Tab, true, true, false) => Some(Shortcut::PreviousTab),
         (Key::R, true, false, false) | (Key::F5, false, false, false) => Some(Shortcut::Reload),
@@ -105,7 +117,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 14);
+        assert_eq!(all.len(), 18);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 
@@ -113,6 +125,8 @@ mod tests {
     fn modifiers_must_match_exactly() {
         assert_eq!(shortcut(Key::T, CTRL), Some(Shortcut::NewTab));
         assert_eq!(shortcut(Key::F, CTRL), Some(Shortcut::Find));
+        assert_eq!(shortcut(Key::Equals, CTRL), Some(Shortcut::ZoomIn));
+        assert_eq!(shortcut(Key::Zero, CTRL), Some(Shortcut::ZoomReset));
         assert_eq!(
             shortcut(
                 Key::T,

@@ -105,6 +105,10 @@ pub enum Command {
     PageScroll {
         dy: f32,
     },
+    /// Zoom factor of the selected page.
+    PageZoom {
+        factor: f32,
+    },
     /// A key pressed or released on the selected page.
     PageKey {
         key: String,
@@ -502,6 +506,12 @@ impl AppController {
                     self.engine.handle(EngineCommand::PageWheel { tab, x, y, dy });
                 }
                 false
+            }
+            Command::PageZoom { factor } => {
+                if let Some(tab) = self.selected {
+                    self.engine.handle(EngineCommand::PageZoom { tab, factor });
+                }
+                true
             }
             Command::PageScroll { dy } => {
                 if let Some(tab) = self

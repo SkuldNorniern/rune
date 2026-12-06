@@ -516,6 +516,10 @@ impl Shell {
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointerUp { x, y })
             }
+            WindowEvent::Scroll(scroll) if scroll.modifiers.command() => {
+                // Ctrl with the wheel zooms the page and never reaches it.
+                self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
+            }
             WindowEvent::Scroll(scroll) => {
                 // The engine dispatches the wheel and scrolls unless the page prevents it.
                 if self.page.contains(self.mouse)
@@ -721,7 +725,8 @@ impl Shell {
             self.rename = None;
         }
         let snapshot = self.controller.snapshot();
-        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), self.mouse);
+        let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
+        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
@@ -751,6 +756,7 @@ impl Shell {
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointerDown { x, y }) || was_editing
             }
+            (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
             (MouseButton::Left, Some(Hit::Omnibox)) => {
                 self.focus_omnibox();
                 true
@@ -845,6 +851,9 @@ impl Shell {
                 }
                 true
             }
+            Shortcut::ZoomIn => self.zoom_step(true),
+            Shortcut::ZoomOut => self.zoom_step(false),
+            Shortcut::ZoomReset => self.set_zoom(1.0),
             Shortcut::Find => {
                 self.find.get_or_insert_with(find::Find::default);
                 self.editing = false;
@@ -897,6 +906,33 @@ impl Shell {
             }
             Edit::Quiet => Some(false),
         }
+    }
+
+    /// The zoom factor of `tab`'s page: 1 without an engine or a tab.
+    fn zoom_of(&self, tab: Option<TabId>) -> f32 {
+        #[cfg(feature = "celeris")]
+        if let (Some(surfaces), Some(tab)) = (&self.surfaces, tab) {
+            return surfaces.zoom(tab);
+        }
+        let _ = tab;
+        1.0
+    }
+
+    /// Sets the selected page's zoom factor.
+    fn set_zoom(&mut self, factor: f32) -> bool {
+        self.selected().is_some() && self.command(Command::PageZoom { factor })
+    }
+
+    /// Steps the selected page's zoom to the next (or previous) stop.
+    fn zoom_step(&mut self, up: bool) -> bool {
+        let Some(tab) = self.selected() else { return false };
+        let current = self.zoom_of(Some(tab));
+        let next = if up {
+            ZOOM_STEPS.iter().copied().find(|step| *step > current + 0.001)
+        } else {
+            ZOOM_STEPS.iter().rev().copied().find(|step| *step < current - 0.001)
+        };
+        next.is_some_and(|factor| self.set_zoom(factor))
     }
 
     /// Recomputes the find matches on the selected page's frame.
@@ -1039,6 +1075,9 @@ fn is_text_control(kind: &celeris::rendering::ControlKind) -> bool {
 }
 
 /// Whether a key press is one of the window's browser shortcuts.
+/// Zoom stops, from smallest to largest.
+const ZOOM_STEPS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
+
 fn is_browser_shortcut(key: KeyCode, modifiers: &aurea::Modifiers) -> bool {
     let mods = Mods { ctrl: modifiers.command(), shift: modifiers.shift, alt: modifiers.alt };
     shortcut_key(key).and_then(|k| shortcuts::shortcut(k, mods)).is_some()
@@ -1147,6 +1186,9 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::W => Key::W,
         KeyCode::L => Key::L,
         KeyCode::R => Key::R,
+        KeyCode::Equals => Key::Equals,
+        KeyCode::Minus => Key::Minus,
+        KeyCode::Key0 => Key::Zero,
         KeyCode::F => Key::F,
         KeyCode::Tab => Key::Tab,
         KeyCode::F5 => Key::F5,
@@ -1164,6 +1206,9 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::W => KeyCode::W,
         Key::L => KeyCode::L,
         Key::R => KeyCode::R,
+        Key::Equals => KeyCode::Equals,
+        Key::Minus => KeyCode::Minus,
+        Key::Zero => KeyCode::Key0,
         Key::F => KeyCode::F,
         Key::Tab => KeyCode::Tab,
         Key::F5 => KeyCode::F5,

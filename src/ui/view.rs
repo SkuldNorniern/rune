@@ -54,6 +54,8 @@ const CLOSE: f32 = 24.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hit {
     Back,
+    /// The zoom indicator: a click resets the page's zoom.
+    Zoom,
     Forward,
     Reload,
     Omnibox,
@@ -195,7 +197,7 @@ pub struct Hits {
 }
 
 impl Hits {
-    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download]) -> Self {
+    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32) -> Self {
         let l = layout(size, false);
         let mut regions = vec![
             (l.back, Hit::Back),
@@ -218,6 +220,9 @@ impl Hits {
         }
         for (area, download) in download_rows(size.1, downloads) {
             regions.push((area, Hit::Download(download.id)));
+        }
+        if zoom != 1.0 {
+            regions.insert(0, (zoom_area(&l), Hit::Zoom));
         }
         let tabs_end = downloads_top(size.1, downloads);
         for (i, tab) in snapshot.tabs.iter().enumerate() {
@@ -243,9 +248,15 @@ pub fn hit_test(
     size: (f32, f32),
     snapshot: &Snapshot,
     downloads: &[Download],
+    zoom: f32,
     point: (f32, f32),
 ) -> Option<Hit> {
-    Hits::new(size, snapshot, downloads).at(point)
+    Hits::new(size, snapshot, downloads, zoom).at(point)
+}
+
+/// The zoom indicator at the right end of the address field.
+fn zoom_area(l: &Layout) -> Area {
+    Area::new(l.omnibox.right() - 64.0, l.omnibox.y + 3.0, 60.0, (l.omnibox.h - 6.0).max(0.0))
 }
 
 pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> {
@@ -258,11 +269,13 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     shell.images.retain(&snapshot.tabs);
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
-    shell.hits = Hits::new(size, &snapshot, shell.downloads.items());
+    let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
+    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom);
     let hovered = shell.hits.at(shell.mouse);
 
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
     shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
+    zoom_indicator(ctx, &l, shell, hovered, &ui)?;
     if let Some(caret) = rename_field(ctx, shell, &ui)? {
         shell.ime_area = Some(caret);
     }
@@ -743,6 +756,33 @@ fn text_field(
     Ok(Rect::new(caret_x, line.y, 1.0, line.h))
 }
 
+/// The page's zoom, when it is not 100%, at the end of the address field; hovering
+/// it shows that a click resets it.
+fn zoom_indicator(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    shell: &Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+) -> AureaResult<()> {
+    let zoom = shell.zoom_of(shell.selected());
+    if zoom == 1.0 {
+        return Ok(());
+    }
+    let area = zoom_area(l);
+    let hover = hovered == Some(Hit::Zoom);
+    draw::fill(ctx, area, if hover { color::HOVER } else { color::FIELD })?;
+    let percent = format!("{}%", (zoom * 100.0).round());
+    draw::label(ctx, &percent, area, ui, color::ACCENT)?;
+    if hover {
+        let tip = Area::new(area.right() - 200.0, TOOLBAR + 4.0, 200.0, 24.0);
+        draw::fill(ctx, tip, color::TEXT)?;
+        let hint = shell.lang.text(Text::ZoomReset);
+        draw::label(ctx, hint, Area::new(tip.x + 8.0, tip.y, tip.w - 16.0, tip.h), ui, color::FIELD)?;
+    }
+    Ok(())
+}
+
 /// The find bar at the top right of the page, with its matches outlined and
 /// the count beside the field. Returns nothing; the caret becomes the IME area.
 fn find_bar(
@@ -977,7 +1017,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let hits = Hits::new((1280.0, 820.0), &snapshot, &[]);
+        let hits = Hits::new((1280.0, 820.0), &snapshot, &[], 1.0);
         assert_eq!(
             hits.at((20.0, 50.0)),
             Some(Hit::Workspace(WorkspaceId::new(1)))
