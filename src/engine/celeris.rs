@@ -12,6 +12,7 @@ use crate::paths::engine_dir;
 
 #[cfg(test)]
 mod leak_tests;
+mod icon;
 mod session;
 
 const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
