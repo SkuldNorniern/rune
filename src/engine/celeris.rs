@@ -122,6 +122,20 @@ pub fn svg_for_aurea(svg: &str) -> String {
                 out.replace_range(at..end, &format!("{prefix}{quote}#000{quote}"));
             }
         }
+        // The same paint in a style attribute: `style="fill:url(#g)"` becomes `style="fill:#000"`.
+        let style = format!("style={quote}fill:url(");
+        while let Some(at) = out.find(&style) {
+            let value_start = at + "style=".len() + 1;
+            let Some(close) = out[value_start..].find(quote) else {
+                break;
+            };
+            let value_end = value_start + close;
+            let value = out[value_start..value_end].to_string();
+            let Some(paren) = value.find(')') else {
+                break;
+            };
+            out.replace_range(value_start..value_end, &format!("fill:#000{}", &value[paren + 1..]));
+        }
     }
     out
 }
@@ -586,6 +600,16 @@ mod mask_tests {
     }
 
     #[test]
+    fn style_gradient_fills_paint_black_like_attributes() {
+        let svg = include_str!("../../tests/fixtures/wiki-compact.svg");
+        assert!(aurea::render::VectorImage::parse_approximate(&super::svg_for_aurea(svg)).is_ok());
+        let inline = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10H0z" style="fill:url(#g);stroke:red"/></svg>"##;
+        let out = super::svg_for_aurea(inline);
+        assert!(out.contains(r##"style="fill:#000;stroke:red""##), "{out}");
+        assert!(aurea::render::VectorImage::parse_approximate(&out).is_ok());
+    }
+
+    #[test]
     fn wikipedia_icons_decode_as_masks() {
         for svg in [include_str!("../../tests/fixtures/wiki-icon-search.svg"), include_str!("../../tests/fixtures/wiki-icon-menu.svg")] {
             assert!(super::PageImage::decode_mask(svg.as_bytes(), 1 << 20).is_some());
@@ -684,3 +708,4 @@ mod image_format_tests {
         assert!(near(px, [255, 0, 0, 255]), "{px:?}");
     }
 }
+
