@@ -1366,6 +1366,17 @@ mod pointer_tests {
         (shell, log)
     }
 
+
+    #[test]
+    fn zoom_in_steps_to_the_next_stop() {
+        let (mut shell, log) = shell();
+        assert!(shell.perform(Shortcut::ZoomIn));
+        let zoomed = log
+            .take()
+            .into_iter()
+            .any(|c| matches!(c, crate::engine::EngineCommand::PageZoom { factor, .. } if (factor - 1.1).abs() < 0.001));
+        assert!(zoomed);
+    }
     #[test]
     fn right_click_on_the_page_neither_navigates_nor_reaches_the_engine() {
         let (mut shell, log) = shell();
