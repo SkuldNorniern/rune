@@ -1173,3 +1173,58 @@ mod page_key_tests {
         assert!(!is_browser_shortcut(KeyCode::L, &aurea::Modifiers::default()));
     }
 }
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::*;
+    use crate::engine::fake::FakeEngine;
+
+    fn shell() -> (Shell, crate::engine::fake::FakeLog) {
+        let (engine, log) = FakeEngine::new();
+        let (_sink, events) = crate::engine::event_queue(8, None);
+        let shell = Shell {
+            controller: AppController::new(Box::new(engine)),
+            events,
+            #[cfg(feature = "celeris")]
+            surfaces: None,
+            kind: WindowKind::Normal,
+            registry: Rc::new(RefCell::new(Registry::in_memory())),
+            lang: Lang::En,
+            omnibox: TextInput::default(),
+            editing: false,
+            rename: None,
+            page_focus: false,
+            page_composing: false,
+            page_key_text: None,
+            ime_area: None,
+            menu: None,
+            requests: Vec::new(),
+            console_open: false,
+            cursor: aurea::CursorIcon::Default,
+            anim: aurea::animation::Tweens::new(),
+            console: HashMap::new(),
+            downloads: Default::default(),
+            images: Default::default(),
+            hits: Default::default(),
+            mouse: (200.0, 200.0),
+            size: (800.0, 600.0),
+            page: Area::new(0.0, 80.0, 800.0, 520.0),
+            page_hover: false,
+            viewport_sent: None,
+            writer: None,
+            saved_revision: None,
+        };
+        (shell, log)
+    }
+
+    #[test]
+    fn right_click_on_the_page_neither_navigates_nor_reaches_the_engine() {
+        let (mut shell, log) = shell();
+        let before = shell.controller.snapshot().tabs.len();
+        let redraw = shell.click(MouseButton::Right, aurea::Modifiers::default());
+        assert!(!redraw);
+        assert!(!shell.page_focus);
+        assert!(log.take().is_empty());
+        assert_eq!(shell.controller.snapshot().tabs.len(), before);
+    }
+}
