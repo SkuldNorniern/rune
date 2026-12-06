@@ -24,13 +24,20 @@ enum Command {
     Redraw,
     /// The page's zoom factor changed.
     Zoom(f32),
-    /// The primary button went down over the current document.
+    /// A button went down over the current document (0 primary, 1 middle, 2 secondary).
     PointerDown {
         x: f32,
         y: f32,
+        button: u8,
     },
-    /// The primary button came up over the current document; the click fires here.
+    /// A button came up over the current document; the click fires here.
     PointerUp {
+        x: f32,
+        y: f32,
+        button: u8,
+    },
+    /// The secondary button was clicked: ask the page about its context menu.
+    ContextMenu {
         x: f32,
         y: f32,
     },
@@ -123,11 +130,14 @@ impl View {
     pub(super) fn zoom(&self, factor: f32) {
         let _ = self.tx.send(Command::Zoom(factor));
     }
-    pub(super) fn pointer_down(&self, x: f32, y: f32) {
-        let _ = self.tx.send(Command::PointerDown { x, y });
+    pub(super) fn pointer_down(&self, x: f32, y: f32, button: u8) {
+        let _ = self.tx.send(Command::PointerDown { x, y, button });
     }
-    pub(super) fn pointer_up(&self, x: f32, y: f32) {
-        let _ = self.tx.send(Command::PointerUp { x, y });
+    pub(super) fn pointer_up(&self, x: f32, y: f32, button: u8) {
+        let _ = self.tx.send(Command::PointerUp { x, y, button });
+    }
+    pub(super) fn context_menu(&self, x: f32, y: f32) {
+        let _ = self.tx.send(Command::ContextMenu { x, y });
     }
     pub(super) fn pointer_move(&self, x: f32, y: f32) {
         let _ = self.tx.send(Command::PointerMove { x, y });
@@ -340,6 +350,7 @@ async fn load(
                 Some(Command::Control { .. })
                 | Some(Command::PointerDown { .. })
                 | Some(Command::PointerUp { .. })
+                | Some(Command::ContextMenu { .. })
                 | Some(Command::PointerMove { .. })
                 | Some(Command::Wheel { .. })
                 | Some(Command::Scroll { .. })
@@ -390,18 +401,27 @@ async fn run(
                 }
                 reflow(context, tab, &mut page, viewport);
             }
-            Command::PointerDown { x, y } => {
+            Command::PointerDown { x, y, button } => {
                 if let Some(document) = page.as_mut() {
-                    document.browser.pointer_down(x, y);
+                    let outcome = document.browser.pointer_down_button(x, y, button);
+                    if button == 1 {
+                        context.sink.send(EngineEvent::MiddlePressed { tab, x, y, prevented: outcome.prevented });
+                    }
                 }
             }
-            Command::PointerUp { x, y } => {
+            Command::PointerUp { x, y, button } => {
                 if let Some(document) = page.as_mut() {
-                    document.browser.pointer_up(x, y);
+                    document.browser.pointer_up_button(x, y, button);
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
                 }
                 reflow(context, tab, &mut page, viewport);
+            }
+            Command::ContextMenu { x, y } => {
+                if let Some(document) = page.as_mut() {
+                    let outcome = document.browser.context_menu(x, y);
+                    context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link });
+                }
             }
             Command::PointerMove { x, y } => {
                 let Some(document) = page.as_mut() else { continue };

@@ -83,9 +83,16 @@ pub enum Command {
     PagePointerDown {
         x: f32,
         y: f32,
+        button: u8,
     },
-    /// The primary button came up over the selected page; the page's click fires.
+    /// A button came up over the selected page; the page's click fires.
     PagePointerUp {
+        x: f32,
+        y: f32,
+        button: u8,
+    },
+    /// The secondary button was clicked on the selected page.
+    PageContextMenu {
         x: f32,
         y: f32,
     },
@@ -471,21 +478,30 @@ impl AppController {
                 }
                 false
             }
-            Command::PagePointerDown { x, y } => {
+            Command::PageContextMenu { x, y } => {
                 if let Some(tab) = self
                     .selected
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
-                    self.engine.handle(EngineCommand::PagePointerDown { tab, x, y });
+                    self.engine.handle(EngineCommand::PageContextMenu { tab, x, y });
                 }
                 false
             }
-            Command::PagePointerUp { x, y } => {
+            Command::PagePointerDown { x, y, button } => {
                 if let Some(tab) = self
                     .selected
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
-                    self.engine.handle(EngineCommand::PagePointerUp { tab, x, y });
+                    self.engine.handle(EngineCommand::PagePointerDown { tab, x, y, button });
+                }
+                false
+            }
+            Command::PagePointerUp { x, y, button } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PagePointerUp { tab, x, y, button });
                 }
                 false
             }
@@ -642,6 +658,8 @@ impl AppController {
             EngineEvent::PageNavigation { .. } | EngineEvent::HistoryStep { .. } => return false,
             // Window concerns, handled before events reach the controller.
             EngineEvent::OpenTabRequested { .. }
+            | EngineEvent::ContextMenu { .. }
+            | EngineEvent::MiddlePressed { .. }
             | EngineEvent::Shortcut { .. }
             | EngineEvent::Console { .. }
             | EngineEvent::DownloadStarted { .. }

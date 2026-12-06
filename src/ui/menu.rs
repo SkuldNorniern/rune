@@ -80,6 +80,11 @@ impl Menu {
         (0..self.items.len()).find(|&i| self.item(size, i).contains(point))
     }
 
+    #[cfg(test)]
+    pub fn labels(&self) -> Vec<&str> {
+        self.items.iter().map(|(label, _)| label.as_str()).collect()
+    }
+
     /// The action of the item at `point`, if any.
     pub fn pick(&self, size: (f32, f32), point: (f32, f32)) -> Option<MenuAction> {
         let index = self.item_at(size, point)?;

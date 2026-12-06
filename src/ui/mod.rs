@@ -64,7 +64,9 @@ pub struct Shell {
     /// A name being typed in place, when renaming.
     rename: Option<Rename>,
     /// Whether the press that is down began on the page, so its release goes there too.
-    page_pressed: bool,
+    page_press: Option<u8>,
+    /// Where a right click on the page asked for a menu, until the page answers.
+    pending_menu_at: Option<(f32, f32)>,
     /// The find bar over the page, while open.
     find: Option<find::Find>,
     /// Whether the page has the keyboard: its keys, text and IME go to the engine.
@@ -128,6 +130,12 @@ impl Shell {
                 } => {
                     self.downloads.finished(url, path, success);
                     true
+                }
+                EngineEvent::ContextMenu { tab, prevented, link } => {
+                    self.context_menu_answer(tab, prevented, link)
+                }
+                EngineEvent::MiddlePressed { tab, x, y, prevented } => {
+                    self.middle_pressed(tab, x, y, prevented)
                 }
                 event => self.controller.handle_event(event),
             };
@@ -505,16 +513,16 @@ impl Shell {
                 self.click(*button, *modifiers)
             }
             WindowEvent::MouseButton {
-                button: MouseButton::Left,
+                button,
                 pressed: false,
                 x,
                 y,
                 ..
-            } if self.page_pressed => {
+            } if button_code(*button).is_some() && self.page_press == button_code(*button) => {
                 self.mouse = (*x as f32, *y as f32);
-                self.page_pressed = false;
+                self.page_press = None;
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
-                self.command(Command::PagePointerUp { x, y })
+                self.command(Command::PagePointerUp { x, y, button: button_code(*button).unwrap_or(0) })
             }
             WindowEvent::Scroll(scroll) if scroll.modifiers.command() => {
                 // Ctrl with the wheel zooms the page and never reaches it.
@@ -590,15 +598,54 @@ impl Shell {
         }
     }
 
+    /// The page answered a right click: unless it drew its own menu, show Rune's,
+    /// with the link from the page when there is one.
+    fn context_menu_answer(&mut self, tab: TabId, prevented: bool, link: Option<String>) -> bool {
+        let at = self.pending_menu_at.take();
+        if prevented || self.selected() != Some(tab) {
+            return false;
+        }
+        let snapshot = self.controller.snapshot();
+        let url = link.and_then(|href| {
+            let base = snapshot.selected_tab()?.url.clone();
+            crate::browser::navigation::resolve_link(&base, &href)
+        });
+        self.open_page_menu(at.unwrap_or(self.mouse), url)
+    }
+
+    /// A middle press the page did not prevent opens the link under it in a background tab.
+    fn middle_pressed(&mut self, tab: TabId, x: f32, y: f32, prevented: bool) -> bool {
+        let _ = (tab, x, y);
+        if prevented {
+            return false;
+        }
+        #[cfg(feature = "celeris")]
+        {
+            let href = self
+                .surfaces
+                .as_ref()
+                .and_then(|s| s.frame(tab))
+                .and_then(|frame| page::link_at(&frame, (x, y)).map(str::to_string));
+            let snapshot = self.controller.snapshot();
+            let base = snapshot.tabs.iter().find(|t| t.id == tab).map(|t| t.url.clone());
+            if let (Some(href), Some(base)) = (href, base)
+                && let Some(url) = crate::browser::navigation::resolve_link(&base, &href)
+            {
+                return self.command(Command::OpenBackgroundTab { url });
+            }
+        }
+        false
+    }
+
     /// The menu for a right click on the page: link actions on a link,
     /// navigation and zoom elsewhere.
-    fn open_page_menu(&mut self) -> bool {
+    fn open_page_menu(&mut self, at: (f32, f32), link: Option<String>) -> bool {
         let Some(tab) = self.selected() else { return false };
         let snapshot = self.controller.snapshot();
         let can_back = snapshot.selected_tab().is_some_and(|t| t.can_go_back);
         let can_forward = snapshot.selected_tab().is_some_and(|t| t.can_go_forward);
         let mut items = Vec::new();
-        if let Some(url) = self.link_under_pointer() {
+        if let Some(url) = link {
             items.push((
                 self.lang.text(Text::MenuOpenLinkNewTab).to_string(),
                 MenuAction::Command(Command::OpenTab { input: Some(url.clone()) }),
@@ -621,7 +668,7 @@ impl Shell {
                 MenuAction::Command(Command::PageZoom { factor: 1.0 }),
             ));
         }
-        self.menu = menu::Menu::anchored(self.mouse, items);
+        self.menu = menu::Menu::anchored(at, items);
         self.menu.is_some()
     }
 
@@ -769,7 +816,7 @@ impl Shell {
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
         self.page_focus = false;
-        self.page_pressed = false;
+        self.page_press = None;
         self.page_key_text = None;
         self.end_page_composition();
         if button == MouseButton::Left
@@ -779,8 +826,9 @@ impl Shell {
         {
             return self.use_control(control);
         }
-        // Middle click and Ctrl+click open a link in a background tab; the page never sees them.
-        let background = button == MouseButton::Middle || (button == MouseButton::Left && modifiers.command());
+        // Ctrl+click opens a link in a background tab; the page never sees it. A middle
+        // press goes to the page, which reports it back (see `middle_pressed`).
+        let background = button == MouseButton::Left && modifiers.command();
         if background && hit.is_none() && tab.is_some()
             && let Some(url) = self.link_under_pointer()
         {
@@ -790,13 +838,23 @@ impl Shell {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The engine hit-tests the page, runs its scripts, and follows links.
                 self.page_focus = true;
-                self.page_pressed = true;
+                self.page_press = Some(0);
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
-                self.command(Command::PagePointerDown { x, y }) || was_editing
+                self.command(Command::PagePointerDown { x, y, button: 0 }) || was_editing
+            }
+            (MouseButton::Middle, None) if self.page.contains(self.mouse) && tab.is_some() => {
+                self.page_press = Some(1);
+                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
+                self.command(Command::PagePointerDown { x, y, button: 1 }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
             (MouseButton::Right, None) if self.page.contains(self.mouse) && tab.is_some() => {
-                self.open_page_menu()
+                // The page answers with a ContextMenu event; the menu opens then, unless it drew its own.
+                self.page_press = Some(2);
+                self.pending_menu_at = Some(self.mouse);
+                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
+                self.command(Command::PagePointerDown { x, y, button: 2 });
+                self.command(Command::PageContextMenu { x, y })
             }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
                 self.focus_omnibox();
@@ -1119,6 +1177,16 @@ fn is_text_control(kind: &celeris::rendering::ControlKind) -> bool {
 /// Zoom stops, from smallest to largest.
 const ZOOM_STEPS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
+/// The engine's number for a mouse button: 0 primary, 1 middle, 2 secondary.
+fn button_code(button: MouseButton) -> Option<u8> {
+    match button {
+        MouseButton::Left => Some(0),
+        MouseButton::Middle => Some(1),
+        MouseButton::Right => Some(2),
+        _ => None,
+    }
+}
+
 fn is_browser_shortcut(key: KeyCode, modifiers: &aurea::Modifiers) -> bool {
     let mods = Mods { ctrl: modifiers.command(), shift: modifiers.shift, alt: modifiers.alt };
     shortcut_key(key).and_then(|k| shortcuts::shortcut(k, mods)).is_some()
@@ -1381,7 +1449,8 @@ mod pointer_tests {
             omnibox: TextInput::default(),
             editing: false,
             rename: None,
-            page_pressed: false,
+            page_press: None,
+            pending_menu_at: None,
             find: None,
             page_focus: false,
             page_composing: false,
@@ -1419,14 +1488,46 @@ mod pointer_tests {
         assert!(zoomed);
     }
     #[test]
-    fn right_click_on_the_page_opens_the_page_menu_without_navigating() {
+    fn right_click_on_the_page_asks_the_page_and_opens_no_menu_yet() {
         let (mut shell, log) = shell();
         let before = shell.controller.snapshot().tabs.len();
         let redraw = shell.click(MouseButton::Right, aurea::Modifiers::default());
-        assert!(redraw);
-        assert!(shell.menu.is_some());
+        assert!(!redraw);
+        assert!(shell.menu.is_none());
         assert!(!shell.page_focus);
-        assert!(log.take().is_empty());
+        // The tab has no view here, so the engine hears nothing; the press is still tracked.
+        assert_eq!(shell.page_press, Some(2));
+        assert!(shell.pending_menu_at.is_some());
+        let _ = log.take();
         assert_eq!(shell.controller.snapshot().tabs.len(), before);
+    }
+
+    #[test]
+    fn a_page_context_menu_the_page_prevented_is_not_shown() {
+        let (mut shell, _log) = shell();
+        let tab = shell.selected().expect("a tab is selected");
+        shell.pending_menu_at = Some((100.0, 100.0));
+        assert!(!shell.context_menu_answer(tab, true, Some("https://example.com/".into())));
+        assert!(shell.menu.is_none());
+    }
+
+    #[test]
+    fn a_page_context_menu_on_a_link_offers_link_actions() {
+        let (mut shell, _log) = shell();
+        let tab = shell.selected().expect("a tab is selected");
+        shell.pending_menu_at = Some((100.0, 100.0));
+        assert!(shell.context_menu_answer(tab, false, Some("https://example.com/x".into())));
+        let labels = shell.menu.as_ref().expect("the menu opens").labels();
+        assert_eq!(labels.len(), 3);
+        assert_eq!(labels[2], "Copy link address");
+    }
+
+    #[test]
+    fn a_page_context_menu_elsewhere_offers_navigation_and_zoom() {
+        let (mut shell, _log) = shell();
+        let tab = shell.selected().expect("a tab is selected");
+        assert!(shell.context_menu_answer(tab, false, None));
+        let labels = shell.menu.as_ref().expect("the menu opens").labels();
+        assert_eq!(labels, vec!["Reload", "Reset zoom"]);
     }
 }

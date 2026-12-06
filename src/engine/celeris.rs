@@ -479,14 +479,19 @@ impl Engine for CelerisEngine {
                     view.control(node, action);
                 }
             }
-            EngineCommand::PagePointerDown { tab, x, y } => {
+            EngineCommand::PagePointerDown { tab, x, y, button } => {
                 if let Some(view) = self.views.get(&tab) {
-                    view.pointer_down(x, y);
+                    view.pointer_down(x, y, button);
                 }
             }
-            EngineCommand::PagePointerUp { tab, x, y } => {
+            EngineCommand::PagePointerUp { tab, x, y, button } => {
                 if let Some(view) = self.views.get(&tab) {
-                    view.pointer_up(x, y);
+                    view.pointer_up(x, y, button);
+                }
+            }
+            EngineCommand::PageContextMenu { tab, x, y } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.context_menu(x, y);
                 }
             }
             EngineCommand::PagePointerMove { tab, x, y } => {

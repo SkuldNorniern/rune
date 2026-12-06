@@ -73,16 +73,26 @@ pub enum EngineCommand {
         node: usize,
         action: ControlAction,
     },
-    /// The primary button went down on the page at (x, y) in page content
-    /// coordinates. The engine runs the page's pointerdown and mousedown listeners.
+    /// A button went down on the page at (x, y) in page content coordinates
+    /// (0 primary, 1 middle, 2 secondary). The engine runs the page's pointerdown
+    /// and mousedown listeners.
     PagePointerDown {
         tab: TabId,
         x: f32,
         y: f32,
+        button: u8,
     },
-    /// The primary button came up over the page at (x, y). The engine fires
-    /// the click on the element the press began on, and follows a link.
+    /// A button came up over the page at (x, y). The engine fires the click (or
+    /// auxclick) on the element the press began on, and follows a link.
     PagePointerUp {
+        tab: TabId,
+        x: f32,
+        y: f32,
+        button: u8,
+    },
+    /// The secondary button was clicked on the page at (x, y). The engine asks the
+    /// page whether it draws its own menu, and reports the result as `ContextMenu`.
+    PageContextMenu {
         tab: TabId,
         x: f32,
         y: f32,
@@ -205,6 +215,21 @@ pub enum EngineEvent {
         url: String,
         background: bool,
     },
+    /// The page's context menu request was answered. `prevented` means the page
+    /// drew its own menu, so Rune shows none; `link` is the link under the pointer.
+    ContextMenu {
+        tab: TabId,
+        prevented: bool,
+        link: Option<String>,
+    },
+    /// The middle button went down on the page at (x, y). Rune opens the link
+    /// under it in a background tab unless the page prevented the press.
+    MiddlePressed {
+        tab: TabId,
+        x: f32,
+        y: f32,
+        prevented: bool,
+    },
     /// A browser shortcut pressed while the page had keyboard focus. The
     /// engine kept it from the page; the window carries it out.
     Shortcut {
@@ -273,6 +298,8 @@ impl EngineEvent {
             | Self::ViewCrashed { tab }
             | Self::FrameReady { tab }
             | Self::OpenTabRequested { tab, .. }
+            | Self::ContextMenu { tab, .. }
+            | Self::MiddlePressed { tab, .. }
             | Self::Shortcut { tab, .. }
             | Self::Console { tab, .. }
             | Self::DownloadStarted { tab, .. }
@@ -298,6 +325,8 @@ impl EngineEvent {
             Self::ViewCrashed { .. }
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }
+            | Self::ContextMenu { .. }
+            | Self::MiddlePressed { .. }
             | Self::Shortcut { .. }
             | Self::Console { .. }
             | Self::DownloadStarted { .. }

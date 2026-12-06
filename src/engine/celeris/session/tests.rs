@@ -471,8 +471,8 @@ fn live_duckduckgo_search_box_submits_typed_text() {
 
 /// A press and release on the page at (x, y), as the window sends them.
 fn click_at(engine: &mut CelerisEngine, x: f32, y: f32) {
-    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y });
-    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y });
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
 }
 
 #[test]
@@ -555,5 +555,92 @@ fn zoom_scales_the_page_and_is_kept_per_tab() {
     assert_eq!(engine.surfaces().zoom(TAB), 2.0);
     engine.handle(EngineCommand::PageZoom { tab: TAB, factor: 99.0 });
     assert_eq!(engine.surfaces().zoom(TAB), 5.0);
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+/// Waits for the first event `matches` accepts.
+fn next_event(events: &EventQueue, matches: impl Fn(&EngineEvent) -> bool) -> EngineEvent {
+    let mut found = None;
+    wait(|| {
+        while let Some(event) = events.try_recv() {
+            if found.is_none() && matches(&event) {
+                found = Some(event);
+            }
+        }
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+/// The centre of the first link in the frame.
+fn link_center(engine: &CelerisEngine) -> (f32, f32) {
+    engine
+        .surfaces()
+        .frame(TAB)
+        .unwrap()
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            celeris::rendering::DisplayItem::Link { x, y, width, height, .. } => Some((x + width / 2.0, y + height / 2.0)),
+            _ => None,
+        })
+        .expect("the link is in the frame")
+}
+
+#[test]
+fn a_secondary_click_on_a_link_reports_the_link_for_the_menu() {
+    let (url, server) = serve("<html><body style='margin:0'><a href='/next' style='display:block;height:40px'>go</a></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y) = link_center(&engine);
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 2 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 2 });
+    engine.handle(EngineCommand::PageContextMenu { tab: TAB, x, y });
+    match next_event(&events, |e| matches!(e, EngineEvent::ContextMenu { .. })) {
+        EngineEvent::ContextMenu { prevented, link, .. } => {
+            assert!(!prevented);
+            assert!(link.is_some_and(|l| l.ends_with("/next")));
+        }
+        _ => unreachable!(),
+    }
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+fn a_page_that_prevents_its_context_menu_is_reported_as_prevented() {
+    let (url, server) = serve(
+        "<html><body style='margin:0'><p>text</p><script>document.addEventListener('contextmenu', function(e){ e.preventDefault(); });</script></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    engine.handle(EngineCommand::PageContextMenu { tab: TAB, x: 10.0, y: 10.0 });
+    match next_event(&events, |e| matches!(e, EngineEvent::ContextMenu { .. })) {
+        EngineEvent::ContextMenu { prevented, .. } => assert!(prevented),
+        _ => unreachable!(),
+    }
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+fn a_middle_press_on_a_link_reaches_the_window() {
+    let (url, server) = serve("<html><body style='margin:0'><a href='/next' style='display:block;height:40px'>go</a></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y) = link_center(&engine);
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 1 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 1 });
+    match next_event(&events, |e| matches!(e, EngineEvent::MiddlePressed { .. })) {
+        EngineEvent::MiddlePressed { prevented, .. } => assert!(!prevented),
+        _ => unreachable!(),
+    }
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
