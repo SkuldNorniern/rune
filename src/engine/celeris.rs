@@ -638,3 +638,49 @@ mod logo_svg_tests {
     }
 }
 
+
+#[cfg(test)]
+mod image_format_tests {
+    use super::PageImage;
+
+    /// Decodes `data` as Rune's painter does, and returns its size and first pixel.
+    fn decoded(data: &[u8]) -> Option<(u32, u32, [u8; 4])> {
+        let image = aurea::window::clipboard::ClipboardImage::decode(data, 1 << 20).ok()?;
+        Some((image.width, image.height, [image.rgba[0], image.rgba[1], image.rgba[2], image.rgba[3]]))
+    }
+
+    fn near(actual: [u8; 4], expected: [u8; 4]) -> bool {
+        actual.iter().zip(expected).all(|(a, e)| (i32::from(*a) - i32::from(e)).abs() <= 8)
+    }
+
+    #[test]
+    fn gif_paints_its_first_frame() {
+        let data = include_bytes!("celeris/testdata/red.gif");
+        let (w, h, px) = decoded(data).expect("gif decodes");
+        assert_eq!((w, h), (8, 8));
+        assert!(near(px, [255, 0, 0, 255]));
+        assert!(matches!(PageImage::decode(data, 1 << 20), Some(PageImage::Raster(_))));
+    }
+
+    #[test]
+    fn baseline_jpeg_decodes_to_its_colour() {
+        let (w, h, px) = decoded(include_bytes!("celeris/testdata/base.jpg")).expect("jpeg decodes");
+        assert_eq!((w, h), (8, 8));
+        assert!(near(px, [255, 0, 0, 255]), "{px:?}");
+    }
+
+    #[test]
+    fn progressive_jpeg_decodes_to_its_colour() {
+        let (w, h, px) = decoded(include_bytes!("celeris/testdata/prog.jpg")).expect("progressive jpeg decodes");
+        assert_eq!((w, h), (8, 8));
+        assert!(near(px, [255, 0, 0, 255]), "{px:?}");
+    }
+
+    #[test]
+    fn cmyk_jpeg_decodes_to_rgb() {
+        // CMYK (0, 255, 255, 0) is red.
+        let (w, h, px) = decoded(include_bytes!("celeris/testdata/cmyk.jpg")).expect("cmyk jpeg decodes");
+        assert_eq!((w, h), (8, 8));
+        assert!(near(px, [255, 0, 0, 255]), "{px:?}");
+    }
+}
