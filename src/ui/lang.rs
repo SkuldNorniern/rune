@@ -9,6 +9,8 @@ pub enum Lang {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Text {
+    FindPlaceholder,
+    FindNoMatches,
     NewTab,
     NewTabTitle,
     OmniboxPlaceholder,
@@ -84,6 +86,10 @@ impl Lang {
 
     pub const fn text(self, text: Text) -> &'static str {
         match (self, text) {
+            (Self::En, Text::FindPlaceholder) => "Find in page",
+            (Self::Ko, Text::FindPlaceholder) => "페이지에서 찾기",
+            (Self::En, Text::FindNoMatches) => "No matches",
+            (Self::Ko, Text::FindNoMatches) => "일치 없음",
             (Self::En, Text::NewTab) => "New tab",
             (Self::Ko, Text::NewTab) => "새 탭",
             (Self::En, Text::NewTabTitle) => "New Tab",

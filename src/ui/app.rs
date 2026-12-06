@@ -182,6 +182,7 @@ impl App {
             omnibox: TextInput::default(),
             rename: None,
             page_pressed: false,
+            find: None,
             page_focus: false,
             page_composing: false,
             page_key_text: None,

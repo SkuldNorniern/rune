@@ -278,6 +278,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         let scroll = shell.scroll_of(tab);
         shell.ime_area = Some(Rect::new(l.page.x + x, l.page.y + y - scroll, w, h));
     }
+    find_bar(ctx, &l, &snapshot, shell, &ui)?;
     loading_bar(ctx, l.page, &snapshot, shell)?;
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui)?;
@@ -740,6 +741,45 @@ fn text_field(
     result?;
     restored?;
     Ok(Rect::new(caret_x, line.y, 1.0, line.h))
+}
+
+/// The find bar at the top right of the page, with its matches outlined and
+/// the count beside the field. Returns nothing; the caret becomes the IME area.
+fn find_bar(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    ui: &Font,
+) -> AureaResult<()> {
+    let scroll = snapshot.selected_tab().map_or(0.0, |t| shell.scroll_of(t.id));
+    let placeholder = shell.lang.text(Text::FindPlaceholder);
+    let none = shell.lang.text(Text::FindNoMatches);
+    let Some(find) = shell.find.as_mut() else { return Ok(()) };
+    let page = l.page;
+    for (index, m) in find.matches.iter().enumerate() {
+        let area = Area::new(page.x + m.x, page.y + m.y - scroll, m.width, m.height);
+        if area.y < page.y || area.bottom() > page.bottom() {
+            continue;
+        }
+        let c = if index == find.current { color::ACCENT } else { color::FAINT };
+        draw::outline(ctx, area, 2.0, c)?;
+    }
+    let bar = Area::new(page.right() - 300.0, page.y + 8.0, 288.0, 28.0);
+    draw::fill(ctx, bar, color::FIELD)?;
+    draw::outline(ctx, bar, 1.0, color::BORDER)?;
+    let inner = Area::new(bar.x + 6.0, bar.y, bar.w - 96.0, bar.h);
+    let caret = text_field(ctx, bar, inner, &mut find.input, placeholder, ui)?;
+    let count = if find.input.text.is_empty() {
+        String::new()
+    } else if find.matches.is_empty() {
+        none.to_string()
+    } else {
+        format!("{}/{}", find.current + 1, find.matches.len())
+    };
+    draw::label(ctx, &count, Area::new(bar.right() - 86.0, bar.y, 80.0, bar.h), ui, color::DIM)?;
+    shell.ime_area = Some(caret);
+    Ok(())
 }
 
 /// Where a rename field goes: over the profile label, or over the new-tab

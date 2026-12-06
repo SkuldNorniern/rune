@@ -6,6 +6,7 @@ pub enum Shortcut {
     NewTab,
     CloseTab,
     ReopenClosedTab,
+    Find,
     FocusOmnibox,
     NextTab,
     PreviousTab,
@@ -24,6 +25,7 @@ pub enum Key {
     W,
     L,
     R,
+    F,
     Tab,
     F5,
     Left,
@@ -39,11 +41,12 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 9] = [
+const KEYS: [Key; 10] = [
     Key::T,
     Key::W,
     Key::L,
     Key::R,
+    Key::F,
     Key::Tab,
     Key::F5,
     Key::Left,
@@ -76,6 +79,7 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::T, true, false, false) => Some(Shortcut::NewTab),
         (Key::W, true, false, false) => Some(Shortcut::CloseTab),
         (Key::L, true, false, false) => Some(Shortcut::FocusOmnibox),
+        (Key::F, true, false, false) => Some(Shortcut::Find),
         (Key::Tab, true, false, false) => Some(Shortcut::NextTab),
         (Key::Tab, true, true, false) => Some(Shortcut::PreviousTab),
         (Key::R, true, false, false) | (Key::F5, false, false, false) => Some(Shortcut::Reload),
@@ -101,13 +105,14 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 
     #[test]
     fn modifiers_must_match_exactly() {
         assert_eq!(shortcut(Key::T, CTRL), Some(Shortcut::NewTab));
+        assert_eq!(shortcut(Key::F, CTRL), Some(Shortcut::Find));
         assert_eq!(
             shortcut(
                 Key::T,

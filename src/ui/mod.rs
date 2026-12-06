@@ -3,6 +3,7 @@
 
 mod app;
 mod draw;
+mod find;
 mod images;
 mod lang;
 mod menu;
@@ -64,6 +65,8 @@ pub struct Shell {
     rename: Option<Rename>,
     /// Whether the press that is down began on the page, so its release goes there too.
     page_pressed: bool,
+    /// The find bar over the page, while open.
+    find: Option<find::Find>,
     /// Whether the page has the keyboard: its keys, text and IME go to the engine.
     page_focus: bool,
     /// Whether an IME composition is open in the page.
@@ -466,6 +469,11 @@ impl Shell {
         {
             return redraw;
         }
+        if self.find.is_some()
+            && let Some(redraw) = self.find_event(event)
+        {
+            return redraw;
+        }
         if self.page_focus
             && !self.editing
             && let Some(redraw) = self.page_event(event)
@@ -837,6 +845,13 @@ impl Shell {
                 }
                 true
             }
+            Shortcut::Find => {
+                self.find.get_or_insert_with(find::Find::default);
+                self.editing = false;
+                self.page_focus = false;
+                self.refresh_find();
+                true
+            }
             Shortcut::NextWorkspace => self.cycle_workspace(true),
             Shortcut::PreviousWorkspace => self.cycle_workspace(false),
         }
@@ -858,6 +873,75 @@ impl Shell {
             KeyCode::End => self.scroll_by(f32::MAX),
             _ => false,
         }
+    }
+
+    /// Keys and text for the find bar. `None` lets the event fall through.
+    fn find_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        if let WindowEvent::KeyInput { key: KeyCode::Escape, pressed: true, .. } = event {
+            self.find = None;
+            return Some(true);
+        }
+        if let WindowEvent::KeyInput { key: KeyCode::Enter, pressed: true, modifiers } = event {
+            return Some(self.step_find(modifiers.shift));
+        }
+        let find = self.find.as_mut()?;
+        match find.input.event(event)? {
+            Edit::Changed => {
+                self.refresh_find();
+                Some(self.goto_find(0))
+            }
+            Edit::Submit => Some(self.step_find(false)),
+            Edit::Cancel => {
+                self.find = None;
+                Some(true)
+            }
+            Edit::Quiet => Some(false),
+        }
+    }
+
+    /// Recomputes the find matches on the selected page's frame.
+    fn refresh_find(&mut self) {
+        #[cfg(feature = "celeris")]
+        {
+            let tab = self.selected();
+            let frame = tab.and_then(|t| self.surfaces.as_ref()?.frame(t));
+            let family = self.lang.font_family();
+            let Some(find) = self.find.as_mut() else { return };
+            find.matches = frame
+                .map(|frame| {
+                    let runs = frame.items().iter().filter_map(|item| match item {
+                        celeris::rendering::DisplayItem::Text { content, x, y, style, .. } => {
+                            Some((content.as_str(), *x, *y, style.size))
+                        }
+                        _ => None,
+                    });
+                    find::find_matches(runs, &find.input.text, family)
+                })
+                .unwrap_or_default();
+            find.current = 0;
+        }
+    }
+
+    /// Moves to the next (or previous) match, wrapping around.
+    fn step_find(&mut self, back: bool) -> bool {
+        let Some(find) = self.find.as_mut() else { return false };
+        let n = find.matches.len();
+        if n == 0 {
+            return true;
+        }
+        find.current = if back { (find.current + n - 1) % n } else { (find.current + 1) % n };
+        let index = find.current;
+        self.goto_find(index)
+    }
+
+    /// Scrolls the selected page so match `index` sits a third down the page.
+    fn goto_find(&mut self, index: usize) -> bool {
+        let Some(m) = self.find.as_ref().and_then(|f| f.matches.get(index).copied()) else {
+            return true;
+        };
+        let Some(tab) = self.selected() else { return false };
+        let dy = (m.y - self.page.h / 3.0) - self.scroll_of(tab);
+        self.command(Command::PageScroll { dy })
     }
 
     /// Typing in the omnibox. `None` lets the event fall through.
@@ -1063,6 +1147,7 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::W => Key::W,
         KeyCode::L => Key::L,
         KeyCode::R => Key::R,
+        KeyCode::F => Key::F,
         KeyCode::Tab => Key::Tab,
         KeyCode::F5 => Key::F5,
         KeyCode::Left => Key::Left,
@@ -1079,6 +1164,7 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::W => KeyCode::W,
         Key::L => KeyCode::L,
         Key::R => KeyCode::R,
+        Key::F => KeyCode::F,
         Key::Tab => KeyCode::Tab,
         Key::F5 => KeyCode::F5,
         Key::Left => KeyCode::Left,
@@ -1210,6 +1296,7 @@ mod pointer_tests {
             editing: false,
             rename: None,
             page_pressed: false,
+            find: None,
             page_focus: false,
             page_composing: false,
             page_key_text: None,
