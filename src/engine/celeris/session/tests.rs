@@ -1,6 +1,6 @@
 use super::super::CelerisEngine;
 use super::*;
-use crate::engine::{Engine, EngineCommand, EventQueue, event_queue};
+use crate::engine::{Engine, EngineCommand, EventQueue, KeyModifiers, event_queue};
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -390,5 +390,81 @@ fn a_click_on_a_link_asks_the_page_to_navigate() {
         navigated.is_some()
     });
     assert!(navigated.unwrap().ends_with("/next"));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+/// Clicks the first text field of the loaded page, types `query` and presses Enter.
+/// Returns where the page asked to go.
+fn type_and_submit(engine: &mut CelerisEngine, events: &EventQueue, query: &str) -> String {
+    use celeris::rendering::{ControlKind, DisplayItem};
+    let frame = engine.surfaces().frame(TAB).unwrap();
+    let (x, y) = frame
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            DisplayItem::Control { kind: ControlKind::Text | ControlKind::TextArea, x, y, width, height, .. } => Some((x + width / 2.0, y + height / 2.0)),
+            _ => None,
+        })
+        .expect("the text field is in the frame");
+    engine.handle(EngineCommand::PagePointer { tab: TAB, x, y });
+    for ch in query.chars() {
+        let key = ch.to_string();
+        let code = format!("Key{}", ch.to_ascii_uppercase());
+        for pressed in [true, false] {
+            engine.handle(EngineCommand::PageKey {
+                tab: TAB,
+                key: key.clone(),
+                code: code.clone(),
+                modifiers: KeyModifiers::default(),
+                pressed,
+            });
+        }
+    }
+    engine.handle(EngineCommand::PageKey {
+        tab: TAB,
+        key: "Enter".into(),
+        code: "Enter".into(),
+        modifiers: KeyModifiers::default(),
+        pressed: true,
+    });
+    let mut navigated: Option<String> = None;
+    wait(|| {
+        while let Some(event) = events.try_recv() {
+            if let EngineEvent::PageNavigation { url, .. } = event {
+                navigated = Some(url);
+            }
+        }
+        navigated.is_some()
+    });
+    navigated.unwrap()
+}
+
+#[test]
+fn typed_keys_and_enter_submit_a_search_form_in_the_page() {
+    let (url, server) = serve(
+        "<html><body style='margin:0'><form action='/search'><input name='q' style='display:block;width:300px;height:30px'></form></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let navigated = type_and_submit(&mut engine, &events, "weather");
+    assert!(navigated.ends_with("/search?q=weather"), "submitted to {navigated}");
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+/// Needs the network: the real DuckDuckGo home page. Run with `--ignored`.
+#[test]
+#[ignore]
+fn live_duckduckgo_search_box_submits_typed_text() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (mut engine, events) = rig();
+    resize(&mut engine, 1100);
+    navigate(&mut engine, 1, "https://duckduckgo.com".into());
+    finished(&events, 1);
+    let navigated = type_and_submit(&mut engine, &events, "weather");
+    eprintln!("live search submitted to {navigated}");
+    assert!(navigated.contains("q=weather"), "submitted to {navigated}");
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
