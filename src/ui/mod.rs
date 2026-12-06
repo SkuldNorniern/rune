@@ -488,10 +488,11 @@ impl Shell {
                 pressed: true,
                 x,
                 y,
+                modifiers,
                 ..
             } => {
                 self.mouse = (*x as f32, *y as f32);
-                self.click(*button)
+                self.click(*button, *modifiers)
             }
             WindowEvent::Scroll(scroll) => {
                 // The engine dispatches the wheel and scrolls unless the page prevents it.
@@ -690,7 +691,7 @@ impl Shell {
         self.command(Command::SwitchWorkspace(snapshot.workspaces[next].id))
     }
 
-    fn click(&mut self, button: MouseButton) -> bool {
+    fn click(&mut self, button: MouseButton, modifiers: aurea::Modifiers) -> bool {
         if let Some(rename) = &self.rename {
             if view::rename_area(rename.target).contains(self.mouse) {
                 return false;
@@ -711,6 +712,13 @@ impl Shell {
             && !is_text_control(&control.kind)
         {
             return self.use_control(control);
+        }
+        // Middle click and Ctrl+click open a link in a background tab; the page never sees them.
+        let background = button == MouseButton::Middle || (button == MouseButton::Left && modifiers.command());
+        if background && hit.is_none() && tab.is_some()
+            && let Some(url) = self.link_under_pointer()
+        {
+            return self.command(Command::OpenBackgroundTab { url }) || was_editing;
         }
         match (button, hit) {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
