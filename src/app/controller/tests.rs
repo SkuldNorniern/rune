@@ -255,6 +255,21 @@ fn background_tabs_wait_until_selected() {
     assert_eq!(creates(&log.take()), 1);
 }
 
+
+#[test]
+fn page_background_tabs_keep_the_selection() {
+    let (mut c, _log) = controller();
+    let opener = selected(&c);
+    let before = selected(&c);
+    assert!(c.handle_event(EngineEvent::OpenTabRequested {
+        tab: opener,
+        url: "https://example.com/bg".to_string(),
+        background: true,
+    }));
+    assert_eq!(selected(&c), before);
+    assert_eq!(c.snapshot().tabs.len(), 2);
+    assert_eq!(c.snapshot().tabs[1].url, "https://example.com/bg");
+}
 #[test]
 fn pages_can_open_web_tabs_but_nothing_else() {
     let (mut c, _log) = controller();
@@ -262,6 +277,7 @@ fn pages_can_open_web_tabs_but_nothing_else() {
     let request = |url: &str| EngineEvent::OpenTabRequested {
         tab: opener,
         url: url.to_string(),
+        background: false,
     };
     assert!(!c.handle_event(request("rune://newtab")));
     assert!(!c.handle_event(request("javascript:alert(1)")));

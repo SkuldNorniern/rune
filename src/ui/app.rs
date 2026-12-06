@@ -181,6 +181,7 @@ impl App {
             lang: self.lang,
             omnibox: TextInput::default(),
             rename: None,
+            page_pressed: false,
             page_focus: false,
             page_composing: false,
             page_key_text: None,

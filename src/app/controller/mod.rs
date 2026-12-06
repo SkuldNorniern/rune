@@ -79,8 +79,13 @@ pub enum Command {
         node: usize,
         action: crate::engine::ControlAction,
     },
-    /// A click on the selected page, in page content coordinates.
-    PagePointer {
+    /// The primary button went down on the selected page, in page content coordinates.
+    PagePointerDown {
+        x: f32,
+        y: f32,
+    },
+    /// The primary button came up over the selected page; the page's click fires.
+    PagePointerUp {
         x: f32,
         y: f32,
     },
@@ -462,12 +467,21 @@ impl AppController {
                 }
                 false
             }
-            Command::PagePointer { x, y } => {
+            Command::PagePointerDown { x, y } => {
                 if let Some(tab) = self
                     .selected
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
-                    self.engine.handle(EngineCommand::PagePointer { tab, x, y });
+                    self.engine.handle(EngineCommand::PagePointerDown { tab, x, y });
+                }
+                false
+            }
+            Command::PagePointerUp { x, y } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PagePointerUp { tab, x, y });
                 }
                 false
             }
@@ -559,14 +573,18 @@ impl AppController {
     }
 
     fn apply_event(&mut self, event: EngineEvent) -> bool {
-        if let EngineEvent::OpenTabRequested { tab, url } = &event {
+        if let EngineEvent::OpenTabRequested { tab, url, background } = &event {
             // Only web pages may be opened this way, and only by a live tab.
             let web = url.starts_with("https://") || url.starts_with("http://");
             if !web || self.tab(*tab).is_none() {
                 log::debug!(target: "controller", "refused new tab request: {:?}", event);
                 return false;
             }
-            self.open_tab(Some(url.clone()));
+            if *background {
+                self.open_background_tab(url.clone());
+            } else {
+                self.open_tab(Some(url.clone()));
+            }
             return true;
         }
         // Script-driven navigation, checked against the tab's current page.

@@ -62,6 +62,8 @@ pub struct Shell {
     editing: bool,
     /// A name being typed in place, when renaming.
     rename: Option<Rename>,
+    /// Whether the press that is down began on the page, so its release goes there too.
+    page_pressed: bool,
     /// Whether the page has the keyboard: its keys, text and IME go to the engine.
     page_focus: bool,
     /// Whether an IME composition is open in the page.
@@ -494,6 +496,18 @@ impl Shell {
                 self.mouse = (*x as f32, *y as f32);
                 self.click(*button, *modifiers)
             }
+            WindowEvent::MouseButton {
+                button: MouseButton::Left,
+                pressed: false,
+                x,
+                y,
+                ..
+            } if self.page_pressed => {
+                self.mouse = (*x as f32, *y as f32);
+                self.page_pressed = false;
+                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
+                self.command(Command::PagePointerUp { x, y })
+            }
             WindowEvent::Scroll(scroll) => {
                 // The engine dispatches the wheel and scrolls unless the page prevents it.
                 if self.page.contains(self.mouse)
@@ -704,6 +718,7 @@ impl Shell {
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
         self.page_focus = false;
+        self.page_pressed = false;
         self.page_key_text = None;
         self.end_page_composition();
         if button == MouseButton::Left
@@ -724,8 +739,9 @@ impl Shell {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The engine hit-tests the page, runs its scripts, and follows links.
                 self.page_focus = true;
+                self.page_pressed = true;
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
-                self.command(Command::PagePointer { x, y }) || was_editing
+                self.command(Command::PagePointerDown { x, y }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
                 self.focus_omnibox();
@@ -1193,6 +1209,7 @@ mod pointer_tests {
             omnibox: TextInput::default(),
             editing: false,
             rename: None,
+            page_pressed: false,
             page_focus: false,
             page_composing: false,
             page_key_text: None,

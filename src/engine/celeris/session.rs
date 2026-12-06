@@ -21,8 +21,13 @@ enum Command {
     Resize((u32, u32)),
     /// Lay the current document out again, for a tab coming back on screen.
     Redraw,
-    /// The user used a form control of the current document.
-    Pointer {
+    /// The primary button went down over the current document.
+    PointerDown {
+        x: f32,
+        y: f32,
+    },
+    /// The primary button came up over the current document; the click fires here.
+    PointerUp {
         x: f32,
         y: f32,
     },
@@ -112,8 +117,11 @@ impl View {
     pub(super) fn control(&self, node: usize, action: crate::engine::ControlAction) {
         let _ = self.tx.send(Command::Control { node, action });
     }
-    pub(super) fn pointer(&self, x: f32, y: f32) {
-        let _ = self.tx.send(Command::Pointer { x, y });
+    pub(super) fn pointer_down(&self, x: f32, y: f32) {
+        let _ = self.tx.send(Command::PointerDown { x, y });
+    }
+    pub(super) fn pointer_up(&self, x: f32, y: f32) {
+        let _ = self.tx.send(Command::PointerUp { x, y });
     }
     pub(super) fn pointer_move(&self, x: f32, y: f32) {
         let _ = self.tx.send(Command::PointerMove { x, y });
@@ -192,8 +200,9 @@ fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &m
             celeris::PageRequest::Navigate { url, replace } => EngineEvent::PageNavigation { tab, generation, url, replace },
             celeris::PageRequest::UrlChanged { url, replace } => EngineEvent::PageUrlChanged { tab, generation, url, replace },
             celeris::PageRequest::Traverse { delta } => EngineEvent::HistoryStep { tab, generation, delta },
-            // Requests this window does not handle yet.
-            _ => continue,
+            celeris::PageRequest::OpenTab { url, background } => EngineEvent::OpenTabRequested { tab, url, background },
+            // The page's icon is not fetched yet: celeris exposes no fetch to the window.
+            celeris::PageRequest::Favicon { .. } => continue,
         };
         context.sink.send(event);
     }
@@ -301,7 +310,8 @@ async fn load(
                 Some(Command::Redraw) => reflow(context, tab, page, *viewport),
                 // The document those controls belong to is being replaced.
                 Some(Command::Control { .. })
-                | Some(Command::Pointer { .. })
+                | Some(Command::PointerDown { .. })
+                | Some(Command::PointerUp { .. })
                 | Some(Command::PointerMove { .. })
                 | Some(Command::Wheel { .. })
                 | Some(Command::Scroll { .. })
@@ -351,9 +361,14 @@ async fn run(
                 }
                 reflow(context, tab, &mut page, viewport);
             }
-            Command::Pointer { x, y } => {
+            Command::PointerDown { x, y } => {
                 if let Some(document) = page.as_mut() {
-                    document.browser.click(x, y).await;
+                    document.browser.pointer_down(x, y);
+                }
+            }
+            Command::PointerUp { x, y } => {
+                if let Some(document) = page.as_mut() {
+                    document.browser.pointer_up(x, y);
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
                 }

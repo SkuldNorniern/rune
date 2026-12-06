@@ -379,7 +379,7 @@ fn a_click_on_a_link_asks_the_page_to_navigate() {
             _ => None,
         })
         .expect("the link is in the frame");
-    engine.handle(EngineCommand::PagePointer { tab: TAB, x, y });
+    click_at(&mut engine, x, y);
     let mut navigated: Option<String> = None;
     wait(|| {
         while let Some(event) = events.try_recv() {
@@ -406,7 +406,7 @@ fn type_and_submit(engine: &mut CelerisEngine, events: &EventQueue, query: &str)
             _ => None,
         })
         .expect("the text field is in the frame");
-    engine.handle(EngineCommand::PagePointer { tab: TAB, x, y });
+    click_at(engine, x, y);
     for ch in query.chars() {
         let key = ch.to_string();
         let code = format!("Key{}", ch.to_ascii_uppercase());
@@ -466,5 +466,46 @@ fn live_duckduckgo_search_box_submits_typed_text() {
     let navigated = type_and_submit(&mut engine, &events, "weather");
     eprintln!("live search submitted to {navigated}");
     assert!(navigated.contains("q=weather"), "submitted to {navigated}");
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+/// A press and release on the page at (x, y), as the window sends them.
+fn click_at(engine: &mut CelerisEngine, x: f32, y: f32) {
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y });
+}
+
+#[test]
+fn a_click_on_a_target_blank_link_asks_for_a_new_tab() {
+    let (url, server) = serve(
+        "<html><body style='margin:0'><a href='/popup' target='_blank' style='display:block;height:40px'>open</a></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let frame = engine.surfaces().frame(TAB).unwrap();
+    let (x, y) = frame
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            celeris::rendering::DisplayItem::Link { x, y, width, height, .. } => Some((x + width / 2.0, y + height / 2.0)),
+            _ => None,
+        })
+        .expect("the link is in the frame");
+    click_at(&mut engine, x, y);
+    let mut opened: Option<(String, bool)> = None;
+    wait(|| {
+        while let Some(event) = events.try_recv() {
+            if let EngineEvent::OpenTabRequested { url, background, .. } = event {
+                opened = Some((url, background));
+            }
+        }
+        opened.is_some()
+    });
+    let (url, background) = opened.unwrap();
+    assert!(url.ends_with("/popup"), "{url}");
+    assert!(!background);
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }

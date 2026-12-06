@@ -73,9 +73,16 @@ pub enum EngineCommand {
         node: usize,
         action: ControlAction,
     },
-    /// A click on the selected page, at (x, y) in page content coordinates
-    /// (the scroll offset included). The engine hit-tests it and runs its scripts.
-    PagePointer {
+    /// The primary button went down on the page at (x, y) in page content
+    /// coordinates. The engine runs the page's pointerdown and mousedown listeners.
+    PagePointerDown {
+        tab: TabId,
+        x: f32,
+        y: f32,
+    },
+    /// The primary button came up over the page at (x, y). The engine fires
+    /// the click on the element the press began on, and follows a link.
+    PagePointerUp {
         tab: TabId,
         x: f32,
         y: f32,
@@ -187,10 +194,11 @@ pub enum EngineEvent {
         tab: TabId,
     },
     /// The page asked for a new window (`target=_blank`, `window.open`).
-    /// Rune opens it as a tab instead.
+    /// Rune opens it as a tab instead, in the background when `background` is set.
     OpenTabRequested {
         tab: TabId,
         url: String,
+        background: bool,
     },
     /// A browser shortcut pressed while the page had keyboard focus. The
     /// engine kept it from the page; the window carries it out.
