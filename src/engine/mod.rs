@@ -101,6 +101,45 @@ pub enum EngineCommand {
         tab: TabId,
         dy: f32,
     },
+    /// A key pressed (`pressed`) or released on the page, by its DOM `key` and
+    /// `code`. The engine runs the page's key listeners and default actions.
+    PageKey {
+        tab: TabId,
+        key: String,
+        code: String,
+        modifiers: KeyModifiers,
+        pressed: bool,
+    },
+    /// Committed text that did not come from a key press, such as a paste.
+    PageText {
+        tab: TabId,
+        text: String,
+    },
+    /// A step of an IME composition in the page's focused field.
+    PageComposition {
+        tab: TabId,
+        composition: Composition,
+    },
+}
+
+/// Modifier keys held during a page key event.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeyModifiers {
+    pub alt: bool,
+    pub ctrl: bool,
+    pub meta: bool,
+    pub shift: bool,
+}
+
+/// A step of an IME composition in the page's focused field.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Composition {
+    /// The composition started.
+    Start,
+    /// The uncommitted text is now this.
+    Update(String),
+    /// The composition committed this text.
+    End(String),
 }
 
 /// What the user did to a form control.

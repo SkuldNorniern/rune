@@ -96,6 +96,17 @@ pub enum Command {
     PageScroll {
         dy: f32,
     },
+    /// A key pressed or released on the selected page.
+    PageKey {
+        key: String,
+        code: String,
+        modifiers: crate::engine::KeyModifiers,
+        pressed: bool,
+    },
+    /// Committed text from outside a key press, typed into the selected page.
+    PageText(String),
+    /// An IME composition step in the selected page.
+    PageComposition(crate::engine::Composition),
 }
 
 /// Where the page area is, in logical pixels relative to the window.
@@ -476,6 +487,33 @@ impl AppController {
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
                     self.engine.handle(EngineCommand::PageScroll { tab, dy });
+                }
+                false
+            }
+            Command::PageKey { key, code, modifiers, pressed } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PageKey { tab, key, code, modifiers, pressed });
+                }
+                false
+            }
+            Command::PageText(text) => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PageText { tab, text });
+                }
+                false
+            }
+            Command::PageComposition(composition) => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PageComposition { tab, composition });
                 }
                 false
             }

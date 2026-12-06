@@ -44,16 +44,6 @@ pub struct Rename {
     input: TextInput,
 }
 
-/// A page's text field the user is typing in. Rune edits it (so the input
-/// method works as in its own fields) and sends each change to the engine.
-pub struct PageField {
-    tab: TabId,
-    control: page::Control,
-    input: TextInput,
-    /// The text last sent to the engine.
-    sent: String,
-}
-
 const WHEEL_STEP: f32 = 48.0;
 /// Console messages kept per tab.
 const CONSOLE_LINES: usize = 500;
@@ -72,8 +62,12 @@ pub struct Shell {
     editing: bool,
     /// A name being typed in place, when renaming.
     rename: Option<Rename>,
-    /// The page field being typed in.
-    page_field: Option<PageField>,
+    /// Whether the page has the keyboard: its keys, text and IME go to the engine.
+    page_focus: bool,
+    /// Whether an IME composition is open in the page.
+    page_composing: bool,
+    /// The key text the page got from a key press, which its text event then repeats.
+    page_key_text: Option<String>,
     /// Where the omnibox caret was last drawn, for the input method.
     ime_area: Option<aurea::render::Rect>,
     /// An open context menu.
@@ -295,61 +289,67 @@ impl Shell {
         None
     }
 
-    /// Clicking a form control: text fields take the keyboard, the others
-    /// are clicked in the page.
-    fn use_control(&mut self, tab: TabId, control: page::Control) -> bool {
-        use celeris::rendering::ControlKind;
-        match control.kind {
-            ControlKind::Text | ControlKind::Password | ControlKind::TextArea => {
-                self.editing = false;
-                self.rename = None;
-                let input = TextInput::at_end(&control.value);
-                let sent = control.value.clone();
-                self.page_field = Some(PageField { tab, control, input, sent });
-                true
-            }
-            _ => {
-                self.page_field = None;
-                self.command(Command::PageControl { node: control.node, action: crate::engine::ControlAction::Activate });
-                true
-            }
+    /// Clicking a form control other than a text field: the page clicks it.
+    fn use_control(&mut self, control: page::Control) -> bool {
+        self.page_focus = true;
+        self.command(Command::PageControl { node: control.node, action: crate::engine::ControlAction::Activate });
+        true
+    }
+
+    /// Ends an open IME composition, for when the page loses the keyboard.
+    fn end_page_composition(&mut self) {
+        if self.page_composing {
+            self.page_composing = false;
+            self.command(Command::PageComposition(crate::engine::Composition::End(String::new())));
         }
     }
 
-    /// Typing in a page field. `None` lets the event fall through.
-    fn page_field_event(&mut self, event: &WindowEvent) -> Option<bool> {
-        let field = self.page_field.as_mut()?;
-        let multiline = field.control.kind == celeris::rendering::ControlKind::TextArea;
-        let enter = matches!(event, WindowEvent::KeyInput { key: KeyCode::Enter, pressed: true, .. });
-        let outcome = if multiline && enter && field.input.edit.preedit().is_empty() {
-            field.input.newline().then_some(Edit::Changed).unwrap_or(Edit::Quiet)
-        } else {
-            field.input.event(event)?
-        };
-        let node = field.control.node;
-        match outcome {
-            Edit::Changed => {
-                if field.input.text != field.sent {
-                    field.sent = field.input.text.clone();
-                    let value = field.sent.clone();
-                    self.command(Command::PageControl { node, action: crate::engine::ControlAction::SetValue(value) });
+    /// Keys, text and IME composition while the page has the keyboard. Browser
+    /// shortcuts and Escape are left to the window: `None` lets them fall through.
+    fn page_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        match event {
+            WindowEvent::KeyInput { key, pressed, modifiers } => {
+                if *key == KeyCode::Escape || (*pressed && is_browser_shortcut(*key, modifiers)) {
+                    return None;
                 }
-                Some(true)
+                let (dom_key, code, printable) = page_key(*key, modifiers.shift)?;
+                let typing = printable && !modifiers.ctrl && !modifiers.meta;
+                self.page_key_text = (*pressed && typing).then(|| dom_key.clone());
+                let modifiers = crate::engine::KeyModifiers {
+                    alt: modifiers.alt,
+                    ctrl: modifiers.ctrl,
+                    meta: modifiers.meta,
+                    shift: modifiers.shift,
+                };
+                self.command(Command::PageKey { key: dom_key, code, modifiers, pressed: *pressed });
+                Some(false)
             }
-            Edit::Submit => {
-                if field.input.text != field.sent {
-                    let value = field.input.text.clone();
-                    self.command(Command::PageControl { node, action: crate::engine::ControlAction::SetValue(value) });
+            WindowEvent::TextInput { text } => {
+                if self.page_composing {
+                    self.page_composing = false;
+                    self.command(Command::PageComposition(crate::engine::Composition::End(text.clone())));
+                    return Some(false);
                 }
-                self.page_field = None;
-                self.command(Command::PageControl { node, action: crate::engine::ControlAction::Submit });
-                Some(true)
+                if self.page_key_text.take().as_deref() == Some(text.as_str()) {
+                    // The key press already typed this character.
+                    return Some(false);
+                }
+                self.command(Command::PageText(text.clone()));
+                Some(false)
             }
-            Edit::Cancel => {
-                self.page_field = None;
-                Some(true)
+            WindowEvent::ImePreedit { text, .. } => {
+                if text.is_empty() {
+                    self.end_page_composition();
+                    return Some(false);
+                }
+                if !self.page_composing {
+                    self.page_composing = true;
+                    self.command(Command::PageComposition(crate::engine::Composition::Start));
+                }
+                self.command(Command::PageComposition(crate::engine::Composition::Update(text.clone())));
+                Some(false)
             }
-            Edit::Quiet => Some(false),
+            _ => None,
         }
     }
 
@@ -445,8 +445,9 @@ impl Shell {
         {
             return redraw;
         }
-        if self.page_field.is_some()
-            && let Some(redraw) = self.page_field_event(event)
+        if self.page_focus
+            && !self.editing
+            && let Some(redraw) = self.page_event(event)
         {
             return redraw;
         }
@@ -685,21 +686,21 @@ impl Shell {
         let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
+        // Chrome takes the keyboard back; a click on the page gives it to the page below.
+        self.page_focus = false;
+        self.page_key_text = None;
+        self.end_page_composition();
         if button == MouseButton::Left
             && hit.is_none()
-            && let Some((page_tab, control)) = self.control_under_pointer()
+            && let Some((_, control)) = self.control_under_pointer()
+            && !is_text_control(&control.kind)
         {
-            // Clicking the field being typed in keeps what was typed.
-            if self.page_field.as_ref().is_some_and(|f| f.tab == page_tab && f.control.node == control.node) {
-                return false;
-            }
-            return self.use_control(page_tab, control);
+            return self.use_control(control);
         }
-        let had_field = self.page_field.take().is_some();
-        let was_editing = was_editing || had_field;
         match (button, hit) {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The engine hit-tests the page, runs its scripts, and follows links.
+                self.page_focus = true;
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointer { x, y }) || was_editing
             }
@@ -889,6 +890,111 @@ impl Shell {
 }
 
 /// The shortcut key for an Aurea key code, if it is one.
+/// Text fields take typed text in the page; the other controls are clicked.
+fn is_text_control(kind: &celeris::rendering::ControlKind) -> bool {
+    use celeris::rendering::ControlKind;
+    matches!(kind, ControlKind::Text | ControlKind::Password | ControlKind::TextArea)
+}
+
+/// Whether a key press is one of the window's browser shortcuts.
+fn is_browser_shortcut(key: KeyCode, modifiers: &aurea::Modifiers) -> bool {
+    let mods = Mods { ctrl: modifiers.command(), shift: modifiers.shift, alt: modifiers.alt };
+    shortcut_key(key).and_then(|k| shortcuts::shortcut(k, mods)).is_some()
+}
+
+/// The DOM key and code of an Aurea key, and whether it types a character
+/// (whose text then also comes as a text event). `None` for keys the page
+/// does not get: shifted symbols reach the page as text only.
+fn page_key(key: KeyCode, shift: bool) -> Option<(String, String, bool)> {
+    let letter = |c: char| {
+        let shown = if shift { c.to_ascii_uppercase() } else { c };
+        Some((shown.to_string(), format!("Key{}", c.to_ascii_uppercase()), true))
+    };
+    let symbol = |plain: &str, code: &str| (!shift).then(|| (plain.to_string(), code.to_string(), true));
+    let named = |name: &str| Some((name.to_string(), name.to_string(), false));
+    match key {
+        KeyCode::A => letter('a'),
+        KeyCode::B => letter('b'),
+        KeyCode::C => letter('c'),
+        KeyCode::D => letter('d'),
+        KeyCode::E => letter('e'),
+        KeyCode::F => letter('f'),
+        KeyCode::G => letter('g'),
+        KeyCode::H => letter('h'),
+        KeyCode::I => letter('i'),
+        KeyCode::J => letter('j'),
+        KeyCode::K => letter('k'),
+        KeyCode::L => letter('l'),
+        KeyCode::M => letter('m'),
+        KeyCode::N => letter('n'),
+        KeyCode::O => letter('o'),
+        KeyCode::P => letter('p'),
+        KeyCode::Q => letter('q'),
+        KeyCode::R => letter('r'),
+        KeyCode::S => letter('s'),
+        KeyCode::T => letter('t'),
+        KeyCode::U => letter('u'),
+        KeyCode::V => letter('v'),
+        KeyCode::W => letter('w'),
+        KeyCode::X => letter('x'),
+        KeyCode::Y => letter('y'),
+        KeyCode::Z => letter('z'),
+        KeyCode::Key0 => symbol("0", "Digit0"),
+        KeyCode::Key1 => symbol("1", "Digit1"),
+        KeyCode::Key2 => symbol("2", "Digit2"),
+        KeyCode::Key3 => symbol("3", "Digit3"),
+        KeyCode::Key4 => symbol("4", "Digit4"),
+        KeyCode::Key5 => symbol("5", "Digit5"),
+        KeyCode::Key6 => symbol("6", "Digit6"),
+        KeyCode::Key7 => symbol("7", "Digit7"),
+        KeyCode::Key8 => symbol("8", "Digit8"),
+        KeyCode::Key9 => symbol("9", "Digit9"),
+        KeyCode::Space => Some((" ".to_string(), "Space".to_string(), true)),
+        KeyCode::Minus => symbol("-", "Minus"),
+        KeyCode::Equals => symbol("=", "Equal"),
+        KeyCode::LeftBracket => symbol("[", "BracketLeft"),
+        KeyCode::RightBracket => symbol("]", "BracketRight"),
+        KeyCode::Backslash => symbol("\\", "Backslash"),
+        KeyCode::Semicolon => symbol(";", "Semicolon"),
+        KeyCode::Apostrophe => symbol("'", "Quote"),
+        KeyCode::Grave => symbol("`", "Backquote"),
+        KeyCode::Comma => symbol(",", "Comma"),
+        KeyCode::Period => symbol(".", "Period"),
+        KeyCode::Slash => symbol("/", "Slash"),
+        KeyCode::Enter => named("Enter"),
+        KeyCode::Escape => named("Escape"),
+        KeyCode::Tab => named("Tab"),
+        KeyCode::Backspace => named("Backspace"),
+        KeyCode::Delete => named("Delete"),
+        KeyCode::Insert => named("Insert"),
+        KeyCode::Home => named("Home"),
+        KeyCode::End => named("End"),
+        KeyCode::PageUp => named("PageUp"),
+        KeyCode::PageDown => named("PageDown"),
+        KeyCode::Up => Some(("ArrowUp".to_string(), "ArrowUp".to_string(), false)),
+        KeyCode::Down => Some(("ArrowDown".to_string(), "ArrowDown".to_string(), false)),
+        KeyCode::Left => Some(("ArrowLeft".to_string(), "ArrowLeft".to_string(), false)),
+        KeyCode::Right => Some(("ArrowRight".to_string(), "ArrowRight".to_string(), false)),
+        KeyCode::F1 => named("F1"),
+        KeyCode::F2 => named("F2"),
+        KeyCode::F3 => named("F3"),
+        KeyCode::F4 => named("F4"),
+        KeyCode::F5 => named("F5"),
+        KeyCode::F6 => named("F6"),
+        KeyCode::F7 => named("F7"),
+        KeyCode::F8 => named("F8"),
+        KeyCode::F9 => named("F9"),
+        KeyCode::F10 => named("F10"),
+        KeyCode::F11 => named("F11"),
+        KeyCode::F12 => named("F12"),
+        KeyCode::Shift => Some(("Shift".to_string(), "ShiftLeft".to_string(), false)),
+        KeyCode::Control => Some(("Control".to_string(), "ControlLeft".to_string(), false)),
+        KeyCode::Alt => Some(("Alt".to_string(), "AltLeft".to_string(), false)),
+        KeyCode::Meta => Some(("Meta".to_string(), "MetaLeft".to_string(), false)),
+        _ => None,
+    }
+}
+
 fn shortcut_key(key: KeyCode) -> Option<Key> {
     Some(match key {
         KeyCode::T => Key::T,

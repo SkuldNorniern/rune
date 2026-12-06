@@ -1,7 +1,10 @@
 //! A page owner that remains alive between navigation and resize commands.
 
 use super::{LOAD_STACK, LoadContext};
-use crate::{browser::TabId, engine::EngineEvent};
+use crate::{
+    browser::TabId,
+    engine::{Composition, EngineEvent, KeyModifiers},
+};
 use celeris::{Browser, BrowserConfig, rendering::DisplayList};
 use std::sync::{
     Arc,
@@ -38,6 +41,17 @@ enum Command {
     Scroll {
         dy: f32,
     },
+    /// A key pressed or released on the document.
+    Key {
+        key: String,
+        code: String,
+        modifiers: KeyModifiers,
+        pressed: bool,
+    },
+    /// Committed text that did not come from a key press.
+    Text(String),
+    /// A step of an IME composition in the focused field.
+    Composition(Composition),
     Control {
         node: usize,
         action: crate::engine::ControlAction,
@@ -109,6 +123,15 @@ impl View {
     }
     pub(super) fn scroll(&self, dy: f32) {
         let _ = self.tx.send(Command::Scroll { dy });
+    }
+    pub(super) fn key(&self, key: String, code: String, modifiers: KeyModifiers, pressed: bool) {
+        let _ = self.tx.send(Command::Key { key, code, modifiers, pressed });
+    }
+    pub(super) fn text(&self, text: String) {
+        let _ = self.tx.send(Command::Text(text));
+    }
+    pub(super) fn composition(&self, composition: Composition) {
+        let _ = self.tx.send(Command::Composition(composition));
     }
     pub(super) fn stop(&self) {
         self.interrupt();
@@ -279,7 +302,10 @@ async fn load(
                 | Some(Command::Pointer { .. })
                 | Some(Command::PointerMove { .. })
                 | Some(Command::Wheel { .. })
-                | Some(Command::Scroll { .. }) => {}
+                | Some(Command::Scroll { .. })
+                | Some(Command::Key { .. })
+                | Some(Command::Text(_))
+                | Some(Command::Composition(_)) => {}
                 Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
                 Some(Command::Stop) => return LoadResult::Stopped,
                 Some(Command::Close) | None => return LoadResult::Closed,
@@ -358,6 +384,45 @@ async fn run(
                 if let Some(document) = page.as_mut() {
                     let (x, y) = document.browser.scroll_offset();
                     document.browser.scroll_to(x, y + dy);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::Key { key, code, modifiers, pressed } => {
+                if let Some(document) = page.as_mut() {
+                    let modifiers = celeris::Modifiers {
+                        alt: modifiers.alt,
+                        ctrl: modifiers.ctrl,
+                        meta: modifiers.meta,
+                        shift: modifiers.shift,
+                    };
+                    let prevented = if pressed {
+                        document.browser.key_down(&key, &code, modifiers).prevented
+                    } else {
+                        document.browser.key_up(&key, &code, modifiers).prevented
+                    };
+                    // Keys the page did not use scroll it, as the window's arrow keys do.
+                    if pressed && !prevented {
+                        let height = viewport.1 as f32;
+                        key_scroll(&mut document.browser, &key, height);
+                    }
+                    let generation = document.generation;
+                    page_requests(context, tab, generation, &mut document.browser);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::Text(text) => {
+                if let Some(document) = page.as_mut() {
+                    document.browser.text_input(&text);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::Composition(composition) => {
+                if let Some(document) = page.as_mut() {
+                    match composition {
+                        Composition::Start => document.browser.ime_start(),
+                        Composition::Update(text) => document.browser.ime_update(&text),
+                        Composition::End(text) => document.browser.ime_end(&text),
+                    }
                 }
                 reflow(context, tab, &mut page, viewport);
             }
@@ -487,6 +552,24 @@ async fn run(
             }
         }
     }
+}
+
+/// Pixels an arrow key scrolls the page by.
+const KEY_SCROLL_STEP: f32 = 48.0;
+
+/// Scrolls the document for a navigation key the page did not use.
+fn key_scroll(browser: &mut Browser, key: &str, page_height: f32) {
+    let (x, y) = browser.scroll_offset();
+    let dy = match key {
+        "ArrowUp" => -KEY_SCROLL_STEP,
+        "ArrowDown" => KEY_SCROLL_STEP,
+        "PageUp" => -page_height * 0.9,
+        "PageDown" => page_height * 0.9,
+        "Home" => f32::MIN,
+        "End" => f32::MAX,
+        _ => return,
+    };
+    browser.scroll_to(x, y + dy);
 }
 
 /// Largest image file decoded.

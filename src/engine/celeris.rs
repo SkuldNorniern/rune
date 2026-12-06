@@ -473,6 +473,27 @@ impl Engine for CelerisEngine {
                     view.scroll(dy);
                 }
             }
+            EngineCommand::PageKey {
+                tab,
+                key,
+                code,
+                modifiers,
+                pressed,
+            } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.key(key, code, modifiers, pressed);
+                }
+            }
+            EngineCommand::PageText { tab, text } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.text(text);
+                }
+            }
+            EngineCommand::PageComposition { tab, composition } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.composition(composition);
+                }
+            }
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
                 self.profiles.remove(&tab);
