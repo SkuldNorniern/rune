@@ -267,6 +267,17 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell)?;
+    // A focused page field places the input method's candidate window beside it.
+    #[cfg(feature = "celeris")]
+    if shell.page_focus
+        && !shell.editing
+        && shell.rename.is_none()
+        && let Some(tab) = shell.selected()
+        && let Some([x, y, w, h]) = shell.surfaces.as_ref().and_then(|s| s.caret(tab))
+    {
+        let scroll = shell.scroll_of(tab);
+        shell.ime_area = Some(Rect::new(l.page.x + x, l.page.y + y - scroll, w, h));
+    }
     loading_bar(ctx, l.page, &snapshot, shell)?;
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui)?;
