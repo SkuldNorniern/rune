@@ -369,6 +369,25 @@ impl Shell {
         Some((self.mouse.0 - self.page.x, self.mouse.1 - self.page.y + self.scroll_of(tab)))
     }
 
+    /// The window cursor for the pointer: the page's CSS cursor where the
+    /// page shows one, a hand over links, otherwise the arrow.
+    fn cursor_under_pointer(&self) -> aurea::CursorIcon {
+        if !self.page.contains(self.mouse) {
+            return aurea::CursorIcon::Default;
+        }
+        #[cfg(feature = "celeris")]
+        if let Some(css) = self.selected().and_then(|tab| self.surfaces.as_ref()?.cursor(tab)) {
+            if css != "auto" {
+                return cursor_icon(&css);
+            }
+        }
+        if self.link_under_pointer().is_some() {
+            aurea::CursorIcon::Pointer
+        } else {
+            aurea::CursorIcon::Default
+        }
+    }
+
     /// Reports the pointer's place over the page, so the engine can update
     /// hover state. Leaving the page reports a point off the page once.
     fn send_pointer_move(&mut self) {
@@ -460,11 +479,7 @@ impl Shell {
             WindowEvent::MouseMove { x, y, .. } => {
                 let before = self.hits.at(self.mouse);
                 self.mouse = (*x as f32, *y as f32);
-                self.cursor = if self.link_under_pointer().is_some() {
-                    aurea::CursorIcon::Pointer
-                } else {
-                    aurea::CursorIcon::Default
-                };
+                self.cursor = self.cursor_under_pointer();
                 self.send_pointer_move();
                 before != self.hits.at(self.mouse)
             }
@@ -890,6 +905,25 @@ impl Shell {
 }
 
 /// The shortcut key for an Aurea key code, if it is one.
+/// The window cursor for a CSS cursor value. Cursors Aurea has no shape for
+/// fall back to the arrow.
+fn cursor_icon(css: &str) -> aurea::CursorIcon {
+    use aurea::CursorIcon as I;
+    match css {
+        "pointer" => I::Pointer,
+        "text" | "vertical-text" => I::Text,
+        "crosshair" => I::Crosshair,
+        "move" | "all-scroll" => I::Move,
+        "ew-resize" | "col-resize" | "e-resize" | "w-resize" => I::ResizeHorizontal,
+        "ns-resize" | "row-resize" | "n-resize" | "s-resize" => I::ResizeVertical,
+        "nwse-resize" | "nw-resize" | "se-resize" => I::ResizeNwSe,
+        "nesw-resize" | "ne-resize" | "sw-resize" => I::ResizeNeSw,
+        "not-allowed" | "no-drop" => I::NotAllowed,
+        "wait" | "progress" => I::Wait,
+        _ => I::Default,
+    }
+}
+
 /// Text fields take typed text in the page; the other controls are clicked.
 fn is_text_control(kind: &celeris::rendering::ControlKind) -> bool {
     use celeris::rendering::ControlKind;

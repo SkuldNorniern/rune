@@ -362,6 +362,8 @@ async fn run(
                 // The element under the pointer comes from the frame on screen.
                 let under = context.surfaces.frame(tab).and_then(|frame| frame.node_at((x, y)));
                 document.browser.pointer_move(x, y);
+                let cursor = document.browser.cursor_at(x, y);
+                context.surfaces.lock().cursors.insert(tab, cursor);
                 let generation = document.generation;
                 page_requests(context, tab, generation, &mut document.browser);
                 // Only a change of element can change `:hover`; other moves repaint nothing.

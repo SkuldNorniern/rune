@@ -37,6 +37,8 @@ struct SurfaceState {
     images: HashMap<TabId, Arc<PageImages>>,
     /// Each page's vertical scroll offset, published with its frame.
     scrolls: HashMap<TabId, f32>,
+    /// The CSS cursor under the pointer, per tab.
+    cursors: HashMap<TabId, String>,
 }
 
 /// A page's decoded images, by source as written in the page.
@@ -192,6 +194,11 @@ impl Surfaces {
     /// The vertical scroll offset of `tab`'s document, in page pixels, as of its latest frame.
     pub fn scroll(&self, tab: TabId) -> Option<f32> {
         self.lock().scrolls.get(&tab).copied()
+    }
+
+    /// The CSS cursor (such as "pointer", or "auto") under the pointer on `tab`'s page.
+    pub fn cursor(&self, tab: TabId) -> Option<String> {
+        self.lock().cursors.get(&tab).cloned()
     }
 }
 
@@ -505,6 +512,7 @@ impl Engine for CelerisEngine {
                 state.hidden.remove(&tab);
                 state.images.remove(&tab);
                 state.scrolls.remove(&tab);
+                state.cursors.remove(&tab);
                 drop(state);
                 self.views.remove(&tab);
             }
