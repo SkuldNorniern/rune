@@ -109,9 +109,10 @@ impl App {
 
     /// The saved layout and a writer for it; a private window gets neither.
     /// The first time, the layout saved by older builds in the default
-    /// profile's folder is brought over.
+    /// profile's folder is brought over. With `RUNE_NO_RESTORE=1` the saved
+    /// layout is neither loaded nor overwritten by this run.
     fn storage(kind: WindowKind) -> (Session, Option<SessionWriter>) {
-        if kind != WindowKind::Normal {
+        if kind != WindowKind::Normal || std::env::var("RUNE_NO_RESTORE").is_ok_and(|v| v == "1") {
             return (Session::default(), None);
         }
         let db = crate::paths::session_db();
