@@ -533,3 +533,27 @@ fn live_wikipedia_favicon_arrives() {
     assert!(icon.width > 0 && icon.height > 0);
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+fn text_size(engine: &CelerisEngine) -> Option<f32> {
+    engine.surfaces().frame(TAB)?.items().iter().find_map(|item| match item {
+        celeris::rendering::DisplayItem::Text { style, content, .. } if content == "hello" => Some(style.size),
+        _ => None,
+    })
+}
+
+#[test]
+fn zoom_scales_the_page_and_is_kept_per_tab() {
+    let (url, server) = serve("<html><body style='margin:0'><p style='font-size:20px'>hello</p></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let before = text_size(&engine).expect("the text is in the frame");
+    engine.handle(EngineCommand::PageZoom { tab: TAB, factor: 2.0 });
+    wait(|| text_size(&engine).is_some_and(|size| (size - before * 2.0).abs() < 0.01));
+    assert_eq!(engine.surfaces().zoom(TAB), 2.0);
+    engine.handle(EngineCommand::PageZoom { tab: TAB, factor: 99.0 });
+    assert_eq!(engine.surfaces().zoom(TAB), 5.0);
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}

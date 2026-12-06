@@ -38,6 +38,8 @@ struct SurfaceState {
     images: HashMap<TabId, Arc<PageImages>>,
     /// Each page's vertical scroll offset, published with its frame.
     scrolls: HashMap<TabId, f32>,
+    /// Each page's zoom factor; pages without one are at 1.
+    zooms: HashMap<TabId, f32>,
     /// The CSS cursor under the pointer, per tab.
     cursors: HashMap<TabId, String>,
     /// The focused element's box in page coordinates, per tab, while one has focus.
@@ -196,6 +198,11 @@ impl Surfaces {
     /// The decoded images of `tab`'s page.
     pub fn images(&self, tab: TabId) -> Option<Arc<PageImages>> {
         self.lock().images.get(&tab).cloned()
+    }
+
+    /// The zoom factor of `tab`'s page; 1 when it was never changed.
+    pub fn zoom(&self, tab: TabId) -> f32 {
+        self.lock().zooms.get(&tab).copied().unwrap_or(1.0)
     }
 
     /// The vertical scroll offset of `tab`'s document, in page pixels, as of its latest frame.
@@ -487,6 +494,13 @@ impl Engine for CelerisEngine {
                     view.pointer_move(x, y);
                 }
             }
+            EngineCommand::PageZoom { tab, factor } => {
+                let factor = if factor.is_finite() { factor.clamp(0.25, 5.0) } else { 1.0 };
+                self.surfaces.lock().zooms.insert(tab, factor);
+                if let Some(view) = self.views.get(&tab) {
+                    view.zoom(factor);
+                }
+            }
             EngineCommand::PageWheel { tab, x, y, dy } => {
                 if let Some(view) = self.views.get(&tab) {
                     view.wheel(x, y, dy);
@@ -529,6 +543,7 @@ impl Engine for CelerisEngine {
                 state.hidden.remove(&tab);
                 state.images.remove(&tab);
                 state.scrolls.remove(&tab);
+                state.zooms.remove(&tab);
                 state.cursors.remove(&tab);
                 state.carets.remove(&tab);
                 drop(state);

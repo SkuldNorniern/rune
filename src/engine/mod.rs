@@ -103,6 +103,11 @@ pub enum EngineCommand {
         y: f32,
         dy: f32,
     },
+    /// Sets the page's zoom factor (1 is normal size). The engine clamps it.
+    PageZoom {
+        tab: TabId,
+        factor: f32,
+    },
     /// Scrolls the document by `dy` pixels, kept within the page (keyboard).
     PageScroll {
         tab: TabId,

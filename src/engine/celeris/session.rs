@@ -22,6 +22,8 @@ enum Command {
     Resize((u32, u32)),
     /// Lay the current document out again, for a tab coming back on screen.
     Redraw,
+    /// The page's zoom factor changed.
+    Zoom(f32),
     /// The primary button went down over the current document.
     PointerDown {
         x: f32,
@@ -117,6 +119,9 @@ impl View {
 
     pub(super) fn control(&self, node: usize, action: crate::engine::ControlAction) {
         let _ = self.tx.send(Command::Control { node, action });
+    }
+    pub(super) fn zoom(&self, factor: f32) {
+        let _ = self.tx.send(Command::Zoom(factor));
     }
     pub(super) fn pointer_down(&self, x: f32, y: f32) {
         let _ = self.tx.send(Command::PointerDown { x, y });
@@ -329,6 +334,7 @@ async fn load(
                 | Some(Command::PointerMove { .. })
                 | Some(Command::Wheel { .. })
                 | Some(Command::Scroll { .. })
+                | Some(Command::Zoom(_))
                 | Some(Command::Key { .. })
                 | Some(Command::Text(_))
                 | Some(Command::Composition(_)) => {}
@@ -412,6 +418,12 @@ async fn run(
                         reflow(context, tab, &mut page, viewport);
                     }
                 }
+            }
+            Command::Zoom(factor) => {
+                if let Some(document) = page.as_mut() {
+                    document.browser.set_zoom(factor);
+                }
+                reflow(context, tab, &mut page, viewport);
             }
             Command::Scroll { dy } => {
                 if let Some(document) = page.as_mut() {
@@ -503,6 +515,7 @@ async fn run(
                     }
                 };
                 let initial_viewport = viewport;
+                browser.set_zoom(context.surfaces.zoom(tab));
                 browser.set_viewport_size(viewport.0, viewport.1);
                 browser.set_text_measure(context.measure.clone());
                 browser.set_interrupt_flag(Some(interrupt.clone()));
