@@ -1,5 +1,6 @@
 //! A page owner that remains alive between navigation and resize commands.
 
+use super::icon;
 use super::{LOAD_STACK, LoadContext};
 use crate::{
     browser::TabId,
@@ -193,18 +194,31 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
     context.surfaces.lock().wanted.get(&tab) == Some(&generation)
 }
 
-/// Hands the page's navigation and history requests to the window.
-fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &mut Browser) {
+/// Hands the page's navigation and history requests to the window, then
+/// fetches its icon and hands that over too.
+async fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &mut Browser) {
+    let mut icons = Vec::new();
     for request in browser.take_page_requests() {
         let event = match request {
             celeris::PageRequest::Navigate { url, replace } => EngineEvent::PageNavigation { tab, generation, url, replace },
             celeris::PageRequest::UrlChanged { url, replace } => EngineEvent::PageUrlChanged { tab, generation, url, replace },
             celeris::PageRequest::Traverse { delta } => EngineEvent::HistoryStep { tab, generation, delta },
             celeris::PageRequest::OpenTab { url, background } => EngineEvent::OpenTabRequested { tab, url, background },
-            // The page's icon is not fetched yet: celeris exposes no fetch to the window.
-            celeris::PageRequest::Favicon { .. } => continue,
+            celeris::PageRequest::Favicon { url } => {
+                icons.push(url);
+                continue;
+            }
         };
         context.sink.send(event);
+    }
+    for url in icons {
+        // Fetched here on the worker; a failed or undecodable icon leaves the tab's as it was.
+        let Ok((bytes, _)) = browser.fetch_bytes(&url).await else { continue };
+        let Some(icon) = icon::decode(&bytes) else { continue };
+        if context.surfaces.lock().committed.get(&tab) != Some(&generation) {
+            return;
+        }
+        context.sink.send(EngineEvent::FaviconChanged { tab, generation, icon });
     }
 }
 
@@ -357,7 +371,7 @@ async fn run(
                         crate::engine::ControlAction::Submit => browser.submit(node),
                     };
                     let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
+                    page_requests(context, tab, generation, &mut document.browser).await;
                 }
                 reflow(context, tab, &mut page, viewport);
             }
@@ -370,7 +384,7 @@ async fn run(
                 if let Some(document) = page.as_mut() {
                     document.browser.pointer_up(x, y);
                     let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
+                    page_requests(context, tab, generation, &mut document.browser).await;
                 }
                 reflow(context, tab, &mut page, viewport);
             }
@@ -382,7 +396,7 @@ async fn run(
                 let cursor = document.browser.cursor_at(x, y);
                 context.surfaces.lock().cursors.insert(tab, cursor);
                 let generation = document.generation;
-                page_requests(context, tab, generation, &mut document.browser);
+                page_requests(context, tab, generation, &mut document.browser).await;
                 // Only a change of element can change `:hover`; other moves repaint nothing.
                 if under != document.hovered {
                     document.hovered = under;
@@ -393,7 +407,7 @@ async fn run(
                 if let Some(document) = page.as_mut() {
                     let scrolled = document.browser.wheel(x, y, 0.0, dy).scrolled;
                     let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
+                    page_requests(context, tab, generation, &mut document.browser).await;
                     if scrolled {
                         reflow(context, tab, &mut page, viewport);
                     }
@@ -425,7 +439,7 @@ async fn run(
                         key_scroll(&mut document.browser, &key, height);
                     }
                     let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
+                    page_requests(context, tab, generation, &mut document.browser).await;
                 }
                 reflow(context, tab, &mut page, viewport);
             }
@@ -563,7 +577,7 @@ async fn run(
                             .send(EngineEvent::NavigationFinished { tab, generation });
                         // After the commit, so an address the page set wins.
                         if let Some(document) = page.as_mut() {
-                            page_requests(context, tab, generation, &mut document.browser);
+                            page_requests(context, tab, generation, &mut document.browser).await;
                         }
                         pending = load_images(context, tab, &mut page, &mut viewport, &mut rx).await;
                     }

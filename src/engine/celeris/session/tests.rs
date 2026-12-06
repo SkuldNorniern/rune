@@ -509,3 +509,27 @@ fn a_click_on_a_target_blank_link_asks_for_a_new_tab() {
     assert!(!background);
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+/// Needs the network: Wikipedia's own icon. Run with `--ignored`.
+#[test]
+#[ignore]
+fn live_wikipedia_favicon_arrives() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (mut engine, events) = rig();
+    resize(&mut engine, 800);
+    navigate(&mut engine, 1, "https://en.wikipedia.org/wiki/Main_Page".into());
+    let mut icon = None;
+    let end = Instant::now() + Duration::from_secs(30);
+    while icon.is_none() && Instant::now() < end {
+        while let Some(event) = events.try_recv() {
+            if let EngineEvent::FaviconChanged { icon: found, .. } = event {
+                icon = Some(found);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let icon = icon.expect("wikipedia's icon arrives");
+    eprintln!("live icon {}x{}", icon.width, icon.height);
+    assert!(icon.width > 0 && icon.height > 0);
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
