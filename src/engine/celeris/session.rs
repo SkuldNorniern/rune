@@ -200,7 +200,7 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
 }
 
 /// Longest wait for a page's icon before the page moves on without it.
-const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// Hands the page's navigation and history requests to the window, then
 /// fetches its icon and hands that over too.
