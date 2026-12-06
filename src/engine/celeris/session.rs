@@ -259,7 +259,7 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
     if state.committed.get(&tab) != Some(&page.generation) {
         return;
     }
-    let shown = state.publish(tab, frame, page.browser.scroll_offset().1);
+    let shown = state.publish(tab, frame, page.browser.scroll_offset().1, page.browser.caret_rect());
     drop(state);
     if shown {
         context.sink.send(EngineEvent::FrameReady { tab });
@@ -374,7 +374,7 @@ async fn run(
             }
             Command::Wheel { x, y, dy } => {
                 if let Some(document) = page.as_mut() {
-                    let scrolled = document.browser.wheel(x, y, 0.0, dy);
+                    let scrolled = document.browser.wheel(x, y, 0.0, dy).scrolled;
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
                     if scrolled {
@@ -519,7 +519,7 @@ async fn run(
                         if state.wanted.get(&tab) != Some(&generation) {
                             continue;
                         }
-                        state.publish(tab, frame, browser.scroll_offset().1);
+                        state.publish(tab, frame, browser.scroll_offset().1, browser.caret_rect());
                         state.committed.insert(tab, generation);
                         drop(state);
                         let title = browser.title().map(str::to_string);
@@ -614,7 +614,7 @@ async fn load_images(
         return None;
     }
     state.images.insert(tab, Arc::new(images));
-    let shown = state.publish(tab, frame, document.browser.scroll_offset().1);
+    let shown = state.publish(tab, frame, document.browser.scroll_offset().1, document.browser.caret_rect());
     drop(state);
     if shown {
         context.sink.send(EngineEvent::FrameReady { tab });

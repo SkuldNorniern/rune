@@ -39,6 +39,8 @@ struct SurfaceState {
     scrolls: HashMap<TabId, f32>,
     /// The CSS cursor under the pointer, per tab.
     cursors: HashMap<TabId, String>,
+    /// The focused element's box in page coordinates, per tab, while one has focus.
+    carets: HashMap<TabId, [f32; 4]>,
 }
 
 /// A page's decoded images, by source as written in the page.
@@ -165,13 +167,17 @@ fn mask_markup(svg: &str) -> String {
 impl SurfaceState {
     /// Keeps `frame` as `tab`'s picture unless the tab is hidden. Returns
     /// whether it was kept.
-    fn publish(&mut self, tab: TabId, frame: DisplayList, scroll: f32) -> bool {
+    fn publish(&mut self, tab: TabId, frame: DisplayList, scroll: f32, caret: Option<[f32; 4]>) -> bool {
         if self.hidden.contains(&tab) {
             self.frames.remove(&tab);
             return false;
         }
         self.frames.insert(tab, Arc::new(frame));
         self.scrolls.insert(tab, scroll);
+        match caret {
+            Some(rect) => self.carets.insert(tab, rect),
+            None => self.carets.remove(&tab),
+        };
         true
     }
 }
@@ -194,6 +200,11 @@ impl Surfaces {
     /// The vertical scroll offset of `tab`'s document, in page pixels, as of its latest frame.
     pub fn scroll(&self, tab: TabId) -> Option<f32> {
         self.lock().scrolls.get(&tab).copied()
+    }
+
+    /// The focused element's box `[x, y, width, height]` in page coordinates on `tab`'s page, if any.
+    pub fn caret(&self, tab: TabId) -> Option<[f32; 4]> {
+        self.lock().carets.get(&tab).copied()
     }
 
     /// The CSS cursor (such as "pointer", or "auto") under the pointer on `tab`'s page.
@@ -513,6 +524,7 @@ impl Engine for CelerisEngine {
                 state.images.remove(&tab);
                 state.scrolls.remove(&tab);
                 state.cursors.remove(&tab);
+                state.carets.remove(&tab);
                 drop(state);
                 self.views.remove(&tab);
             }
