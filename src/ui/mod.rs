@@ -571,6 +571,9 @@ impl Shell {
                     Some(MenuAction::Download(id, action)) => {
                         self.download_action(id, action);
                     }
+                    Some(MenuAction::Copy(text)) => {
+                        let _ = aurea::set_clipboard_text(&text);
+                    }
                     None => {}
                 }
                 Some(true)
@@ -585,6 +588,41 @@ impl Shell {
             }
             _ => None,
         }
+    }
+
+    /// The menu for a right click on the page: link actions on a link,
+    /// navigation and zoom elsewhere.
+    fn open_page_menu(&mut self) -> bool {
+        let Some(tab) = self.selected() else { return false };
+        let snapshot = self.controller.snapshot();
+        let can_back = snapshot.selected_tab().is_some_and(|t| t.can_go_back);
+        let can_forward = snapshot.selected_tab().is_some_and(|t| t.can_go_forward);
+        let mut items = Vec::new();
+        if let Some(url) = self.link_under_pointer() {
+            items.push((
+                self.lang.text(Text::MenuOpenLinkNewTab).to_string(),
+                MenuAction::Command(Command::OpenTab { input: Some(url.clone()) }),
+            ));
+            items.push((
+                self.lang.text(Text::MenuOpenLinkBackground).to_string(),
+                MenuAction::Command(Command::OpenBackgroundTab { url: url.clone() }),
+            ));
+            items.push((self.lang.text(Text::MenuCopyLink).to_string(), MenuAction::Copy(url)));
+        } else {
+            if can_back {
+                items.push((self.lang.text(Text::MenuBack).to_string(), MenuAction::Command(Command::Back(tab))));
+            }
+            if can_forward {
+                items.push((self.lang.text(Text::MenuForward).to_string(), MenuAction::Command(Command::Forward(tab))));
+            }
+            items.push((self.lang.text(Text::MenuReload).to_string(), MenuAction::Command(Command::Reload(tab))));
+            items.push((
+                self.lang.text(Text::MenuResetZoom).to_string(),
+                MenuAction::Command(Command::PageZoom { factor: 1.0 }),
+            ));
+        }
+        self.menu = menu::Menu::anchored(self.mouse, items);
+        self.menu.is_some()
     }
 
     fn open_tab_menu(&mut self, tab: TabId) -> bool {
@@ -757,6 +795,9 @@ impl Shell {
                 self.command(Command::PagePointerDown { x, y }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
+            (MouseButton::Right, None) if self.page.contains(self.mouse) && tab.is_some() => {
+                self.open_page_menu()
+            }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
                 self.focus_omnibox();
                 true
@@ -1378,11 +1419,12 @@ mod pointer_tests {
         assert!(zoomed);
     }
     #[test]
-    fn right_click_on_the_page_neither_navigates_nor_reaches_the_engine() {
+    fn right_click_on_the_page_opens_the_page_menu_without_navigating() {
         let (mut shell, log) = shell();
         let before = shell.controller.snapshot().tabs.len();
         let redraw = shell.click(MouseButton::Right, aurea::Modifiers::default());
-        assert!(!redraw);
+        assert!(redraw);
+        assert!(shell.menu.is_some());
         assert!(!shell.page_focus);
         assert!(log.take().is_empty());
         assert_eq!(shell.controller.snapshot().tabs.len(), before);

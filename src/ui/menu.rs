@@ -25,6 +25,8 @@ pub enum MenuAction {
     /// Open a field to rename something.
     Rename(super::RenameTarget),
     Download(u64, DownloadAction),
+    /// Put text on the clipboard.
+    Copy(String),
 }
 
 /// What to do with a listed download.
@@ -38,18 +40,30 @@ pub enum DownloadAction {
 pub struct Menu {
     at: (f32, f32),
     items: Vec<(String, MenuAction)>,
+    /// Opened over the page: placed at the pointer instead of in the sidebar.
+    anchored: bool,
 }
 
 impl Menu {
     /// `None` when there is nothing to offer.
     pub fn new(at: (f32, f32), items: Vec<(String, MenuAction)>) -> Option<Self> {
-        (!items.is_empty()).then_some(Self { at, items })
+        (!items.is_empty()).then_some(Self { at, items, anchored: false })
+    }
+
+    /// A menu that opens at the pointer, for the page.
+    pub fn anchored(at: (f32, f32), items: Vec<(String, MenuAction)>) -> Option<Self> {
+        (!items.is_empty()).then_some(Self { at, items, anchored: true })
     }
 
     pub fn area(&self, size: (f32, f32)) -> Area {
         let h = self.items.len() as f32 * ITEM + 2.0 * PAD;
         let y = self.at.1.min(size.1 - h - 4.0).max(4.0);
-        Area::new(8.0, y, WIDTH, h)
+        let x = if self.anchored {
+            self.at.0.min(size.0 - WIDTH - 4.0).max(4.0)
+        } else {
+            8.0
+        };
+        Area::new(x, y, WIDTH, h)
     }
 
     fn item(&self, size: (f32, f32), index: usize) -> Area {
