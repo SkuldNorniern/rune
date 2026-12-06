@@ -937,14 +937,18 @@ fn is_browser_shortcut(key: KeyCode, modifiers: &aurea::Modifiers) -> bool {
 }
 
 /// The DOM key and code of an Aurea key, and whether it types a character
-/// (whose text then also comes as a text event). `None` for keys the page
-/// does not get: shifted symbols reach the page as text only.
+/// (whose text then also comes as a text event). Shift picks the US-layout
+/// character of a symbol key. `None` for keys the page does not get.
 fn page_key(key: KeyCode, shift: bool) -> Option<(String, String, bool)> {
     let letter = |c: char| {
         let shown = if shift { c.to_ascii_uppercase() } else { c };
         Some((shown.to_string(), format!("Key{}", c.to_ascii_uppercase()), true))
     };
-    let symbol = |plain: &str, code: &str| (!shift).then(|| (plain.to_string(), code.to_string(), true));
+    // A printable key with its US-layout character, shifted or not, and its base code.
+    let symbol = |plain: &str, shifted: &str, code: &str| {
+        let shown = if shift { shifted } else { plain };
+        Some((shown.to_string(), code.to_string(), true))
+    };
     let named = |name: &str| Some((name.to_string(), name.to_string(), false));
     match key {
         KeyCode::A => letter('a'),
@@ -973,28 +977,28 @@ fn page_key(key: KeyCode, shift: bool) -> Option<(String, String, bool)> {
         KeyCode::X => letter('x'),
         KeyCode::Y => letter('y'),
         KeyCode::Z => letter('z'),
-        KeyCode::Key0 => symbol("0", "Digit0"),
-        KeyCode::Key1 => symbol("1", "Digit1"),
-        KeyCode::Key2 => symbol("2", "Digit2"),
-        KeyCode::Key3 => symbol("3", "Digit3"),
-        KeyCode::Key4 => symbol("4", "Digit4"),
-        KeyCode::Key5 => symbol("5", "Digit5"),
-        KeyCode::Key6 => symbol("6", "Digit6"),
-        KeyCode::Key7 => symbol("7", "Digit7"),
-        KeyCode::Key8 => symbol("8", "Digit8"),
-        KeyCode::Key9 => symbol("9", "Digit9"),
+        KeyCode::Key0 => symbol("0", ")", "Digit0"),
+        KeyCode::Key1 => symbol("1", "!", "Digit1"),
+        KeyCode::Key2 => symbol("2", "@", "Digit2"),
+        KeyCode::Key3 => symbol("3", "#", "Digit3"),
+        KeyCode::Key4 => symbol("4", "$", "Digit4"),
+        KeyCode::Key5 => symbol("5", "%", "Digit5"),
+        KeyCode::Key6 => symbol("6", "^", "Digit6"),
+        KeyCode::Key7 => symbol("7", "&", "Digit7"),
+        KeyCode::Key8 => symbol("8", "*", "Digit8"),
+        KeyCode::Key9 => symbol("9", "(", "Digit9"),
         KeyCode::Space => Some((" ".to_string(), "Space".to_string(), true)),
-        KeyCode::Minus => symbol("-", "Minus"),
-        KeyCode::Equals => symbol("=", "Equal"),
-        KeyCode::LeftBracket => symbol("[", "BracketLeft"),
-        KeyCode::RightBracket => symbol("]", "BracketRight"),
-        KeyCode::Backslash => symbol("\\", "Backslash"),
-        KeyCode::Semicolon => symbol(";", "Semicolon"),
-        KeyCode::Apostrophe => symbol("'", "Quote"),
-        KeyCode::Grave => symbol("`", "Backquote"),
-        KeyCode::Comma => symbol(",", "Comma"),
-        KeyCode::Period => symbol(".", "Period"),
-        KeyCode::Slash => symbol("/", "Slash"),
+        KeyCode::Minus => symbol("-", "_", "Minus"),
+        KeyCode::Equals => symbol("=", "+", "Equal"),
+        KeyCode::LeftBracket => symbol("[", "{", "BracketLeft"),
+        KeyCode::RightBracket => symbol("]", "}", "BracketRight"),
+        KeyCode::Backslash => symbol("\\", "|", "Backslash"),
+        KeyCode::Semicolon => symbol(";", ":", "Semicolon"),
+        KeyCode::Apostrophe => symbol("'", "\"", "Quote"),
+        KeyCode::Grave => symbol("`", "~", "Backquote"),
+        KeyCode::Comma => symbol(",", "<", "Comma"),
+        KeyCode::Period => symbol(".", ">", "Period"),
+        KeyCode::Slash => symbol("/", "?", "Slash"),
         KeyCode::Enter => named("Enter"),
         KeyCode::Escape => named("Escape"),
         KeyCode::Tab => named("Tab"),
@@ -1137,11 +1141,11 @@ mod page_key_tests {
     }
 
     #[test]
-    fn shifted_symbols_fall_through_to_the_text_event() {
-        // Shift+1 types "!" on a US layout, which the key does not name, so the
-        // page gets it as text rather than as a key with a wrong value.
-        assert_eq!(page_key(KeyCode::Key1, true), None);
-        assert_eq!(page_key(KeyCode::Minus, true), None);
+    fn shifted_symbols_are_keys_with_their_shifted_character() {
+        // The page gets the character Shift makes, with the key's base code.
+        assert_eq!(mapped(KeyCode::Key1, true), ("!".into(), "Digit1".into(), true));
+        assert_eq!(mapped(KeyCode::Minus, true), ("_".into(), "Minus".into(), true));
+        assert_eq!(mapped(KeyCode::Slash, true), ("?".into(), "Slash".into(), true));
         assert_eq!(mapped(KeyCode::Minus, false), ("-".into(), "Minus".into(), true));
         assert_eq!(mapped(KeyCode::Slash, false), ("/".into(), "Slash".into(), true));
     }
