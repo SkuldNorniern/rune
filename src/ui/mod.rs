@@ -1094,3 +1094,70 @@ pub fn run(factory: EngineFactory, open: Option<String>) -> AureaResult<()> {
     let first = app.open_window(WindowKind::Normal, open)?;
     first.run()
 }
+
+#[cfg(test)]
+mod page_key_tests {
+    use super::*;
+
+    fn mapped(key: KeyCode, shift: bool) -> (String, String, bool) {
+        page_key(key, shift).expect("the key is mapped")
+    }
+
+    #[test]
+    fn named_keys_use_their_dom_names() {
+        assert_eq!(mapped(KeyCode::Enter, false), ("Enter".into(), "Enter".into(), false));
+        assert_eq!(mapped(KeyCode::Tab, false), ("Tab".into(), "Tab".into(), false));
+        assert_eq!(mapped(KeyCode::Backspace, false), ("Backspace".into(), "Backspace".into(), false));
+        assert_eq!(mapped(KeyCode::Delete, false), ("Delete".into(), "Delete".into(), false));
+        assert_eq!(mapped(KeyCode::Escape, false), ("Escape".into(), "Escape".into(), false));
+        assert_eq!(mapped(KeyCode::F5, false), ("F5".into(), "F5".into(), false));
+    }
+
+    #[test]
+    fn arrows_are_arrow_keys() {
+        assert_eq!(mapped(KeyCode::Up, false), ("ArrowUp".into(), "ArrowUp".into(), false));
+        assert_eq!(mapped(KeyCode::Down, false), ("ArrowDown".into(), "ArrowDown".into(), false));
+        assert_eq!(mapped(KeyCode::Left, false), ("ArrowLeft".into(), "ArrowLeft".into(), false));
+        assert_eq!(mapped(KeyCode::Right, false), ("ArrowRight".into(), "ArrowRight".into(), false));
+        assert_eq!(mapped(KeyCode::PageDown, false).0, "PageDown");
+    }
+
+    #[test]
+    fn letters_follow_shift_and_keep_their_code() {
+        assert_eq!(mapped(KeyCode::A, false), ("a".into(), "KeyA".into(), true));
+        assert_eq!(mapped(KeyCode::A, true), ("A".into(), "KeyA".into(), true));
+        assert_eq!(mapped(KeyCode::Z, false).0, "z");
+    }
+
+    #[test]
+    fn digits_and_space_are_printable() {
+        assert_eq!(mapped(KeyCode::Key7, false), ("7".into(), "Digit7".into(), true));
+        assert_eq!(mapped(KeyCode::Space, false), (" ".into(), "Space".into(), true));
+        assert_eq!(mapped(KeyCode::Space, true), (" ".into(), "Space".into(), true));
+    }
+
+    #[test]
+    fn shifted_symbols_fall_through_to_the_text_event() {
+        // Shift+1 types "!" on a US layout, which the key does not name, so the
+        // page gets it as text rather than as a key with a wrong value.
+        assert_eq!(page_key(KeyCode::Key1, true), None);
+        assert_eq!(page_key(KeyCode::Minus, true), None);
+        assert_eq!(mapped(KeyCode::Minus, false), ("-".into(), "Minus".into(), true));
+        assert_eq!(mapped(KeyCode::Slash, false), ("/".into(), "Slash".into(), true));
+    }
+
+    #[test]
+    fn unmapped_keys_fall_through() {
+        assert_eq!(page_key(KeyCode::Unknown(999), false), None);
+    }
+
+    #[test]
+    fn browser_shortcuts_are_not_page_keys() {
+        // Ctrl and Command both count as the shortcut modifier, depending on the platform.
+        let ctrl = aurea::Modifiers { ctrl: true, meta: true, ..Default::default() };
+        assert!(is_browser_shortcut(KeyCode::L, &ctrl));
+        assert!(is_browser_shortcut(KeyCode::T, &ctrl));
+        assert!(!is_browser_shortcut(KeyCode::A, &ctrl));
+        assert!(!is_browser_shortcut(KeyCode::L, &aurea::Modifiers::default()));
+    }
+}
