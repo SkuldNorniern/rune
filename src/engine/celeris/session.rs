@@ -199,6 +199,9 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
     context.surfaces.lock().wanted.get(&tab) == Some(&generation)
 }
 
+/// Longest wait for a page's icon before the page moves on without it.
+const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Hands the page's navigation and history requests to the window, then
 /// fetches its icon and hands that over too.
 async fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &mut Browser) {
@@ -218,7 +221,9 @@ async fn page_requests(context: &LoadContext, tab: TabId, generation: u64, brows
     }
     for url in icons {
         // Fetched here on the worker; a failed or undecodable icon leaves the tab's as it was.
-        let Ok((bytes, _)) = browser.fetch_bytes(&url).await else { continue };
+        // A slow or silent icon host must not hold the page's commands for long.
+        let fetched = tokio::time::timeout(ICON_TIMEOUT, browser.fetch_bytes(&url)).await;
+        let Ok(Ok((bytes, _))) = fetched else { continue };
         let Some(icon) = icon::decode(&bytes) else { continue };
         if context.surfaces.lock().committed.get(&tab) != Some(&generation) {
             return;
