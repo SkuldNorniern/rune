@@ -293,8 +293,30 @@ fn with_vector(
 
 #[cfg(test)]
 mod tests {
-    #[tokio::test(flavor = "multi_thread")]
-    async fn clicking_an_anchor_finds_its_link_for_block_and_inline_boxes() {
+    use crate::engine::celeris::LOAD_STACK;
+
+    /// Runs an async test body on a thread and runtime with engine-sized stacks, so
+    /// script and layout do not overflow the default 2 MB test stack.
+    fn on_engine_stack<Fut: std::future::Future<Output = ()>>(body: impl FnOnce() -> Fut + Send + 'static) {
+        let thread = std::thread::Builder::new()
+            .stack_size(LOAD_STACK)
+            .spawn(move || {
+                tokio::runtime::Builder::new_multi_thread()
+                    .thread_stack_size(LOAD_STACK)
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(body())
+            })
+            .unwrap();
+        if let Err(panic) = thread.join() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    #[test]
+    fn clicking_an_anchor_finds_its_link_for_block_and_inline_boxes() {
+        on_engine_stack(|| async move {
         for html in [
             "<html><body><p>see <a href='/next'>go now</a> please</p></body></html>",
             "<html><body><a href='/next' style='display:block;width:200px;height:40px'>go</a></body></html>",
@@ -315,13 +337,15 @@ mod tests {
             }).unwrap_or_else(|| panic!("no link in {html}"));
             assert_eq!(super::link_at(&frame, (x + w / 2.0, y + h / 2.0)), Some(href.as_str()), "{html}");
         }
+        });
     }
 
     /// Project-specific capture hook; the shared runner converts and reviews
     /// artifacts. A passing capture is not a site compatibility assertion.
-    #[tokio::test(flavor = "multi_thread")]
+    #[test]
     #[ignore = "Requires an explicit live URL and artifact directory"]
-    async fn capture_live_page_for_audit() {
+    fn capture_live_page_for_audit() {
+        on_engine_stack(|| async move {
         use std::io::Write;
         use aurea::render::{CpuRasterizer, Renderer};
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -410,14 +434,16 @@ mod tests {
             std::fs::write(output.join("follow-content.txt"),content).unwrap();
             std::fs::write(output.join("follow.txt"),format!("url={target}\ntitle={}\nitems={}\n",browser.title().unwrap_or(""),next.items().len())).unwrap();
         }
+        });
     }
 
     use super::*;
     use aurea::render::{CpuRasterizer, Renderer};
     use std::sync::Arc;
 
-    #[tokio::test]
-    async fn styled_page_raster_stays_clipped_when_scrolled_and_reflowed() {
+    #[test]
+    fn styled_page_raster_stays_clipped_when_scrolled_and_reflowed() {
+        on_engine_stack(|| async move {
         let mut browser = celeris::Browser::new(celeris::BrowserConfig {
             headless: true,
             debug: false,
@@ -475,5 +501,6 @@ mod tests {
                 "large CSS text must reach the native painter"
             );
         }
+        });
     }
 }

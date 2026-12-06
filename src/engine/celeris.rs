@@ -18,7 +18,8 @@ mod session;
 const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
 /// Page scripts parse and run recursively; minified code nests deeply.
 /// Reserved address space, not memory used up front.
-const LOAD_STACK: usize = 64 * 1024 * 1024;
+/// Stack for threads that run engine code (page workers, runtime workers, tests).
+pub(crate) const LOAD_STACK: usize = 64 * 1024 * 1024;
 
 /// Painted output per tab, shared with the UI.
 #[derive(Clone, Default)]
@@ -337,6 +338,7 @@ impl CelerisEngine {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("celeris-io")
+            .thread_stack_size(LOAD_STACK)
             .enable_all()
             .build()?;
         Ok(Self {
