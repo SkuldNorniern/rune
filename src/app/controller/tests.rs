@@ -235,6 +235,27 @@ fn new_tabs_open_next_to_the_selected_one() {
 }
 
 #[test]
+fn background_tabs_wait_until_selected() {
+    let (mut c, log) = controller();
+    let first = selected(&c);
+    go(&mut c, "a.com");
+    c.dispatch(Command::SelectTab(first));
+    log.take();
+    assert!(c.dispatch(Command::OpenBackgroundTab {
+        url: "https://b.com/".into(),
+    }));
+    assert_eq!(selected(&c), first);
+    assert_eq!(creates(&log.take()), 0);
+    let order = c.snapshot().tabs;
+    assert_eq!(order.len(), 2);
+    assert_eq!(order[1].url, "https://b.com/");
+    let background = order[1].id;
+    c.dispatch(Command::SelectTab(background));
+    assert_eq!(selected(&c), background);
+    assert_eq!(creates(&log.take()), 1);
+}
+
+#[test]
 fn pages_can_open_web_tabs_but_nothing_else() {
     let (mut c, _log) = controller();
     let opener = selected(&c);

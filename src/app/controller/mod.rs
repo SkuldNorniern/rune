@@ -14,6 +14,10 @@ pub enum Command {
     OpenTab {
         input: Option<String>,
     },
+    /// A link opened in a new tab that stays in the background; it loads when selected.
+    OpenBackgroundTab {
+        url: String,
+    },
     CloseTab(TabId),
     SelectTab(TabId),
     /// Omnibox input: a URL, a host name or search terms.
@@ -396,6 +400,10 @@ impl AppController {
                 self.open_tab(url);
                 true
             }
+            Command::OpenBackgroundTab { url } => {
+                self.open_background_tab(url);
+                true
+            }
             Command::CloseTab(tab) => self.close_tab(tab),
             Command::SelectTab(tab) => self.select(tab),
             Command::Navigate { tab, input } => {
@@ -648,8 +656,8 @@ impl AppController {
     }
 
     /// Opens a tab in the current workspace, after the selected one.
-    fn open_tab(&mut self, url: Option<String>) {
-        let id = self.next_tab_id();
+    /// The position right after the selected tab, or at the end of the workspace.
+    fn tab_insert_index(&self) -> usize {
         let after = self
             .selected
             .and_then(|s| self.tabs.iter().position(|t| t.id() == s))
@@ -658,12 +666,25 @@ impl AppController {
                     .iter()
                     .rposition(|t| t.workspace() == self.current)
             });
-        let index = after.map_or(self.tabs.len(), |i| i + 1);
+        after.map_or(self.tabs.len(), |i| i + 1)
+    }
+
+    fn open_tab(&mut self, url: Option<String>) {
+        let id = self.next_tab_id();
+        let index = self.tab_insert_index();
         self.tabs.insert(index, Tab::new(id, self.current));
         self.select(id);
         if let Some(url) = url {
             self.navigate(id, &url, true);
         }
+    }
+
+    /// Adds a tab after the selected one without selecting it. It stays
+    /// unloaded until the user selects it.
+    fn open_background_tab(&mut self, url: String) {
+        let id = self.next_tab_id();
+        let index = self.tab_insert_index();
+        self.tabs.insert(index, Tab::restored(id, self.current, &url, "", false));
     }
 
     /// Takes a tab out of the tab list, closing its view. Selection and an
