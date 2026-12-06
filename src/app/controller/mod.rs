@@ -80,6 +80,22 @@ pub enum Command {
         x: f32,
         y: f32,
     },
+    /// The pointer moved over the selected page, in page content coordinates.
+    /// Off the page, `x` and `y` are negative.
+    PagePointerMove {
+        x: f32,
+        y: f32,
+    },
+    /// A wheel turn of `dy` pixels over the selected page at (x, y).
+    PageWheel {
+        x: f32,
+        y: f32,
+        dy: f32,
+    },
+    /// Keyboard scrolling of the selected page by `dy` pixels.
+    PageScroll {
+        dy: f32,
+    },
 }
 
 /// Where the page area is, in logical pixels relative to the window.
@@ -433,6 +449,33 @@ impl AppController {
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
                     self.engine.handle(EngineCommand::PagePointer { tab, x, y });
+                }
+                false
+            }
+            Command::PagePointerMove { x, y } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PagePointerMove { tab, x, y });
+                }
+                false
+            }
+            Command::PageWheel { x, y, dy } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PageWheel { tab, x, y, dy });
+                }
+                false
+            }
+            Command::PageScroll { dy } => {
+                if let Some(tab) = self
+                    .selected
+                    .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
+                {
+                    self.engine.handle(EngineCommand::PageScroll { tab, dy });
                 }
                 false
             }

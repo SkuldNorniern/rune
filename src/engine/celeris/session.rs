@@ -23,6 +23,21 @@ enum Command {
         x: f32,
         y: f32,
     },
+    /// The pointer moved over the document, at (x, y) in page content coordinates.
+    PointerMove {
+        x: f32,
+        y: f32,
+    },
+    /// A wheel turn of `dy` pixels over the document at (x, y).
+    Wheel {
+        x: f32,
+        y: f32,
+        dy: f32,
+    },
+    /// Keyboard scrolling of the document by `dy` pixels.
+    Scroll {
+        dy: f32,
+    },
     Control {
         node: usize,
         action: crate::engine::ControlAction,
@@ -86,6 +101,15 @@ impl View {
     pub(super) fn pointer(&self, x: f32, y: f32) {
         let _ = self.tx.send(Command::Pointer { x, y });
     }
+    pub(super) fn pointer_move(&self, x: f32, y: f32) {
+        let _ = self.tx.send(Command::PointerMove { x, y });
+    }
+    pub(super) fn wheel(&self, x: f32, y: f32, dy: f32) {
+        let _ = self.tx.send(Command::Wheel { x, y, dy });
+    }
+    pub(super) fn scroll(&self, dy: f32) {
+        let _ = self.tx.send(Command::Scroll { dy });
+    }
     pub(super) fn stop(&self) {
         self.interrupt();
         let _ = self.tx.send(Command::Stop);
@@ -123,6 +147,8 @@ impl Drop for Live {
 struct Document {
     browser: Browser,
     generation: u64,
+    /// The element the pointer was last reported over, to repaint only on a change.
+    hovered: Option<usize>,
 }
 
 enum LoadResult {
@@ -210,7 +236,7 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
     if state.committed.get(&tab) != Some(&page.generation) {
         return;
     }
-    let shown = state.publish(tab, frame);
+    let shown = state.publish(tab, frame, page.browser.scroll_offset().1);
     drop(state);
     if shown {
         context.sink.send(EngineEvent::FrameReady { tab });
@@ -249,7 +275,11 @@ async fn load(
                 Some(Command::Resize(size)) => { *viewport = size; reflow(context, tab, page, size); },
                 Some(Command::Redraw) => reflow(context, tab, page, *viewport),
                 // The document those controls belong to is being replaced.
-                Some(Command::Control { .. }) | Some(Command::Pointer { .. }) => {}
+                Some(Command::Control { .. })
+                | Some(Command::Pointer { .. })
+                | Some(Command::PointerMove { .. })
+                | Some(Command::Wheel { .. })
+                | Some(Command::Scroll { .. }) => {}
                 Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
                 Some(Command::Stop) => return LoadResult::Stopped,
                 Some(Command::Close) | None => return LoadResult::Closed,
@@ -298,6 +328,36 @@ async fn run(
                     document.browser.click(x, y).await;
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::PointerMove { x, y } => {
+                let Some(document) = page.as_mut() else { continue };
+                // The element under the pointer comes from the frame on screen.
+                let under = context.surfaces.frame(tab).and_then(|frame| frame.node_at((x, y)));
+                document.browser.pointer_move(x, y);
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+                // Only a change of element can change `:hover`; other moves repaint nothing.
+                if under != document.hovered {
+                    document.hovered = under;
+                    reflow(context, tab, &mut page, viewport);
+                }
+            }
+            Command::Wheel { x, y, dy } => {
+                if let Some(document) = page.as_mut() {
+                    let scrolled = document.browser.wheel(x, y, 0.0, dy);
+                    let generation = document.generation;
+                    page_requests(context, tab, generation, &mut document.browser);
+                    if scrolled {
+                        reflow(context, tab, &mut page, viewport);
+                    }
+                }
+            }
+            Command::Scroll { dy } => {
+                if let Some(document) = page.as_mut() {
+                    let (x, y) = document.browser.scroll_offset();
+                    document.browser.scroll_to(x, y + dy);
                 }
                 reflow(context, tab, &mut page, viewport);
             }
@@ -392,13 +452,14 @@ async fn run(
                         if state.wanted.get(&tab) != Some(&generation) {
                             continue;
                         }
-                        state.publish(tab, frame);
+                        state.publish(tab, frame, browser.scroll_offset().1);
                         state.committed.insert(tab, generation);
                         drop(state);
                         let title = browser.title().map(str::to_string);
                         page = Some(Document {
                             browser,
                             generation,
+                            hovered: None,
                         });
                         context.sink.send(EngineEvent::NavigationCommitted {
                             tab,
@@ -468,7 +529,7 @@ async fn load_images(
         return None;
     }
     state.images.insert(tab, Arc::new(images));
-    let shown = state.publish(tab, frame);
+    let shown = state.publish(tab, frame, document.browser.scroll_offset().1);
     drop(state);
     if shown {
         context.sink.send(EngineEvent::FrameReady { tab });

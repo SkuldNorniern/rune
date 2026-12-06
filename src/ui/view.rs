@@ -750,7 +750,11 @@ fn page_field(
         shell.page_field = None;
         return Ok(None);
     }
-    let scroll = shell.scroll.get(&field.tab).copied().unwrap_or(0.0);
+    // The page's scroll as the engine reports it; the field is borrowed, so read the surfaces directly.
+    #[cfg(feature = "celeris")]
+    let scroll = shell.surfaces.as_ref().and_then(|s| s.scroll(field.tab)).unwrap_or(0.0);
+    #[cfg(not(feature = "celeris"))]
+    let scroll = 0.0;
     let area = field.control.area;
     let at = Area::new(page.x + area.x, page.y + area.y - scroll, area.w.max(24.0), area.h.max(ui.size + 8.0));
     if at.bottom() < page.y || at.y > page.bottom() {

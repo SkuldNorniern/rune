@@ -35,6 +35,8 @@ struct SurfaceState {
     hidden: std::collections::HashSet<TabId>,
     /// Each page's decoded images.
     images: HashMap<TabId, Arc<PageImages>>,
+    /// Each page's vertical scroll offset, published with its frame.
+    scrolls: HashMap<TabId, f32>,
 }
 
 /// A page's decoded images, by source as written in the page.
@@ -161,12 +163,13 @@ fn mask_markup(svg: &str) -> String {
 impl SurfaceState {
     /// Keeps `frame` as `tab`'s picture unless the tab is hidden. Returns
     /// whether it was kept.
-    fn publish(&mut self, tab: TabId, frame: DisplayList) -> bool {
+    fn publish(&mut self, tab: TabId, frame: DisplayList, scroll: f32) -> bool {
         if self.hidden.contains(&tab) {
             self.frames.remove(&tab);
             return false;
         }
         self.frames.insert(tab, Arc::new(frame));
+        self.scrolls.insert(tab, scroll);
         true
     }
 }
@@ -184,6 +187,11 @@ impl Surfaces {
     /// The decoded images of `tab`'s page.
     pub fn images(&self, tab: TabId) -> Option<Arc<PageImages>> {
         self.lock().images.get(&tab).cloned()
+    }
+
+    /// The vertical scroll offset of `tab`'s document, in page pixels, as of its latest frame.
+    pub fn scroll(&self, tab: TabId) -> Option<f32> {
+        self.lock().scrolls.get(&tab).copied()
     }
 }
 
@@ -450,6 +458,21 @@ impl Engine for CelerisEngine {
                     view.pointer(x, y);
                 }
             }
+            EngineCommand::PagePointerMove { tab, x, y } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.pointer_move(x, y);
+                }
+            }
+            EngineCommand::PageWheel { tab, x, y, dy } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.wheel(x, y, dy);
+                }
+            }
+            EngineCommand::PageScroll { tab, dy } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.scroll(dy);
+                }
+            }
             EngineCommand::CloseView { tab } => {
                 self.viewports.remove(&tab);
                 self.profiles.remove(&tab);
@@ -460,6 +483,7 @@ impl Engine for CelerisEngine {
                 state.committed.remove(&tab);
                 state.hidden.remove(&tab);
                 state.images.remove(&tab);
+                state.scrolls.remove(&tab);
                 drop(state);
                 self.views.remove(&tab);
             }

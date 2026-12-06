@@ -80,6 +80,27 @@ pub enum EngineCommand {
         x: f32,
         y: f32,
     },
+    /// The pointer moved over the page, at (x, y) in page content coordinates.
+    /// The engine updates `:hover` and runs the page's mouse-move listeners.
+    PagePointerMove {
+        tab: TabId,
+        x: f32,
+        y: f32,
+    },
+    /// A wheel turn of `dy` pixels (positive is down) over the page at (x, y).
+    /// The engine runs the page's wheel listeners and, unless one prevents
+    /// it, scrolls the document; the new offset comes with the frame.
+    PageWheel {
+        tab: TabId,
+        x: f32,
+        y: f32,
+        dy: f32,
+    },
+    /// Scrolls the document by `dy` pixels, kept within the page (keyboard).
+    PageScroll {
+        tab: TabId,
+        dy: f32,
+    },
 }
 
 /// What the user did to a form control.

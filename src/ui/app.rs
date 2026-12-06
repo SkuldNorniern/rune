@@ -199,7 +199,7 @@ impl App {
             mouse: (0.0, 0.0),
             size: (WIDTH as f32, HEIGHT as f32),
             page: Area::default(),
-            scroll: HashMap::new(),
+            page_hover: false,
             viewport_sent: None,
             writer,
             saved_revision: None,

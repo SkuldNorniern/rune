@@ -95,7 +95,8 @@ pub struct Shell {
     mouse: (f32, f32),
     size: (f32, f32),
     page: Area,
-    scroll: HashMap<TabId, f32>,
+    /// Whether the pointer was last reported over the page.
+    page_hover: bool,
     viewport_sent: Option<Viewport>,
     writer: Option<SessionWriter>,
     saved_revision: Option<u64>,
@@ -264,7 +265,7 @@ impl Shell {
             let snapshot = self.controller.snapshot();
             let tab = snapshot.selected_tab()?;
             let frame = self.surfaces.as_ref()?.frame(tab.id)?;
-            let scroll = self.scroll.get(&tab.id).copied().unwrap_or(0.0);
+            let scroll = self.scroll_of(tab.id);
             let point = (
                 self.mouse.0 - self.page.x,
                 self.mouse.1 - self.page.y + scroll,
@@ -286,7 +287,7 @@ impl Shell {
             let snapshot = self.controller.snapshot();
             let tab = snapshot.selected_tab()?;
             let frame = self.surfaces.as_ref()?.frame(tab.id)?;
-            let scroll = self.scroll.get(&tab.id).copied().unwrap_or(0.0);
+            let scroll = self.scroll_of(tab.id);
             let point = (self.mouse.0 - self.page.x, self.mouse.1 - self.page.y + scroll);
             page::control_at(&frame, point).map(|control| (tab.id, control))
         }
@@ -352,12 +353,33 @@ impl Shell {
         }
     }
 
-    fn content_height(&self, _tab: TabId) -> f32 {
+    /// The selected page's vertical scroll offset, as the engine reports it.
+    fn scroll_of(&self, tab: TabId) -> f32 {
         #[cfg(feature = "celeris")]
-        if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
-            return page::content_height(&frame);
+        if let Some(scroll) = self.surfaces.as_ref().and_then(|s| s.scroll(tab)) {
+            return scroll;
         }
+        let _ = tab;
         0.0
+    }
+
+    /// The pointer in page content coordinates (the scroll offset included), if a tab is selected.
+    fn page_point(&self) -> Option<(f32, f32)> {
+        let tab = self.selected()?;
+        Some((self.mouse.0 - self.page.x, self.mouse.1 - self.page.y + self.scroll_of(tab)))
+    }
+
+    /// Reports the pointer's place over the page, so the engine can update
+    /// hover state. Leaving the page reports a point off the page once.
+    fn send_pointer_move(&mut self) {
+        let inside = self.page.contains(self.mouse);
+        if !inside && !self.page_hover {
+            return;
+        }
+        self.page_hover = inside;
+        let point = if inside { self.page_point() } else { None };
+        let (x, y) = point.unwrap_or((-1.0, -1.0));
+        self.command(Command::PagePointerMove { x, y });
     }
 
     /// Paints the engine's latest frame for `tab`. False if there is none.
@@ -370,7 +392,7 @@ impl Shell {
     ) -> AureaResult<bool> {
         #[cfg(feature = "celeris")]
         if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
-            let scroll = self.scroll.get(&_tab).copied().unwrap_or(0.0);
+            let scroll = self.scroll_of(_tab);
             let images = self.surfaces.as_ref().and_then(|s| s.images(_tab));
             page::paint(_ctx, _area, &frame, images.as_deref(), scroll, _family)?;
             return Ok(true);
@@ -378,15 +400,14 @@ impl Shell {
         Ok(false)
     }
 
+    /// Scrolls the selected page by `dy` pixels. The engine keeps the offset
+    /// within the page and repaints when it moves.
     fn scroll_by(&mut self, dy: f32) -> bool {
-        let Some(tab) = self.selected() else {
+        if self.selected().is_none() {
             return false;
-        };
-        let max = (self.content_height(tab) - self.page.h).max(0.0);
-        let scroll = self.scroll.entry(tab).or_insert(0.0);
-        let before = *scroll;
-        *scroll = (*scroll + dy).clamp(0.0, max);
-        before != *scroll
+        }
+        self.command(Command::PageScroll { dy });
+        true
     }
 
     fn focus_omnibox(&mut self) {
@@ -406,7 +427,6 @@ impl Shell {
         let input = std::mem::take(&mut self.omnibox).text;
         match self.selected() {
             Some(tab) => {
-                self.scroll.remove(&tab);
                 self.command(Command::Navigate { tab, input })
             }
             None => self.command(Command::OpenTab { input: Some(input) }),
@@ -444,6 +464,7 @@ impl Shell {
                 } else {
                     aurea::CursorIcon::Default
                 };
+                self.send_pointer_move();
                 before != self.hits.at(self.mouse)
             }
             WindowEvent::MouseButton {
@@ -457,7 +478,13 @@ impl Shell {
                 self.click(*button)
             }
             WindowEvent::Scroll(scroll) => {
-                self.page.contains(self.mouse) && self.scroll_by(-scroll.delta_y as f32)
+                // The engine dispatches the wheel and scrolls unless the page prevents it.
+                if self.page.contains(self.mouse)
+                    && let Some((x, y)) = self.page_point()
+                {
+                    self.command(Command::PageWheel { x, y, dy: -scroll.delta_y as f32 });
+                }
+                false
             }
             WindowEvent::KeyInput {
                 key,
@@ -673,9 +700,7 @@ impl Shell {
         match (button, hit) {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The engine hit-tests the page, runs its scripts, and follows links.
-                let scroll = tab.and_then(|t| self.scroll.get(&t).copied()).unwrap_or(0.0);
-                let x = self.mouse.0 - self.page.x;
-                let y = self.mouse.1 - self.page.y + scroll;
+                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointer { x, y }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
@@ -709,7 +734,6 @@ impl Shell {
             }
             (MouseButton::Left, Some(Hit::CloseTab(id)))
             | (MouseButton::Middle, Some(Hit::Tab(id))) => {
-                self.scroll.remove(&id);
                 self.command(Command::CloseTab(id))
             }
             (MouseButton::Left, Some(Hit::Back)) => {
