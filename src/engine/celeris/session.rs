@@ -192,6 +192,8 @@ fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &m
             celeris::PageRequest::Navigate { url, replace } => EngineEvent::PageNavigation { tab, generation, url, replace },
             celeris::PageRequest::UrlChanged { url, replace } => EngineEvent::PageUrlChanged { tab, generation, url, replace },
             celeris::PageRequest::Traverse { delta } => EngineEvent::HistoryStep { tab, generation, delta },
+            // Requests this window does not handle yet.
+            _ => continue,
         };
         context.sink.send(event);
     }
