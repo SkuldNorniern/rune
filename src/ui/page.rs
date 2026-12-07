@@ -328,7 +328,7 @@ mod tests {
                 headless: false, debug: false, enable_javascript: true,
             }).unwrap();
             browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
-            browser.set_viewport_size(1200, 800);
+            browser.set_viewport_size(1280, 800);
             let (frame, _) = browser.load_html(html, "https://example.test/").await.unwrap();
             // The click path's lookup: the pointer at the anchor's centre finds its href.
             let (href, x, y, w, h) = frame.items().iter().find_map(|item| match item {
@@ -360,7 +360,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         browser.set_console_log_sender(tx);
         browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
-        browser.set_viewport_size(1200, 800);
+        browser.set_viewport_size(1280, 800);
         let (mut frame, mut content) = browser.load_url(&url).await.unwrap();
         // Follow navigations the page's scripts ask for (challenges, redirects).
         let mut followed = String::new();
@@ -412,16 +412,30 @@ mod tests {
         std::fs::write(output.join("summary.txt"), format!("url={url}\ntitle={}\nheight={height}\nitems={}\n", browser.title().unwrap_or(""), frame.items().len())).unwrap();
         std::fs::write(output.join("console.txt"), rx.try_iter().map(|(level, message)| format!("{level}: {message}\n")).collect::<String>()).unwrap();
         for (name, scroll) in [("top", 0.0), ("middle", (height * 0.5 - 400.0).max(0.0)), ("bottom", (height - 800.0).max(0.0))] {
-            let mut raster = CpuRasterizer::new(1200, 800);
+            let mut raster = CpuRasterizer::new(1280, 800);
             {
                 let mut ctx = raster.begin_frame().unwrap();
-                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1200.0, 800.0), &frame, Some(&images), scroll, "Segoe UI").unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, 800.0), &frame, Some(&images), scroll, "Segoe UI").unwrap();
             }
             raster.end_frame().unwrap();
-            let mut bytes = b"P6\n1200 800\n255\n".to_vec();
+            let mut bytes = b"P6\n1280 800\n255\n".to_vec();
             for pixel in raster.pixels() { bytes.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]); }
             std::fs::write(output.join(format!("{name}.ppm")), bytes).unwrap();
         }
+        // The whole page as one PNG, through the same painter, offscreen.
+        let page_height = (height.ceil() as u32).clamp(800, 20_000);
+        let mut full = CpuRasterizer::new(1280, page_height);
+        {
+            let mut ctx = full.begin_frame().unwrap();
+            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, page_height as f32), &frame, Some(&images), 0.0, "Segoe UI").unwrap();
+        }
+        full.end_frame().unwrap();
+        let rgba: Vec<u8> = full.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        let png = aurea_image::encode_png(&aurea_image::Image { width: 1280, height: page_height, pixels: rgba }).expect("the page encodes as png");
+        let shots = std::path::PathBuf::from(std::env::var("RUNE_AUDIT_SHOTS").unwrap_or_else(|_| "D:/tmp/shots".into()));
+        std::fs::create_dir_all(&shots).unwrap();
+        let name: String = url.trim_start_matches("https://").trim_start_matches("http://").chars().map(|c| if c.is_ascii_alphanumeric() || "._-()".contains(c) { c } else { '_' }).collect();
+        std::fs::write(shots.join(format!("{name}.png")), png).unwrap();
         if let Ok(wanted) = std::env::var("RUNE_AUDIT_FOLLOW") {
             let (href, point) = frame.items().iter().find_map(|item| match item {
                 DisplayItem::Link {href,x,y,width,height} if href.contains(&wanted) => Some((href.clone(),(*x+width/2.0,*y+height/2.0))),

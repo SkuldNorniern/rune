@@ -15,6 +15,9 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros", "ti
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
+[dev-dependencies]
+aurea-image = { git = "https://github.com/SkuldNorniern/aurea", rev = "3ba59046d3aebf8090708a7a69447acb6d0f9dea" }
+
 [features]
 default = ["celeris"]
 # Celeris engine, drawn into an Aurea canvas.
