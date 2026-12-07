@@ -54,6 +54,22 @@ const CONSOLE_LINES: usize = 500;
 struct SelectPopup {
     tab: TabId,
     typed: String,
+    /// When the letters in `typed` were last typed.
+    typed_at: Option<std::time::Instant>,
+}
+
+/// Type-to-find starts over after this long without a letter.
+const TYPE_TO_FIND_RESET: std::time::Duration = std::time::Duration::from_millis(1000);
+
+impl SelectPopup {
+    /// Adds typed `text` to the find buffer, starting over when the last letter is old.
+    fn push_typed(&mut self, text: &str, now: std::time::Instant) {
+        if self.typed_at.is_some_and(|last| now.duration_since(last) > TYPE_TO_FIND_RESET) {
+            self.typed.clear();
+        }
+        self.typed.push_str(text);
+        self.typed_at = Some(now);
+    }
 }
 
 pub struct Shell {
@@ -258,7 +274,19 @@ impl Shell {
     }
 
     fn command(&mut self, command: Command) -> bool {
-        self.controller.dispatch(command)
+        let before = self.selected();
+        let changed = self.controller.dispatch(command);
+        // A popup belongs to the tab it opened on: switching tabs closes it.
+        if self.selected() != before {
+            self.close_popups();
+        }
+        changed
+    }
+
+    /// Closes the context menu and any `<select>` popup.
+    fn close_popups(&mut self) {
+        self.menu = None;
+        self.select = None;
     }
 
     fn selected(&self) -> Option<TabId> {
@@ -500,6 +528,12 @@ impl Shell {
 
     /// Handles one window event. Returns whether to redraw.
     fn event(&mut self, event: &WindowEvent) -> bool {
+        // Losing the window closes its popups.
+        if matches!(event, WindowEvent::Unfocused | WindowEvent::Minimized) {
+            let open = self.menu.is_some();
+            self.close_popups();
+            return open;
+        }
         if self.menu.is_some()
             && let Some(redraw) = self.menu_event(event)
         {
@@ -606,7 +640,7 @@ impl Shell {
         };
         menu.set_highlight(Some(selected));
         self.menu = Some(menu);
-        self.select = Some(SelectPopup { tab, typed: String::new() });
+        self.select = Some(SelectPopup { tab, typed: String::new(), typed_at: None });
         true
     }
 
@@ -630,7 +664,7 @@ impl Shell {
             }
             WindowEvent::TextInput { text } => {
                 let select = self.select.as_mut()?;
-                select.typed.push_str(text);
+                select.push_typed(text, std::time::Instant::now());
                 let typed = select.typed.to_lowercase();
                 let menu = self.menu.as_mut()?;
                 let found = menu.labels().iter().position(|label| label.to_lowercase().starts_with(&typed));
@@ -1629,6 +1663,32 @@ mod pointer_tests {
         let (x, y) = shell.menu.as_ref().unwrap().item_center(shell.size, 1);
         shell.event(&press_at(x, y));
         assert_eq!(chosen(&log), vec![1]);
+    }
+
+    #[test]
+    fn losing_the_window_closes_the_popup() {
+        let (mut shell, _log, _tab) = with_select(0);
+        shell.event(&WindowEvent::Unfocused);
+        assert!(shell.menu.is_none() && shell.select.is_none());
+    }
+
+    #[test]
+    fn switching_tabs_closes_the_popup() {
+        let (mut shell, _log, _tab) = with_select(0);
+        shell.command(Command::OpenTab { input: None });
+        assert!(shell.menu.is_none() && shell.select.is_none());
+    }
+
+    #[test]
+    fn type_to_find_starts_over_after_a_second_without_typing() {
+        let (mut shell, _log, _tab) = with_select(0);
+        let start = std::time::Instant::now();
+        let select = shell.select.as_mut().unwrap();
+        select.push_typed("b", start);
+        select.push_typed("a", start + std::time::Duration::from_millis(400));
+        assert_eq!(select.typed, "ba");
+        select.push_typed("c", start + std::time::Duration::from_millis(1800));
+        assert_eq!(select.typed, "c");
     }
 
     #[test]
