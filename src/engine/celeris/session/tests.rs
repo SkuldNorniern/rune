@@ -800,11 +800,13 @@ fn a_focused_field_publishes_a_caret_through_typing_and_composition() {
     engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
     let caret = |engine: &CelerisEngine| engine.surfaces().caret(TAB);
     wait(|| caret(&engine).is_some());
+    let start = caret(&engine).unwrap();
     for ch in ["a", "b"] {
         for pressed in [true, false] {
             engine.handle(EngineCommand::PageKey { tab: TAB, key: ch.into(), code: format!("Key{}", ch.to_ascii_uppercase()), modifiers: KeyModifiers::default(), pressed });
         }
     }
+    wait(|| caret(&engine).is_some_and(|c| c[0] > start[0] + 1.0));
     engine.handle(EngineCommand::PageComposition { tab: TAB, composition: Composition::Start });
     engine.handle(EngineCommand::PageComposition { tab: TAB, composition: Composition::Update("한".into()) });
     wait(|| caret(&engine).is_some_and(|c| c[3] > 0.0));
