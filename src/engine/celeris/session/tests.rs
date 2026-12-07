@@ -778,3 +778,35 @@ fn ctrl_v_asks_the_window_to_paste() {
     }
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+#[test]
+fn a_focused_field_publishes_a_caret_through_typing_and_composition() {
+    let (url, server) = serve("<html><body style='margin:0'><input id='f' style='font:20px sans-serif;width:300px;border:0;padding:0' value=''></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let frame = engine.surfaces().frame(TAB).unwrap();
+    let (x, y) = frame
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            celeris::rendering::DisplayItem::Control { x, y, height, .. } => Some((x + 2.0, y + height / 2.0)),
+            _ => None,
+        })
+        .expect("the text field is in the frame");
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0, clicks: 1 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
+    let caret = |engine: &CelerisEngine| engine.surfaces().caret(TAB);
+    wait(|| caret(&engine).is_some());
+    for ch in ["a", "b"] {
+        for pressed in [true, false] {
+            engine.handle(EngineCommand::PageKey { tab: TAB, key: ch.into(), code: format!("Key{}", ch.to_ascii_uppercase()), modifiers: KeyModifiers::default(), pressed });
+        }
+    }
+    engine.handle(EngineCommand::PageComposition { tab: TAB, composition: Composition::Start });
+    engine.handle(EngineCommand::PageComposition { tab: TAB, composition: Composition::Update("한".into()) });
+    wait(|| caret(&engine).is_some_and(|c| c[3] > 0.0));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
