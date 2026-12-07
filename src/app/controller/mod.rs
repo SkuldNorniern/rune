@@ -113,6 +113,8 @@ pub enum Command {
     PageScroll {
         dy: f32,
     },
+    /// Choose option `index` of the selected page's open `<select>` popup.
+    PageSelectChoose { index: usize },
     /// Zoom factor of the selected page.
     PageZoom {
         factor: f32,
@@ -524,6 +526,12 @@ impl AppController {
                 }
                 false
             }
+            Command::PageSelectChoose { index } => {
+                if let Some(tab) = self.selected {
+                    self.engine.handle(EngineCommand::PageSelectChoose { tab, index });
+                }
+                false
+            }
             Command::PageZoom { factor } => {
                 if let Some(tab) = self.selected {
                     self.engine.handle(EngineCommand::PageZoom { tab, factor });
@@ -663,6 +671,7 @@ impl AppController {
             | EngineEvent::MiddlePressed { .. }
             | EngineEvent::PageCopied { .. }
             | EngineEvent::PasteRequested { .. }
+            | EngineEvent::SelectPopup { .. }
             | EngineEvent::Shortcut { .. }
             | EngineEvent::Console { .. }
             | EngineEvent::DownloadStarted { .. }

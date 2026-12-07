@@ -543,6 +543,11 @@ impl Engine for CelerisEngine {
                     view.key(key, code, modifiers, pressed);
                 }
             }
+            EngineCommand::PageSelectChoose { tab, index } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.select_choose(index);
+                }
+            }
             EngineCommand::PageText { tab, text } => {
                 if let Some(view) = self.views.get(&tab) {
                     view.text(text);

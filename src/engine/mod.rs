@@ -135,6 +135,11 @@ pub enum EngineCommand {
         pressed: bool,
     },
     /// Committed text that did not come from a key press, such as a paste.
+    /// Chooses option `index` of the page's open `<select>` popup.
+    PageSelectChoose {
+        tab: TabId,
+        index: usize,
+    },
     PageText {
         tab: TabId,
         text: String,
@@ -241,6 +246,15 @@ pub enum EngineEvent {
     PasteRequested {
         tab: TabId,
     },
+    /// A `<select>` was clicked: the window shows a popup of `options` with `selected` marked,
+    /// anchored at `rect` (page content coordinates). The choice goes back as `PageSelectChoose`.
+    SelectPopup {
+        tab: TabId,
+        generation: u64,
+        options: Vec<String>,
+        selected: usize,
+        rect: [f32; 4],
+    },
     /// A browser shortcut pressed while the page had keyboard focus. The
     /// engine kept it from the page; the window carries it out.
     Shortcut {
@@ -312,6 +326,7 @@ impl EngineEvent {
             | Self::ContextMenu { tab, .. }
             | Self::PageCopied { tab, .. }
             | Self::PasteRequested { tab }
+            | Self::SelectPopup { tab, .. }
             | Self::MiddlePressed { tab, .. }
             | Self::Shortcut { tab, .. }
             | Self::Console { tab, .. }
@@ -334,7 +349,8 @@ impl EngineEvent {
             | Self::FaviconChanged { generation, .. }
             | Self::PageNavigation { generation, .. }
             | Self::PageUrlChanged { generation, .. }
-            | Self::HistoryStep { generation, .. } => Some(*generation),
+            | Self::HistoryStep { generation, .. }
+            | Self::SelectPopup { generation, .. } => Some(*generation),
             Self::ViewCrashed { .. }
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }

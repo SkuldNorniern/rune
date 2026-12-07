@@ -24,6 +24,8 @@ enum Command {
     Redraw,
     /// The page's zoom factor changed.
     Zoom(f32),
+    /// Choose option `index` of the open `<select>` popup.
+    SelectChoose(usize),
     /// A button went down over the current document (0 primary, 1 middle, 2 secondary).
     PointerDown {
         x: f32,
@@ -127,6 +129,9 @@ impl View {
 
     pub(super) fn control(&self, node: usize, action: crate::engine::ControlAction) {
         let _ = self.tx.send(Command::Control { node, action });
+    }
+    pub(super) fn select_choose(&self, index: usize) {
+        let _ = self.tx.send(Command::SelectChoose(index));
     }
     pub(super) fn zoom(&self, factor: f32) {
         let _ = self.tx.send(Command::Zoom(factor));
@@ -240,6 +245,7 @@ fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &m
                 icons.push(url);
                 continue;
             }
+            celeris::PageRequest::SelectPopup { options, selected, rect } => EngineEvent::SelectPopup { tab, generation, options, selected, rect },
         };
         context.sink.send(event);
     }
@@ -369,6 +375,7 @@ async fn load(
                 | Some(Command::Wheel { .. })
                 | Some(Command::Scroll { .. })
                 | Some(Command::Zoom(_))
+                | Some(Command::SelectChoose(_))
                 | Some(Command::Key { .. })
                 | Some(Command::Text(_))
                 | Some(Command::Composition(_)) => {}
@@ -461,6 +468,12 @@ async fn run(
                         reflow(context, tab, &mut page, viewport);
                     }
                 }
+            }
+            Command::SelectChoose(index) => {
+                if let Some(document) = page.as_mut() {
+                    document.browser.select_choose(index);
+                }
+                reflow(context, tab, &mut page, viewport);
             }
             Command::Zoom(factor) => {
                 if let Some(document) = page.as_mut() {
