@@ -622,7 +622,7 @@ impl Shell {
     /// Input while a context menu is open: a click picks or dismisses,
     /// Escape dismisses. `None` lets the event fall through.
     /// Opens the page's `<select>` popup under the select's box (`rect`, page coordinates).
-    fn open_select_popup(&mut self, tab: TabId, options: Vec<String>, selected: usize, rect: [f32; 4]) -> bool {
+    fn open_select_popup(&mut self, tab: TabId, options: Vec<crate::engine::SelectOption>, selected: usize, rect: [f32; 4]) -> bool {
         if self.selected() != Some(tab) {
             return false;
         }
@@ -630,15 +630,29 @@ impl Shell {
         let scale = self.zoom_of(Some(tab));
         let scroll = self.scroll_of(tab);
         let at = (self.page.x + rect[0] * scale, self.page.y + (rect[1] + rect[3] - scroll) * scale);
-        let items = options
-            .into_iter()
-            .enumerate()
-            .map(|(index, label)| (label, MenuAction::SelectOption(index)))
-            .collect();
+        // Option groups get a heading row; disabled options stay listed but cannot be chosen.
+        let mut items = Vec::new();
+        let mut group: Option<String> = None;
+        let mut highlight = None;
+        for (index, option) in options.into_iter().enumerate() {
+            match &option.group {
+                Some(name) if group.as_ref() != Some(name) => {
+                    items.push((name.clone(), MenuAction::SelectGroup));
+                    group = Some(name.clone());
+                }
+                Some(_) => {}
+                None => group = None,
+            }
+            if index == selected && !option.disabled {
+                highlight = Some(items.len());
+            }
+            let action = if option.disabled { MenuAction::SelectDisabled } else { MenuAction::SelectOption(index) };
+            items.push((option.label, action));
+        }
         let Some(mut menu) = menu::Menu::anchored(at, items) else {
             return false;
         };
-        menu.set_highlight(Some(selected));
+        menu.set_highlight(highlight);
         self.menu = Some(menu);
         self.select = Some(SelectPopup { tab, typed: String::new(), typed_at: None });
         true
@@ -667,7 +681,8 @@ impl Shell {
                 select.push_typed(text, std::time::Instant::now());
                 let typed = select.typed.to_lowercase();
                 let menu = self.menu.as_mut()?;
-                let found = menu.labels().iter().position(|label| label.to_lowercase().starts_with(&typed));
+                let found = (0..menu.labels().len())
+                    .find(|&i| !menu.is_inert(i) && menu.labels()[i].to_lowercase().starts_with(&typed));
                 menu.set_highlight(found.or(menu.highlight()));
                 Some(true)
             }
@@ -710,12 +725,21 @@ impl Shell {
                 ..
             } => {
                 self.mouse = (*x as f32, *y as f32);
+                // A heading or a disabled option takes no click, and the popup stays open.
+                if self.select.is_some()
+                    && self.menu.as_ref().and_then(|m| m.pick(self.size, self.mouse)).is_some_and(|a| {
+                        matches!(a, MenuAction::SelectDisabled | MenuAction::SelectGroup)
+                    })
+                {
+                    return Some(true);
+                }
                 let picked = self.menu.take().and_then(|m| m.pick(self.size, self.mouse));
                 self.select = None;
                 match picked {
                     Some(MenuAction::SelectOption(index)) => {
                         self.command(Command::PageSelectChoose { index });
                     }
+                    Some(MenuAction::SelectDisabled | MenuAction::SelectGroup) => {}
                     Some(MenuAction::Command(command)) => {
                         self.command(command);
                     }
@@ -1604,14 +1628,50 @@ mod pointer_tests {
         }
     }
 
+    fn plain(labels: &[&str]) -> Vec<crate::engine::SelectOption> {
+        labels
+            .iter()
+            .map(|label| crate::engine::SelectOption { label: label.to_string(), disabled: false, group: None })
+            .collect()
+    }
+
     /// A shell with a select popup of three options open on its selected tab.
     fn with_select(highlight: usize) -> (Shell, crate::engine::fake::FakeLog, TabId) {
         let (mut shell, log) = shell();
         shell.size = (1280.0, 820.0);
         let tab = shell.selected().expect("a tab is selected");
-        let options = ["apple", "banana", "cherry"].map(String::from).to_vec();
-        assert!(shell.open_select_popup(tab, options, highlight, [0.0, 0.0, 120.0, 24.0]));
+        assert!(shell.open_select_popup(tab, plain(&["apple", "banana", "cherry"]), highlight, [0.0, 0.0, 120.0, 24.0]));
         (shell, log, tab)
+    }
+
+    #[test]
+    fn disabled_options_are_skipped_and_groups_get_a_heading() {
+        let (mut shell, log) = shell();
+        shell.size = (1280.0, 820.0);
+        let tab = shell.selected().expect("a tab is selected");
+        let option = |label: &str, disabled: bool, group: Option<&str>| crate::engine::SelectOption {
+            label: label.into(),
+            disabled,
+            group: group.map(String::from),
+        };
+        let options = vec![
+            option("apple", false, Some("Fruit")),
+            option("banana", true, Some("Fruit")),
+            option("cherry", false, None),
+        ];
+        assert!(shell.open_select_popup(tab, options, 0, [0.0, 0.0, 120.0, 24.0]));
+        let menu = shell.menu.as_ref().unwrap();
+        assert_eq!(menu.labels(), vec!["Fruit", "apple", "banana", "cherry"]);
+        assert!(menu.is_inert(0) && menu.is_inert(2) && !menu.is_inert(1) && !menu.is_inert(3));
+        assert_eq!(menu.highlight(), Some(1));
+        // Down skips the disabled banana.
+        shell.event(&key(KeyCode::Down));
+        assert_eq!(shell.menu.as_ref().unwrap().highlight(), Some(3));
+        // A click on the disabled row changes nothing and keeps the popup open.
+        let (x, y) = shell.menu.as_ref().unwrap().item_center(shell.size, 2);
+        shell.event(&press_at(x, y));
+        assert!(shell.menu.is_some());
+        assert!(chosen(&log).is_empty());
     }
 
     fn chosen(log: &crate::engine::fake::FakeLog) -> Vec<usize> {

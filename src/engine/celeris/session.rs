@@ -245,7 +245,16 @@ fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &m
                 icons.push(url);
                 continue;
             }
-            celeris::PageRequest::SelectPopup { options, selected, rect } => EngineEvent::SelectPopup { tab, generation, options, selected, rect },
+            celeris::PageRequest::SelectPopup { options, selected, rect } => EngineEvent::SelectPopup {
+                tab,
+                generation,
+                options: options
+                    .into_iter()
+                    .map(|o| crate::engine::SelectOption { label: o.label, disabled: o.disabled, group: o.group })
+                    .collect(),
+                selected,
+                rect,
+            },
         };
         context.sink.send(event);
     }

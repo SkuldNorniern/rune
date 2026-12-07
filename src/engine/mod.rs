@@ -182,6 +182,16 @@ pub enum ControlAction {
     Submit,
 }
 
+/// One option of a `<select>` popup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SelectOption {
+    pub label: String,
+    /// Not choosable.
+    pub disabled: bool,
+    /// The label of the `<optgroup>` it is in, if any.
+    pub group: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineEvent {
     NavigationStarted {
@@ -251,7 +261,7 @@ pub enum EngineEvent {
     SelectPopup {
         tab: TabId,
         generation: u64,
-        options: Vec<String>,
+        options: Vec<SelectOption>,
         selected: usize,
         rect: [f32; 4],
     },

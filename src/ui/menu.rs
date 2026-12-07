@@ -29,6 +29,10 @@ pub enum MenuAction {
     Copy(String),
     /// Choose option `index` of the page's open `<select>`.
     SelectOption(usize),
+    /// A `<select>` option that cannot be chosen: shown greyed out.
+    SelectDisabled,
+    /// The label of an `<optgroup>`: a heading row, not an option.
+    SelectGroup,
 }
 
 /// What to do with a listed download.
@@ -96,11 +100,25 @@ impl Menu {
         self.highlight = index.filter(|&i| i < self.items.len());
     }
 
-    /// Moves the highlight by `step` items, stopping at either end.
+    /// Whether item `index` is a heading or a disabled option, which the pointer and keyboard skip.
+    pub fn is_inert(&self, index: usize) -> bool {
+        matches!(self.items.get(index), Some((_, MenuAction::SelectDisabled | MenuAction::SelectGroup)))
+    }
+
+    /// Moves the highlight by `step` choosable items, stopping at either end.
     pub fn move_highlight(&mut self, step: isize) {
-        let last = self.items.len().saturating_sub(1) as isize;
-        let from = self.highlight.map_or(if step > 0 { -1 } else { last + 1 }, |i| i as isize);
-        self.highlight = Some((from + step).clamp(0, last) as usize);
+        let last = self.items.len() as isize - 1;
+        let mut at = self.highlight.map_or(if step > 0 { -1 } else { last + 1 }, |i| i as isize);
+        loop {
+            at += step;
+            if at < 0 || at > last {
+                return;
+            }
+            if !self.is_inert(at as usize) {
+                self.highlight = Some(at as usize);
+                return;
+            }
+        }
     }
 
     /// The centre of item `index` on a window of `size`.
@@ -135,15 +153,20 @@ impl Menu {
         let fade = |c| draw::mix(color::SIDEBAR, c, shown);
         draw::fill(ctx, a, fade(color::FIELD))?;
         draw::outline(ctx, a, 1.0, fade(color::BORDER))?;
-        let hovered = self.item_at(size, mouse).or(self.highlight);
+        let hovered = self.item_at(size, mouse).or(self.highlight).filter(|&i| !self.is_inert(i));
         for (i, (label, _)) in self.items.iter().enumerate() {
             let item = self.item(size, i);
             let item = Area::new(item.x, item.y - (1.0 - shown) * 6.0, item.w, item.h);
             if hovered == Some(i) {
                 draw::fill(ctx, item, fade(color::HOVER))?;
             }
+            let ink = match self.items[i].1 {
+                MenuAction::SelectGroup => color::DIM,
+                MenuAction::SelectDisabled => color::FAINT,
+                _ => color::TEXT,
+            };
             let text = Area::new(item.x + 10.0, item.y, item.w - 20.0, item.h);
-            draw::label(ctx, label, text, font, fade(color::TEXT))?;
+            draw::label(ctx, label, text, font, fade(ink))?;
         }
         Ok(())
     }
