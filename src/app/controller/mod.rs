@@ -84,6 +84,7 @@ pub enum Command {
         x: f32,
         y: f32,
         button: u8,
+        clicks: u32,
     },
     /// A button came up over the selected page; the page's click fires.
     PagePointerUp {
@@ -487,12 +488,12 @@ impl AppController {
                 }
                 false
             }
-            Command::PagePointerDown { x, y, button } => {
+            Command::PagePointerDown { x, y, button, clicks } => {
                 if let Some(tab) = self
                     .selected
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
-                    self.engine.handle(EngineCommand::PagePointerDown { tab, x, y, button });
+                    self.engine.handle(EngineCommand::PagePointerDown { tab, x, y, button, clicks });
                 }
                 false
             }

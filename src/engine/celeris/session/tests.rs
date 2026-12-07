@@ -471,7 +471,7 @@ fn live_duckduckgo_search_box_submits_typed_text() {
 
 /// A press and release on the page at (x, y), as the window sends them.
 fn click_at(engine: &mut CelerisEngine, x: f32, y: f32) {
-    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0 });
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0, clicks: 1 });
     engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
 }
 
@@ -596,7 +596,7 @@ fn a_secondary_click_on_a_link_reports_the_link_for_the_menu() {
     finished(&events, 1);
     server.join().unwrap();
     let (x, y) = link_center(&engine);
-    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 2 });
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 2, clicks: 1 });
     engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 2 });
     engine.handle(EngineCommand::PageContextMenu { tab: TAB, x, y });
     match next_event(&events, |e| matches!(e, EngineEvent::ContextMenu { .. })) {
@@ -636,7 +636,7 @@ fn a_middle_press_on_a_link_reaches_the_window() {
     finished(&events, 1);
     server.join().unwrap();
     let (x, y) = link_center(&engine);
-    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 1 });
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 1, clicks: 1 });
     engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 1 });
     match next_event(&events, |e| matches!(e, EngineEvent::MiddlePressed { .. })) {
         EngineEvent::MiddlePressed { prevented, .. } => assert!(!prevented),

@@ -29,6 +29,7 @@ enum Command {
         x: f32,
         y: f32,
         button: u8,
+        clicks: u32,
     },
     /// A button came up over the current document; the click fires here.
     PointerUp {
@@ -130,8 +131,8 @@ impl View {
     pub(super) fn zoom(&self, factor: f32) {
         let _ = self.tx.send(Command::Zoom(factor));
     }
-    pub(super) fn pointer_down(&self, x: f32, y: f32, button: u8) {
-        let _ = self.tx.send(Command::PointerDown { x, y, button });
+    pub(super) fn pointer_down(&self, x: f32, y: f32, button: u8, clicks: u32) {
+        let _ = self.tx.send(Command::PointerDown { x, y, button, clicks });
     }
     pub(super) fn pointer_up(&self, x: f32, y: f32, button: u8) {
         let _ = self.tx.send(Command::PointerUp { x, y, button });
@@ -401,9 +402,9 @@ async fn run(
                 }
                 reflow(context, tab, &mut page, viewport);
             }
-            Command::PointerDown { x, y, button } => {
+            Command::PointerDown { x, y, button, clicks } => {
                 if let Some(document) = page.as_mut() {
-                    let outcome = document.browser.pointer_down_button(x, y, button);
+                    let outcome = document.browser.pointer_down_clicks(x, y, button, clicks);
                     if button == 1 {
                         context.sink.send(EngineEvent::MiddlePressed { tab, x, y, prevented: outcome.prevented });
                     }

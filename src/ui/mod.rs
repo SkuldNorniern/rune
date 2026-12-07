@@ -507,10 +507,11 @@ impl Shell {
                 x,
                 y,
                 modifiers,
+                click_count,
                 ..
             } => {
                 self.mouse = (*x as f32, *y as f32);
-                self.click(*button, *modifiers)
+                self.click(*button, *modifiers, u32::from(*click_count).max(1))
             }
             WindowEvent::MouseButton {
                 button,
@@ -802,7 +803,7 @@ impl Shell {
         self.command(Command::SwitchWorkspace(snapshot.workspaces[next].id))
     }
 
-    fn click(&mut self, button: MouseButton, modifiers: aurea::Modifiers) -> bool {
+    fn click(&mut self, button: MouseButton, modifiers: aurea::Modifiers, clicks: u32) -> bool {
         if let Some(rename) = &self.rename {
             if view::rename_area(rename.target).contains(self.mouse) {
                 return false;
@@ -840,12 +841,12 @@ impl Shell {
                 self.page_focus = true;
                 self.page_press = Some(0);
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
-                self.command(Command::PagePointerDown { x, y, button: 0 }) || was_editing
+                self.command(Command::PagePointerDown { x, y, button: 0, clicks }) || was_editing
             }
             (MouseButton::Middle, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 self.page_press = Some(1);
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
-                self.command(Command::PagePointerDown { x, y, button: 1 }) || was_editing
+                self.command(Command::PagePointerDown { x, y, button: 1, clicks: 1 }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
             (MouseButton::Right, None) if self.page.contains(self.mouse) && tab.is_some() => {
@@ -853,7 +854,7 @@ impl Shell {
                 self.page_press = Some(2);
                 self.pending_menu_at = Some(self.mouse);
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
-                self.command(Command::PagePointerDown { x, y, button: 2 });
+                self.command(Command::PagePointerDown { x, y, button: 2, clicks: 1 });
                 self.command(Command::PageContextMenu { x, y })
             }
             (MouseButton::Left, Some(Hit::Omnibox)) => {
@@ -1491,7 +1492,7 @@ mod pointer_tests {
     fn right_click_on_the_page_asks_the_page_and_opens_no_menu_yet() {
         let (mut shell, log) = shell();
         let before = shell.controller.snapshot().tabs.len();
-        let redraw = shell.click(MouseButton::Right, aurea::Modifiers::default());
+        let redraw = shell.click(MouseButton::Right, aurea::Modifiers::default(), 1);
         assert!(!redraw);
         assert!(shell.menu.is_none());
         assert!(!shell.page_focus);

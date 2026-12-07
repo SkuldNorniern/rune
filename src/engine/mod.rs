@@ -81,6 +81,8 @@ pub enum EngineCommand {
         x: f32,
         y: f32,
         button: u8,
+        /// Clicks in a row, the last one included: 2 for a double click.
+        clicks: u32,
     },
     /// A button came up over the page at (x, y). The engine fires the click (or
     /// auxclick) on the element the press began on, and follows a link.
