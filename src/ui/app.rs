@@ -190,6 +190,7 @@ impl App {
             editing: true,
             ime_area: None,
             menu: None,
+            select: None,
             requests: Vec::new(),
             console_open: kind == WindowKind::EngineTest,
             cursor: aurea::CursorIcon::Default,

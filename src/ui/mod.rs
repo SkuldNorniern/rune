@@ -50,6 +50,12 @@ const WHEEL_STEP: f32 = 48.0;
 const CONSOLE_LINES: usize = 500;
 
 /// Window state: the controller plus what only the UI cares about.
+/// A `<select>` popup open over the page: the tab it belongs to and the letters typed so far.
+struct SelectPopup {
+    tab: TabId,
+    typed: String,
+}
+
 pub struct Shell {
     controller: AppController,
     events: EventQueue,
@@ -79,6 +85,8 @@ pub struct Shell {
     ime_area: Option<aurea::render::Rect>,
     /// An open context menu.
     menu: Option<menu::Menu>,
+    /// The page's open `<select>` popup, when the menu is one.
+    select: Option<SelectPopup>,
     /// Asks for the application, carried out once the event is handled.
     requests: Vec<Request>,
     /// Whether the console panel under the page is showing.
@@ -134,6 +142,9 @@ impl Shell {
                 EngineEvent::PageCopied { text, .. } => {
                     let _ = aurea::set_clipboard_text(&text);
                     false
+                }
+                EngineEvent::SelectPopup { tab, options, selected, rect, .. } => {
+                    self.open_select_popup(tab, options, selected, rect)
                 }
                 EngineEvent::PasteRequested { .. } => match aurea::clipboard_text().ok().flatten() {
                     Some(text) => self.command(Command::PageText(text)),
@@ -576,7 +587,83 @@ impl Shell {
 
     /// Input while a context menu is open: a click picks or dismisses,
     /// Escape dismisses. `None` lets the event fall through.
+    /// Opens the page's `<select>` popup under the select's box (`rect`, page coordinates).
+    fn open_select_popup(&mut self, tab: TabId, options: Vec<String>, selected: usize, rect: [f32; 4]) -> bool {
+        if self.selected() != Some(tab) {
+            return false;
+        }
+        // The rect is in content coordinates: scrolled, then scaled by the zoom to window pixels.
+        let scale = self.zoom_of(Some(tab));
+        let scroll = self.scroll_of(tab);
+        let at = (self.page.x + rect[0] * scale, self.page.y + (rect[1] + rect[3] - scroll) * scale);
+        let items = options
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| (label, MenuAction::SelectOption(index)))
+            .collect();
+        let Some(mut menu) = menu::Menu::anchored(at, items) else {
+            return false;
+        };
+        menu.set_highlight(Some(selected));
+        self.menu = Some(menu);
+        self.select = Some(SelectPopup { tab, typed: String::new() });
+        true
+    }
+
+    /// Keys and text for an open `<select>` popup: arrows move, Enter chooses, Escape closes, and
+    /// typed letters jump to the first option starting with them.
+    fn select_key(&mut self, event: &WindowEvent) -> Option<bool> {
+        match event {
+            WindowEvent::KeyInput { key: KeyCode::Down, pressed: true, .. } => {
+                self.select.as_mut()?.typed.clear();
+                self.menu.as_mut()?.move_highlight(1);
+                Some(true)
+            }
+            WindowEvent::KeyInput { key: KeyCode::Up, pressed: true, .. } => {
+                self.select.as_mut()?.typed.clear();
+                self.menu.as_mut()?.move_highlight(-1);
+                Some(true)
+            }
+            WindowEvent::KeyInput { key: KeyCode::Enter, pressed: true, .. } => {
+                let index = self.menu.as_ref()?.highlight()?;
+                self.choose_select(index)
+            }
+            WindowEvent::TextInput { text } => {
+                let select = self.select.as_mut()?;
+                select.typed.push_str(text);
+                let typed = select.typed.to_lowercase();
+                let menu = self.menu.as_mut()?;
+                let found = menu.labels().iter().position(|label| label.to_lowercase().starts_with(&typed));
+                menu.set_highlight(found.or(menu.highlight()));
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    /// Chooses option `index` of the open `<select>`, which closes the popup.
+    fn choose_select(&mut self, index: usize) -> Option<bool> {
+        self.menu = None;
+        self.select = None;
+        self.command(Command::PageSelectChoose { index });
+        Some(true)
+    }
+
     fn menu_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        if self.select.is_some() {
+            if let Some(redraw) = self.select_key(event) {
+                return Some(redraw);
+            }
+            if matches!(event, WindowEvent::KeyInput { key: KeyCode::Escape, pressed: true, .. }) {
+                self.select = None;
+            }
+            // A scroll closes the popup and still scrolls the page.
+            if matches!(event, WindowEvent::Scroll(_)) {
+                self.menu = None;
+                self.select = None;
+                return None;
+            }
+        }
         match event {
             WindowEvent::MouseMove { x, y, .. } => {
                 self.mouse = (*x as f32, *y as f32);
@@ -590,7 +677,11 @@ impl Shell {
             } => {
                 self.mouse = (*x as f32, *y as f32);
                 let picked = self.menu.take().and_then(|m| m.pick(self.size, self.mouse));
+                self.select = None;
                 match picked {
+                    Some(MenuAction::SelectOption(index)) => {
+                        self.command(Command::PageSelectChoose { index });
+                    }
                     Some(MenuAction::Command(command)) => {
                         self.command(command);
                     }
@@ -1462,6 +1553,93 @@ mod page_key_tests {
 mod pointer_tests {
     use super::*;
 
+    fn key(key: KeyCode) -> WindowEvent {
+        WindowEvent::KeyInput { key, pressed: true, modifiers: aurea::Modifiers::default() }
+    }
+
+    fn press_at(x: f32, y: f32) -> WindowEvent {
+        WindowEvent::MouseButton {
+            button: MouseButton::Left,
+            pressed: true,
+            modifiers: aurea::Modifiers::default(),
+            x: f64::from(x),
+            y: f64::from(y),
+            click_count: 1,
+            pointer: aurea::PointerKind::Mouse,
+            time: std::time::Duration::ZERO,
+        }
+    }
+
+    /// A shell with a select popup of three options open on its selected tab.
+    fn with_select(highlight: usize) -> (Shell, crate::engine::fake::FakeLog, TabId) {
+        let (mut shell, log) = shell();
+        shell.size = (1280.0, 820.0);
+        let tab = shell.selected().expect("a tab is selected");
+        let options = ["apple", "banana", "cherry"].map(String::from).to_vec();
+        assert!(shell.open_select_popup(tab, options, highlight, [0.0, 0.0, 120.0, 24.0]));
+        (shell, log, tab)
+    }
+
+    fn chosen(log: &crate::engine::fake::FakeLog) -> Vec<usize> {
+        log.take()
+            .into_iter()
+            .filter_map(|c| match c {
+                crate::engine::EngineCommand::PageSelectChoose { index, .. } => Some(index),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_select_popup_lists_its_options_with_the_current_one_highlighted() {
+        let (shell, _log, _tab) = with_select(1);
+        assert_eq!(shell.menu.as_ref().unwrap().labels(), vec!["apple", "banana", "cherry"]);
+        assert_eq!(shell.menu.as_ref().unwrap().highlight(), Some(1));
+    }
+
+    #[test]
+    fn arrows_move_the_highlight_and_enter_chooses_it() {
+        let (mut shell, log, _tab) = with_select(0);
+        shell.event(&key(KeyCode::Down));
+        shell.event(&key(KeyCode::Down));
+        assert_eq!(shell.menu.as_ref().unwrap().highlight(), Some(2));
+        shell.event(&key(KeyCode::Enter));
+        assert!(shell.menu.is_none() && shell.select.is_none());
+        assert_eq!(chosen(&log), vec![2]);
+    }
+
+    #[test]
+    fn typing_jumps_to_the_first_option_starting_with_it() {
+        let (mut shell, _log, _tab) = with_select(0);
+        shell.event(&WindowEvent::TextInput { text: "c".into() });
+        assert_eq!(shell.menu.as_ref().unwrap().highlight(), Some(2));
+    }
+
+    #[test]
+    fn escape_closes_the_popup_without_choosing() {
+        let (mut shell, log, _tab) = with_select(0);
+        shell.event(&key(KeyCode::Escape));
+        assert!(shell.menu.is_none() && shell.select.is_none());
+        assert!(chosen(&log).is_empty());
+    }
+
+    #[test]
+    fn a_click_on_an_option_chooses_it() {
+        let (mut shell, log, _tab) = with_select(0);
+        let (x, y) = shell.menu.as_ref().unwrap().item_center(shell.size, 1);
+        shell.event(&press_at(x, y));
+        assert_eq!(chosen(&log), vec![1]);
+    }
+
+    #[test]
+    fn a_click_outside_closes_the_popup_without_choosing() {
+        let (mut shell, log, _tab) = with_select(0);
+        shell.event(&press_at(1270.0, 815.0));
+        assert!(shell.menu.is_none() && shell.select.is_none());
+        assert!(chosen(&log).is_empty());
+    }
+
+
     #[test]
     fn a_drag_point_outside_the_page_is_clamped_to_its_edge() {
         let page = Area::new(0.0, 80.0, 800.0, 520.0);
@@ -1493,6 +1671,7 @@ mod pointer_tests {
             page_key_text: None,
             ime_area: None,
             menu: None,
+            select: None,
             requests: Vec::new(),
             console_open: false,
             cursor: aurea::CursorIcon::Default,

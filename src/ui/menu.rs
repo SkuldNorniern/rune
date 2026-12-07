@@ -27,6 +27,8 @@ pub enum MenuAction {
     Download(u64, DownloadAction),
     /// Put text on the clipboard.
     Copy(String),
+    /// Choose option `index` of the page's open `<select>`.
+    SelectOption(usize),
 }
 
 /// What to do with a listed download.
@@ -42,17 +44,19 @@ pub struct Menu {
     items: Vec<(String, MenuAction)>,
     /// Opened over the page: placed at the pointer instead of in the sidebar.
     anchored: bool,
+    /// The item the keyboard is on.
+    highlight: Option<usize>,
 }
 
 impl Menu {
     /// `None` when there is nothing to offer.
     pub fn new(at: (f32, f32), items: Vec<(String, MenuAction)>) -> Option<Self> {
-        (!items.is_empty()).then_some(Self { at, items, anchored: false })
+        (!items.is_empty()).then_some(Self { at, items, anchored: false, highlight: None })
     }
 
     /// A menu that opens at the pointer, for the page.
     pub fn anchored(at: (f32, f32), items: Vec<(String, MenuAction)>) -> Option<Self> {
-        (!items.is_empty()).then_some(Self { at, items, anchored: true })
+        (!items.is_empty()).then_some(Self { at, items, anchored: true, highlight: None })
     }
 
     pub fn area(&self, size: (f32, f32)) -> Area {
@@ -80,9 +84,34 @@ impl Menu {
         (0..self.items.len()).find(|&i| self.item(size, i).contains(point))
     }
 
-    #[cfg(test)]
     pub fn labels(&self) -> Vec<&str> {
         self.items.iter().map(|(label, _)| label.as_str()).collect()
+    }
+
+    pub fn highlight(&self) -> Option<usize> {
+        self.highlight
+    }
+
+    pub fn set_highlight(&mut self, index: Option<usize>) {
+        self.highlight = index.filter(|&i| i < self.items.len());
+    }
+
+    /// Moves the highlight by `step` items, stopping at either end.
+    pub fn move_highlight(&mut self, step: isize) {
+        let last = self.items.len().saturating_sub(1) as isize;
+        let from = self.highlight.map_or(if step > 0 { -1 } else { last + 1 }, |i| i as isize);
+        self.highlight = Some((from + step).clamp(0, last) as usize);
+    }
+
+    /// The centre of item `index` on a window of `size`.
+    pub fn item_center(&self, size: (f32, f32), index: usize) -> (f32, f32) {
+        let area = self.item(size, index);
+        (area.x + area.w / 2.0, area.y + area.h / 2.0)
+    }
+
+    /// The action of item `index`.
+    pub fn action(&self, index: usize) -> Option<MenuAction> {
+        self.items.get(index).map(|(_, action)| action.clone())
     }
 
     /// The action of the item at `point`, if any.
@@ -106,7 +135,7 @@ impl Menu {
         let fade = |c| draw::mix(color::SIDEBAR, c, shown);
         draw::fill(ctx, a, fade(color::FIELD))?;
         draw::outline(ctx, a, 1.0, fade(color::BORDER))?;
-        let hovered = self.item_at(size, mouse);
+        let hovered = self.item_at(size, mouse).or(self.highlight);
         for (i, (label, _)) in self.items.iter().enumerate() {
             let item = self.item(size, i);
             let item = Area::new(item.x, item.y - (1.0 - shown) * 6.0, item.w, item.h);
