@@ -295,6 +295,49 @@ fn with_vector(
 mod tests {
     use crate::engine::celeris::LOAD_STACK;
 
+    /// Width of every screenshot, in pixels.
+    const SHOT_WIDTH: u32 = 1280;
+    /// Height of one PNG part of a long page, in pixels.
+    const PART_HEIGHT: u32 = 4000;
+    /// The height of the viewport-only screenshot: what a reader sees first.
+    const VIEWPORT_HEIGHT: u32 = 800;
+
+    /// A PNG of `height` pixels of `frame` from `top` down, drawn through the page painter.
+    fn render_part(frame: &celeris::rendering::DisplayList, images: &crate::engine::celeris::PageImages, top: f32, height: u32) -> Vec<u8> {
+        use aurea::render::{CpuRasterizer, Renderer};
+        let mut raster = CpuRasterizer::new(SHOT_WIDTH, height);
+        {
+            let mut ctx = raster.begin_frame().unwrap();
+            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), frame, Some(images), top, "Segoe UI").unwrap();
+        }
+        raster.end_frame().unwrap();
+        let rgba: Vec<u8> = raster.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
+        aurea_image::encode_png(&aurea_image::Image { width: SHOT_WIDTH, height, pixels: rgba }).expect("the part encodes as png")
+    }
+
+    /// Writes `<stem>.png` for a page that fits in one part, or `<stem>-part-NN.png` parts of
+    /// [`PART_HEIGHT`] pixels for a longer one, plus `<stem>-viewport.png` of the first screen.
+    fn write_shots(dir: &std::path::Path, stem: &str, frame: &celeris::rendering::DisplayList, images: &crate::engine::celeris::PageImages, page_height: f32) {
+        std::fs::create_dir_all(dir).unwrap();
+        let total = (page_height.ceil() as u32).max(VIEWPORT_HEIGHT);
+        if total <= PART_HEIGHT {
+            std::fs::write(dir.join(format!("{stem}.png")), render_part(frame, images, 0.0, total)).unwrap();
+        } else {
+            for part in 0..total.div_ceil(PART_HEIGHT) {
+                let top = part * PART_HEIGHT;
+                let height = (total - top).min(PART_HEIGHT);
+                let png = render_part(frame, images, top as f32, height);
+                std::fs::write(dir.join(format!("{stem}-part-{part:02}.png")), png).unwrap();
+            }
+        }
+        std::fs::write(dir.join(format!("{stem}-viewport.png")), render_part(frame, images, 0.0, VIEWPORT_HEIGHT)).unwrap();
+    }
+
+    /// A file-name stem for `url`: its host and path, with anything awkward as `_`.
+    fn shot_stem(url: &str) -> String {
+        url.trim_start_matches("https://").trim_start_matches("http://").chars().map(|c| if c.is_ascii_alphanumeric() || "._-()".contains(c) { c } else { '_' }).collect()
+    }
+
     /// Runs an async test body on a thread and runtime with engine-sized stacks, so
     /// script and layout do not overflow the default 2 MB test stack.
     fn on_engine_stack<Fut: std::future::Future<Output = ()>>(body: impl FnOnce() -> Fut + Send + 'static) {
@@ -337,6 +380,53 @@ mod tests {
             }).unwrap_or_else(|| panic!("no link in {html}"));
             assert_eq!(super::link_at(&frame, (x + w / 2.0, y + h / 2.0)), Some(href.as_str()), "{html}");
         }
+        });
+    }
+
+    /// Screenshots one URL: `RUNE_SHOT_URL=<url> RUNE_SHOT_OUT=<path.png> cargo test --release -- --ignored shot_url`.
+    /// Writes the page (in parts when long), the first screen as `<stem>-viewport.png`, and the
+    /// page's console output next to them as `<path>.console.txt`.
+    #[test]
+    #[ignore = "Set RUNE_SHOT_URL and RUNE_SHOT_OUT; see docs/rune/README.md"]
+    fn shot_url() {
+        on_engine_stack(|| async move {
+            use std::io::Write;
+            let url = std::env::var("RUNE_SHOT_URL").expect("RUNE_SHOT_URL");
+            let out = std::path::PathBuf::from(std::env::var("RUNE_SHOT_OUT").expect("RUNE_SHOT_OUT"));
+            let _ = rustls::crypto::ring::default_provider().install_default();
+            let mut browser = celeris::Browser::new(celeris::BrowserConfig { headless: false, debug: false, enable_javascript: true }).unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            browser.set_console_log_sender(tx);
+            browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
+            browser.set_viewport_size(1280, 800);
+            browser.set_language(crate::engine::celeris::page_language());
+            let (frame, content) = browser.load_url(&url).await.unwrap();
+            for _ in 0..150 {
+                browser.pump();
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+            let mut images = crate::engine::celeris::PageImages::new();
+            for item in frame.items() {
+                if let DisplayItem::Image { url, data: Some(data), .. } = item
+                    && let Some(decoded) = crate::engine::celeris::PageImage::decode(data, 64 << 20)
+                {
+                    images.insert(url.clone(), decoded);
+                }
+                if let DisplayItem::Mask { url, data: Some(data), .. } = item
+                    && let Some(decoded) = crate::engine::celeris::PageImage::decode_mask(data, 64 << 20)
+                {
+                    images.insert(crate::engine::celeris::mask_key(url), decoded);
+                }
+            }
+            let height = super::content_height(&frame);
+            let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+            let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
+            write_shots(&dir, &stem, &frame, &images, height);
+            let mut console = std::fs::File::create(out.with_extension("console.txt")).unwrap();
+            for (level, message) in rx.try_iter() {
+                writeln!(console, "{level}: {message}").unwrap();
+            }
+            let _ = content;
         });
     }
 
@@ -422,20 +512,9 @@ mod tests {
             for pixel in raster.pixels() { bytes.extend_from_slice(&[(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8]); }
             std::fs::write(output.join(format!("{name}.ppm")), bytes).unwrap();
         }
-        // The whole page as one PNG, through the same painter, offscreen.
-        let page_height = (height.ceil() as u32).clamp(800, 20_000);
-        let mut full = CpuRasterizer::new(1280, page_height);
-        {
-            let mut ctx = full.begin_frame().unwrap();
-            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, page_height as f32), &frame, Some(&images), 0.0, "Segoe UI").unwrap();
-        }
-        full.end_frame().unwrap();
-        let rgba: Vec<u8> = full.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-        let png = aurea_image::encode_png(&aurea_image::Image { width: 1280, height: page_height, pixels: rgba }).expect("the page encodes as png");
+        // The page as PNG parts through the same painter, offscreen, and the first screen on its own.
         let shots = std::path::PathBuf::from(std::env::var("RUNE_AUDIT_SHOTS").unwrap_or_else(|_| "D:/tmp/shots".into()));
-        std::fs::create_dir_all(&shots).unwrap();
-        let name: String = url.trim_start_matches("https://").trim_start_matches("http://").chars().map(|c| if c.is_ascii_alphanumeric() || "._-()".contains(c) { c } else { '_' }).collect();
-        std::fs::write(shots.join(format!("{name}.png")), png).unwrap();
+        write_shots(&shots, &shot_stem(&url), &frame, &images, height);
         if let Ok(wanted) = std::env::var("RUNE_AUDIT_FOLLOW") {
             let (href, point) = frame.items().iter().find_map(|item| match item {
                 DisplayItem::Link {href,x,y,width,height} if href.contains(&wanted) => Some((href.clone(),(*x+width/2.0,*y+height/2.0))),
