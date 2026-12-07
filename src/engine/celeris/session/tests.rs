@@ -838,7 +838,8 @@ fn a_click_on_a_select_asks_for_its_popup_and_a_choice_sets_it() {
     engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
     match next_event(&events, |e| matches!(e, EngineEvent::SelectPopup { .. })) {
         EngineEvent::SelectPopup { options, selected, .. } => {
-            assert_eq!(options, vec!["apple", "banana", "cherry"]);
+            let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+            assert_eq!(labels, vec!["apple", "banana", "cherry"]);
             assert_eq!(selected, 0);
         }
         _ => unreachable!(),
