@@ -810,3 +810,42 @@ fn a_focused_field_publishes_a_caret_through_typing_and_composition() {
     wait(|| caret(&engine).is_some_and(|c| c[3] > 0.0));
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+#[test]
+fn a_click_on_a_select_asks_for_its_popup_and_a_choice_sets_it() {
+    let (url, server) = serve(
+        "<html><body style='margin:0'><select id='s' style='font:20px sans-serif'><option>apple</option><option>banana</option><option>cherry</option></select></body></html>".into(),
+    );
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y) = engine
+        .surfaces()
+        .frame(TAB)
+        .unwrap()
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            celeris::rendering::DisplayItem::Control { x, y, width, height, .. } => Some((x + width / 2.0, y + height / 2.0)),
+            _ => None,
+        })
+        .expect("the select is in the frame");
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0, clicks: 1 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
+    match next_event(&events, |e| matches!(e, EngineEvent::SelectPopup { .. })) {
+        EngineEvent::SelectPopup { options, selected, .. } => {
+            assert_eq!(options, vec!["apple", "banana", "cherry"]);
+            assert_eq!(selected, 0);
+        }
+        _ => unreachable!(),
+    }
+    engine.handle(EngineCommand::PageSelectChoose { tab: TAB, index: 2 });
+    wait(|| {
+        engine.surfaces().frame(TAB).is_some_and(|frame| {
+            frame.items().iter().any(|item| matches!(item, celeris::rendering::DisplayItem::Text { content, .. } if content == "cherry"))
+        })
+    });
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
