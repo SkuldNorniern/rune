@@ -18,6 +18,21 @@ mod session;
 const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
 /// Page scripts parse and run recursively; minified code nests deeply.
 /// Reserved address space, not memory used up front.
+/// The language of the engine's own strings on every page (a BCP 47 tag).
+static PAGE_LANGUAGE: std::sync::RwLock<&'static str> = std::sync::RwLock::new("en-US");
+
+/// Sets the language the engine's own strings use on pages opened from now on.
+pub fn set_page_language(tag: &'static str) {
+    if let Ok(mut language) = PAGE_LANGUAGE.write() {
+        *language = tag;
+    }
+}
+
+/// The language set by [`set_page_language`].
+pub(crate) fn page_language() -> &'static str {
+    PAGE_LANGUAGE.read().map_or("en-US", |language| *language)
+}
+
 /// Stack for threads that run engine code (page workers, runtime workers, tests).
 pub(crate) const LOAD_STACK: usize = 64 * 1024 * 1024;
 

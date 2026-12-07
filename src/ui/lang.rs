@@ -72,6 +72,14 @@ impl Lang {
         }
     }
 
+    /// The BCP 47 tag of this language, for the engine's own strings.
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::En => "en-US",
+            Self::Ko => "ko-KR",
+        }
+    }
+
     /// Off Windows, Aurea finds fonts by file name.
     pub const fn font_family(self) -> &'static str {
         if cfg!(windows) {

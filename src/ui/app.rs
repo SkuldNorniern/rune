@@ -74,11 +74,14 @@ pub struct App {
 
 impl App {
     pub fn new(factory: EngineFactory, registry: Registry) -> Rc<Self> {
+        let lang = Lang::detect();
+        #[cfg(feature = "celeris")]
+        crate::engine::celeris::set_page_language(lang.tag());
         Rc::new_cyclic(|me| Self {
             me: me.clone(),
             factory,
             registry: Rc::new(RefCell::new(registry)),
-            lang: Lang::detect(),
+            lang,
             windows: RefCell::new(Vec::new()),
         })
     }

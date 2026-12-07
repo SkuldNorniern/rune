@@ -570,7 +570,10 @@ async fn run(
                     enable_javascript: true,
                 };
                 let mut browser = match Browser::with_network(config, context.network.clone()) {
-                    Ok(browser) => browser,
+                    Ok(mut browser) => {
+                        browser.set_language(super::page_language());
+                        browser
+                    }
                     Err(error) => {
                         context.sink.send(EngineEvent::LoadFailed {
                             tab,
