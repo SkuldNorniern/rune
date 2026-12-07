@@ -232,6 +232,15 @@ pub enum EngineEvent {
         y: f32,
         prevented: bool,
     },
+    /// The page put text on the clipboard (Ctrl+C or Ctrl+X in the page).
+    PageCopied {
+        tab: TabId,
+        text: String,
+    },
+    /// The page asks for the clipboard's text to be typed into it (Ctrl+V).
+    PasteRequested {
+        tab: TabId,
+    },
     /// A browser shortcut pressed while the page had keyboard focus. The
     /// engine kept it from the page; the window carries it out.
     Shortcut {
@@ -301,6 +310,8 @@ impl EngineEvent {
             | Self::FrameReady { tab }
             | Self::OpenTabRequested { tab, .. }
             | Self::ContextMenu { tab, .. }
+            | Self::PageCopied { tab, .. }
+            | Self::PasteRequested { tab }
             | Self::MiddlePressed { tab, .. }
             | Self::Shortcut { tab, .. }
             | Self::Console { tab, .. }
@@ -328,6 +339,8 @@ impl EngineEvent {
             | Self::FrameReady { .. }
             | Self::OpenTabRequested { .. }
             | Self::ContextMenu { .. }
+            | Self::PageCopied { .. }
+            | Self::PasteRequested { .. }
             | Self::MiddlePressed { .. }
             | Self::Shortcut { .. }
             | Self::Console { .. }

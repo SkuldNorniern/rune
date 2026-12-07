@@ -131,6 +131,14 @@ impl Shell {
                     self.downloads.finished(url, path, success);
                     true
                 }
+                EngineEvent::PageCopied { text, .. } => {
+                    let _ = aurea::set_clipboard_text(&text);
+                    false
+                }
+                EngineEvent::PasteRequested { .. } => match aurea::clipboard_text().ok().flatten() {
+                    Some(text) => self.command(Command::PageText(text)),
+                    None => false,
+                },
                 EngineEvent::ContextMenu { tab, prevented, link } => {
                     self.context_menu_answer(tab, prevented, link)
                 }

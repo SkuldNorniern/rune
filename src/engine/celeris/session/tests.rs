@@ -695,3 +695,86 @@ fn live_wikipedia_image_formats() {
 fn live_claude_login_image_formats() {
     report_page_images("https://claude.ai/login");
 }
+
+/// The point a little into the first text run whose content has `needle`, and its font size.
+fn point_in_text(engine: &CelerisEngine, needle: &str) -> (f32, f32, f32) {
+    engine
+        .surfaces()
+        .frame(TAB)
+        .unwrap()
+        .items()
+        .iter()
+        .find_map(|item| match item {
+            celeris::rendering::DisplayItem::Text { content, x, y, style, .. } if content.contains(needle) => {
+                Some((*x, *y - style.size * 0.1, style.size))
+            }
+            _ => None,
+        })
+        .expect("the text is in the frame")
+}
+
+/// Presses Ctrl+C in the page and returns the text the page put on the clipboard.
+fn copy_selection(engine: &mut CelerisEngine, events: &EventQueue) -> Option<String> {
+    let ctrl = KeyModifiers { ctrl: true, ..KeyModifiers::default() };
+    engine.handle(EngineCommand::PageKey { tab: TAB, key: "c".into(), code: "KeyC".into(), modifiers: ctrl, pressed: true });
+    let mut copied = None;
+    let end = Instant::now() + Duration::from_millis(800);
+    while copied.is_none() && Instant::now() < end {
+        while let Some(event) = events.try_recv() {
+            if let EngineEvent::PageCopied { text, .. } = event {
+                copied = Some(text);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    copied
+}
+
+#[test]
+fn a_drag_across_text_selects_it_for_copy() {
+    let (url, server) = serve("<html><body style='margin:0'><p style='font:20px sans-serif'>hello world</p></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y, _) = point_in_text(&engine, "hello");
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x: x + 1.0, y, button: 0, clicks: 1 });
+    engine.handle(EngineCommand::PagePointerMove { tab: TAB, x: x + 100.0, y });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x: x + 100.0, y, button: 0 });
+    let copied = copy_selection(&mut engine, &events).expect("ctrl+c copies");
+    assert!(copied.contains("hello") && copied.contains("wor"), "{copied:?}");
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+fn a_double_click_selects_a_word_for_copy() {
+    let (url, server) = serve("<html><body style='margin:0'><p style='font:20px sans-serif'>hello world</p></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y, _) = point_in_text(&engine, "hello");
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x: x + 4.0, y, button: 0, clicks: 2 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x: x + 4.0, y, button: 0 });
+    assert_eq!(copy_selection(&mut engine, &events).as_deref(), Some("hello"));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+fn ctrl_v_asks_the_window_to_paste() {
+    let (url, server) = serve("<html><body><input id='f' value='abc'></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let ctrl = KeyModifiers { ctrl: true, ..KeyModifiers::default() };
+    engine.handle(EngineCommand::PageKey { tab: TAB, key: "v".into(), code: "KeyV".into(), modifiers: ctrl, pressed: true });
+    match next_event(&events, |e| matches!(e, EngineEvent::PasteRequested { .. })) {
+        EngineEvent::PasteRequested { tab } => assert_eq!(tab, TAB),
+        _ => unreachable!(),
+    }
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}

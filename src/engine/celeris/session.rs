@@ -213,6 +213,19 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
 /// Longest wait for a page's icon before the page moves on without it.
 const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
+/// Hands the page's clipboard requests (from its copy, cut and paste keys) to the window.
+fn clipboard_requests(context: &LoadContext, tab: TabId, browser: &mut Browser) {
+    match browser.take_clipboard_request() {
+        Some(celeris::ClipboardRequest::Copy(text) | celeris::ClipboardRequest::Cut(text)) => {
+            context.sink.send(EngineEvent::PageCopied { tab, text });
+        }
+        Some(celeris::ClipboardRequest::Paste) => {
+            context.sink.send(EngineEvent::PasteRequested { tab });
+        }
+        None => {}
+    }
+}
+
 /// Hands the page's navigation and history requests to the window, then
 /// fetches its icon and hands that over too.
 fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &mut Browser) {
@@ -482,6 +495,7 @@ async fn run(
                     }
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
+                    clipboard_requests(context, tab, &mut document.browser);
                 }
                 reflow(context, tab, &mut page, viewport);
             }

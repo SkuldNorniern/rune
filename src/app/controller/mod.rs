@@ -661,6 +661,8 @@ impl AppController {
             EngineEvent::OpenTabRequested { .. }
             | EngineEvent::ContextMenu { .. }
             | EngineEvent::MiddlePressed { .. }
+            | EngineEvent::PageCopied { .. }
+            | EngineEvent::PasteRequested { .. }
             | EngineEvent::Shortcut { .. }
             | EngineEvent::Console { .. }
             | EngineEvent::DownloadStarted { .. }
