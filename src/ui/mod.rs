@@ -386,8 +386,13 @@ impl Shell {
 
     /// The pointer in page content coordinates (the scroll offset included), if a tab is selected.
     fn page_point(&self) -> Option<(f32, f32)> {
+        self.page_point_at(self.mouse)
+    }
+
+    /// `at` in page content coordinates (scroll included), if a tab is selected.
+    fn page_point_at(&self, at: (f32, f32)) -> Option<(f32, f32)> {
         let tab = self.selected()?;
-        Some((self.mouse.0 - self.page.x, self.mouse.1 - self.page.y + self.scroll_of(tab)))
+        Some((at.0 - self.page.x, at.1 - self.page.y + self.scroll_of(tab)))
     }
 
     /// The window cursor for the pointer: the page's CSS cursor where the
@@ -412,6 +417,15 @@ impl Shell {
     /// Reports the pointer's place over the page, so the engine can update
     /// hover state. Leaving the page reports a point off the page once.
     fn send_pointer_move(&mut self) {
+        // A drag that began on the page keeps reporting, clamped to the page, so a
+        // selection follows the pointer past the page's edge.
+        if self.page_press == Some(0) {
+            if let Some((x, y)) = self.page_point_at(clamp_to_area(self.page, self.mouse)) {
+                self.page_hover = self.page.contains(self.mouse);
+                self.command(Command::PagePointerMove { x, y });
+                return;
+            }
+        }
         let inside = self.page.contains(self.mouse);
         if !inside && !self.page_hover {
             return;
@@ -1183,6 +1197,11 @@ fn is_text_control(kind: &celeris::rendering::ControlKind) -> bool {
 }
 
 /// Whether a key press is one of the window's browser shortcuts.
+/// `at` moved to the nearest point inside `area`.
+fn clamp_to_area(area: Area, at: (f32, f32)) -> (f32, f32) {
+    (at.0.clamp(area.x, area.right() - 1.0), at.1.clamp(area.y, area.bottom() - 1.0))
+}
+
 /// Zoom stops, from smallest to largest.
 const ZOOM_STEPS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
@@ -1442,6 +1461,14 @@ mod page_key_tests {
 #[cfg(test)]
 mod pointer_tests {
     use super::*;
+
+    #[test]
+    fn a_drag_point_outside_the_page_is_clamped_to_its_edge() {
+        let page = Area::new(0.0, 80.0, 800.0, 520.0);
+        assert_eq!(clamp_to_area(page, (400.0, 300.0)), (400.0, 300.0));
+        assert_eq!(clamp_to_area(page, (-30.0, 50.0)), (0.0, 80.0));
+        assert_eq!(clamp_to_area(page, (900.0, 700.0)), (799.0, 599.0));
+    }
     use crate::engine::fake::FakeEngine;
 
     fn shell() -> (Shell, crate::engine::fake::FakeLog) {
