@@ -59,7 +59,7 @@ pub fn content_height(list: &DisplayList) -> f32 {
             | DisplayItem::RoundedBox { y, height, .. }
             | DisplayItem::Mask { y, height, .. }
             | DisplayItem::Vector { y, height, .. } => *y + *height,
-            DisplayItem::Clip { .. } | DisplayItem::Unclip => 0.0,
+            DisplayItem::Clip { .. } | DisplayItem::Unclip | DisplayItem::PushTransform { .. } | DisplayItem::PopTransform => 0.0,
         };
         max.max(bottom)
     })
@@ -81,10 +81,19 @@ pub fn paint(
     ctx.clip_rect(area.rect())?;
     ctx.translate(area.x, area.y - scroll)?;
     let mut result = Ok(());
+    // Inside a transformed group the item's position is in layout coordinates, not on the
+    // screen, so the culling window does not apply there.
+    let mut depth = 0usize;
     for item in list.items() {
-        result = item_paint(ctx, item, images, top, bottom, family, &small);
+        let (lo, hi) = if depth > 0 { (f32::MIN, f32::MAX) } else { (top, bottom) };
+        result = item_paint(ctx, item, images, lo, hi, family, &small);
         if result.is_err() {
             break;
+        }
+        match item {
+            DisplayItem::PushTransform { .. } => depth += 1,
+            DisplayItem::PopTransform => depth = depth.saturating_sub(1),
+            _ => {}
         }
     }
     ctx.restore()?;
@@ -248,6 +257,23 @@ fn item_paint(
             ctx.clip_rect(aurea::render::Rect::new(*x, *y, *width, *height))
         }
         DisplayItem::Unclip => ctx.restore(),
+        DisplayItem::PushTransform { matrix: [a, b, c, d, e, f] } => {
+            // celeris's [a, b, c, d, e, f] is x' = a*x + c*y + e, y' = b*x + d*y + f: Aurea's
+            // transform with m11=a, m12=b, m21=c, m22=d, m31=e, m32=f.
+            ctx.save()?;
+            ctx.transform(aurea::render::Transform {
+                m11: *a,
+                m12: *b,
+                m13: 0.0,
+                m21: *c,
+                m22: *d,
+                m23: 0.0,
+                m31: *e,
+                m32: *f,
+                m33: 1.0,
+            })
+        }
+        DisplayItem::PopTransform => ctx.restore(),
         DisplayItem::Button {
             text,
             x,
@@ -380,6 +406,39 @@ mod tests {
             }).unwrap_or_else(|| panic!("no link in {html}"));
             assert_eq!(super::link_at(&frame, (x + w / 2.0, y + h / 2.0)), Some(href.as_str()), "{html}");
         }
+        });
+    }
+
+    /// A page with a rotated red box and a scaled blue box with text in it.
+    const TRANSFORM_PAGE: &str = "<html><body style='margin:0;background:#ffffff'>        <div style='position:absolute;left:100px;top:100px;width:200px;height:20px;background:#ff0000;transform:rotate(90deg)'></div>        <div style='position:absolute;left:20px;top:200px;width:80px;height:40px;background:#0000ff;transform:scale(1.5)'>        <p style='margin:0;font:14px sans-serif'>scaled text</p></div></body></html>";
+
+    /// Transformed boxes paint where their transforms put them: the rotated box stands up, the
+    /// scaled one grows past its layout box.
+    #[test]
+    fn a_rotated_box_paints_rotated_and_a_scaled_one_grows() {
+        on_engine_stack(|| async move {
+            use aurea::render::{CpuRasterizer, Renderer};
+            let mut browser = celeris::Browser::new(celeris::BrowserConfig { headless: true, debug: false, enable_javascript: true }).unwrap();
+            browser.set_viewport_size(400, 300);
+            let (list, _) = browser.load_html(TRANSFORM_PAGE, "https://example.test/").await.unwrap();
+            let mut raster = CpuRasterizer::new(400, 300);
+            {
+                let mut ctx = raster.begin_frame().unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 400.0, 300.0), &list, None, 0.0, "Segoe UI").unwrap();
+            }
+            raster.end_frame().unwrap();
+            let at = |x: usize, y: usize| raster.pixels()[y * 400 + x];
+            let red = |p: u32| (p >> 16) & 0xFF > 200 && (p >> 8) & 0xFF < 60 && p & 0xFF < 60;
+            let blue = |p: u32| p & 0xFF > 200 && (p >> 16) & 0xFF < 60 && (p >> 8) & 0xFF < 60;
+            // The 200x20 box centred at (200, 110) stands up: it covers x 190..210 down to y 210.
+            assert!(red(at(200, 200)), "the rotated box is vertical");
+            assert!(!red(at(300, 110)), "the rotated box is no longer horizontal");
+            // The 80x40 box at (20, 200) scales by 1.5 about its centre (60, 220): x now reaches 120.
+            assert!(blue(at(110, 240)), "the scaled box grew past its layout width");
+            if let Ok(path) = std::env::var("RUNE_TRANSFORM_SHOT") {
+                let png = render_part(&list, &crate::engine::celeris::PageImages::new(), 0.0, 300);
+                std::fs::write(path, png).unwrap();
+            }
         });
     }
 
