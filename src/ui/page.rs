@@ -464,6 +464,9 @@ mod tests {
                 browser.pump();
                 std::thread::sleep(std::time::Duration::from_millis(16));
             }
+            // The scripts pumped above changed the page after the load frame was made.
+            browser.load_images().await;
+            let frame = browser.reflow().unwrap_or(frame);
             let mut images = crate::engine::celeris::PageImages::new();
             for item in frame.items() {
                 if let DisplayItem::Image { url, data: Some(data), .. } = item
