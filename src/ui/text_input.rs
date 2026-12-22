@@ -41,7 +41,7 @@ impl TextInput {
     /// Inserts a line break at the caret (multi-line fields).
     pub fn newline(&mut self) -> bool {
         self.edit.clamp(&self.text);
-        self.edit.insert(&mut self.text, "\n", Rules { multiline: true, ..Rules::default() })
+        self.edit.insert(&mut self.text, "\n", Rules::default().multiline(true))
     }
 
     fn changed(changed: bool) -> Option<Edit> {

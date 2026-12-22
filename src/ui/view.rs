@@ -897,7 +897,7 @@ fn page(
 fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell) -> AureaResult<()> {
     draw::fill(ctx, a, color::PAGE)?;
     let family = shell.lang.font_family();
-    let title = Font::new(family, 40.0).with_weight(FontWeight::Bold);
+    let title = Font::new(family, 40.0).weight(FontWeight::Bold);
     let hint = Font::new(family, 14.0);
     let mid = a.y + a.h * 0.38;
     draw::centred(
@@ -926,7 +926,7 @@ fn message_page(
 ) -> AureaResult<()> {
     draw::fill(ctx, a, color::PAGE)?;
     let family = shell.lang.font_family();
-    let big = Font::new(family, 20.0).with_weight(FontWeight::Bold);
+    let big = Font::new(family, 20.0).weight(FontWeight::Bold);
     let small = Font::new(family, 13.0);
     let x = a.x + 48.0;
     let y = a.y + a.h * 0.3;

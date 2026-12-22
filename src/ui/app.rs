@@ -148,7 +148,7 @@ impl App {
 
     /// Opens a browser window; `open` goes in a new tab.
     pub fn open_window(&self, kind: WindowKind, open: Option<String>) -> AureaResult<Rc<Window>> {
-        let mut window = Window::new(&self.title(kind), WIDTH as i32, HEIGHT as i32)?;
+        let mut window = Window::new(&self.title(kind), (WIDTH as u32, HEIGHT as u32))?;
         let canvas = Canvas::new(WIDTH, HEIGHT, RendererBackend::Cpu)?;
         canvas.set_background_color(draw::color::PAGE);
         let id = canvas.id();
