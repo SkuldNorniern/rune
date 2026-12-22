@@ -304,7 +304,7 @@ pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Fon
         .iter()
         .find_map(|requested| installed_family(requested, fallback))
         .unwrap_or(fallback);
-    let font = Font::new(family, style.size).with_weight(FontWeight::from_number(style.weight));
+    let font = Font::new(family, style.size).weight(FontWeight::from_number(style.weight));
     if style.italic { font.with_style(FontStyle::Italic) } else { font }
 }
 
@@ -729,3 +729,18 @@ mod image_format_tests {
     }
 }
 
+
+#[cfg(test)]
+mod webp_tests {
+    use super::PageImage;
+
+    #[test]
+    fn lossless_webp_decodes_to_the_pixels_libwebp_gives() {
+        let data = include_bytes!("celeris/testdata/webp_lossless_photo.webp");
+        let image = aurea::window::clipboard::ClipboardImage::decode(data, 1 << 20).expect("webp decodes");
+        assert_eq!((image.width, image.height), (61, 37));
+        // The first pixel of libwebp's decode of this file is opaque black.
+        assert_eq!(&image.rgba[..4], &[0, 0, 0, 255]);
+        assert!(matches!(PageImage::decode(data, 1 << 20), Some(PageImage::Raster(_))));
+    }
+}

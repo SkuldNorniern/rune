@@ -696,6 +696,89 @@ fn live_claude_login_image_formats() {
     report_page_images("https://claude.ai/login");
 }
 
+#[test]
+fn a_webp_image_on_the_page_is_decoded_for_painting() {
+    let html = format!("<html><body style='margin:0'><img src='data:image/webp;base64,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' width='61' height='37'></body></html>");
+    let (url, server) = serve(html);
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let mut decoded = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    while decoded.is_none() && Instant::now() < end {
+        decoded = engine.surfaces().images(TAB);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let decoded = decoded.expect("the page's images are decoded");
+    let key = decoded.keys().find(|key| key.starts_with("data:image/webp")).expect("the webp image is decoded");
+    assert!(matches!(decoded.get(key), Some(super::super::PageImage::Raster(_))));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+fn a_lossy_webp_image_on_the_page_is_decoded_for_painting() {
+    let html = format!("<html><body style='margin:0'><img src='data:image/webp;base64,UklGRpwDAABXRUJQVlA4IJADAAAQFQCdASplAEMAPq1ImkmmJCIhNRZLUMAViWNdnN+XO5P/P432WSubCf+ec9xluUO1iWAqiGcAUYDZKPhSlBNfMeEgXVu2D+LupM6Mh3/QqsLtsxCX0P6MkPzU8XSB/3DuLh7elSiMIo0fMb5scIwKog1mxU/0ocaohnbYQV3nQPrJtBkABoj9ruacQ2/hUrX4crjJJupxOqvWqkhnwuEClyeGKvVxCEYrh/eL9nlI0QAA/vQphw36P44aUgUAr+4SH4i+xV6F2N9NLzy0kgZrdNVTilK8LQAstKIlm46kSbbUQMUOFFat0Ay2lq4BXOkwYnlBZQBiV9QZARi6K16IZxp0j3a4JYgB7u0IcyRvZ3d+Pw49KUHY4zyldNMGHktPUmURdF3U/vDkgQb3hVJHcB2y2AWVE56INovrTDvDJ/35YYGEQge8TLeksjbIhbdajKSEXXt1eTJEqnrjdnDFNrEQhGLUvCcxQX5my5sM2qKtqWgp2Ti+I0L8fnuDpJ4rg1A9FFsonhlo8hw6EWNauBLaMA93q5ErE5Bm3VtP+cgRzz0Tdmi2Fd/3R6nNca771poBtt0zW38aX/v/1kTkuvjYicZGbBpmoIcIE8P89b3eBRuV3Ng4iea39+m1IRrDVKp1g4fmm86HHBdFP/dWT/cnXr4Y4FPXt6YUcs0DC6csWhtLmw1gKIU3zWrxS5nUze9lvaSK09vWC1kiQhiB7nS1gHMTdQVo79b3j2w9Hdxu5uWkLWAxEAb8/i0KKdt9+x6lhvgCy/+XKi/jpMLux8o/PBx+Xns8EsZbikbe1ytg0xZiiN2fX/DgYE0PsTDRvDrO82Ozwq7a7lh0xFt0yroQE8TUwN1QQnO14Se2YhadlJlZS9IsXnovuXbraQaoXl3gwQ05C3dQT5CSUcWh0LVc/ky+qTq3brduIiP44c0UXPI96akoRQzlhK17ytY40EtJ3IBPolpnHeiArpqgQ/Ag6B+X7vofFRlZgiogW0jWiav3wc4Q8W8B+e3XmFXV51CdSBz7b8HBypmn2ePMqcfJrfpmQ9B3oTernEzFqp4azFNvJbnRlaEYzfqFbq7NgAIujMPe4fZqVmKnzU8aGTa++NpcU5wtWAAlmey111EO9skwXInZ+eW3m6WdkMmxei6vW6mXwvztzA8KkytpFit8WloSE1GI86/KwAK1mt+B1XoH9PojuzeRAlp5QAA=' width='101' height='67'></body></html>");
+    let (url, server) = serve(html);
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let mut decoded = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    while decoded.is_none() && Instant::now() < end {
+        decoded = engine.surfaces().images(TAB);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let decoded = decoded.expect("the page's images are decoded");
+    let key = decoded.keys().find(|key| key.starts_with("data:image/webp")).expect("the lossy webp image is decoded");
+    assert!(matches!(decoded.get(key), Some(super::super::PageImage::Raster(_))));
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+#[ignore]
+fn live_webp_gallery_image_formats() {
+    report_page_images("https://developers.google.com/speed/webp/gallery1");
+}
+
+#[test]
+#[ignore]
+fn live_gstatic_webp_gallery_images() {
+    let html = "<html><body style='margin:0'>\
+        <img src='https://www.gstatic.com/webp/gallery/1.sm.webp' width='200'>\
+        <img src='https://www.gstatic.com/webp/gallery/2.sm.webp' width='200'>\
+        <img src='https://www.gstatic.com/webp/gallery/3.sm.webp' width='200'>\
+        <img src='https://www.gstatic.com/webp/gallery/4.sm.webp' width='200'>\
+        </body></html>";
+    let (url, server) = serve(html.into());
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let (mut engine, events) = rig();
+    resize(&mut engine, 1000);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut decoded = None;
+    while decoded.is_none() && Instant::now() < end {
+        decoded = engine.surfaces().images(TAB);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let decoded = decoded.unwrap_or_default();
+    let frame = engine.surfaces().frame(TAB).expect("frame");
+    let mut total = 0;
+    for item in frame.items() {
+        if let celeris::rendering::DisplayItem::Image { url, data, .. } = item {
+            total += 1;
+            eprintln!("IMG decoded={} bytes={:?} {url}", decoded.contains_key(url), data.as_ref().map(|d| d.len()));
+        }
+    }
+    eprintln!("GALLERY items={total} decoded={}", decoded.len());
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
 /// The point a little into the first text run whose content has `needle`, and its font size.
 fn point_in_text(engine: &CelerisEngine, needle: &str) -> (f32, f32, f32) {
     engine
