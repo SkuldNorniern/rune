@@ -236,6 +236,7 @@ impl App {
             tab_scroll: 0.0,
             site_scroll: 0.0,
             open_site: None,
+            settings_scroll: 0.0,
             revealed: None,
             viewport_sent: None,
             writer,

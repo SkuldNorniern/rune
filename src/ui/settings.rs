@@ -1,5 +1,6 @@
-//! The settings card: one box over the window with the settings that work.
-//! Every change applies at once and is saved by the registry.
+//! The settings card: one box over the window with the settings that work, in the Lunia
+//! shape: a title row, then groups (Layout, Bar, Look, Language) that scroll inside it.
+//! Every change applies at once behind the card, and is saved by the registry.
 
 use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, Font, FontWeight};
@@ -8,117 +9,200 @@ use super::draw::{self, Area, FOCUS_RING, POPUP_RADIUS, RADIUS, Theme};
 use super::icons::{self, Icon};
 use super::lang::Text;
 use super::Shell;
-use crate::storage::settings::{LanguageChoice, TabLayout, ThemeChoice};
+use crate::storage::settings::{BarStyle, Edge, LanguageChoice, Place, TabLayout, ThemeChoice};
 
-pub const CARD_W: f32 = 600.0;
-const CARD_H: f32 = 546.0;
-const HEADER: f32 = 56.0;
+const CARD_W: f32 = 600.0;
+const CARD_MAX_H: f32 = 640.0;
+const HEAD: f32 = 60.0;
 const PAD: f32 = 16.0;
-/// A row of a group: name and note on the left, a control on the right.
-const ROW: f32 = 56.0;
-/// The tile row at the top of a group.
-const TILES: f32 = 100.0;
-const TILE_H: f32 = 88.0;
-const TILE_GAP: f32 = 8.0;
-const THUMB_W: f32 = 96.0;
-const THUMB_H: f32 = 56.0;
+const CAPTION: f32 = 24.0;
+const ROW: f32 = 62.0;
+const GROUP_GAP: f32 = 18.0;
+/// The first picture row: the four window pictures. The second: the two old modes.
+const PICTURES: f32 = 132.0;
+const PICTURES2: f32 = 100.0;
+/// The window picture of a choice.
+const THUMB_W: f32 = 112.0;
+const THUMB_H: f32 = 68.0;
+const LAYOUT_BOX: f32 = PICTURES + PICTURES2 + 2.0 * ROW;
+const BAR_BOX: f32 = 4.0 * ROW;
+const LOOK_BOX: f32 = PICTURES + 3.0 * ROW;
+const LANGUAGE_BOX: f32 = ROW;
 
-/// What the card can change.
+/// The four edge layouts the Layout group offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Preset {
+    Bottom,
+    Top,
+    Left,
+    Split,
+}
+
+impl Preset {
+    const ALL: [Preset; 4] = [Preset::Bottom, Preset::Top, Preset::Left, Preset::Split];
+
+    /// The sites edge and the bar edge of the preset.
+    pub const fn edges(self) -> (Edge, Edge) {
+        match self {
+            Self::Bottom => (Edge::Bottom, Edge::Bottom),
+            Self::Top => (Edge::Top, Edge::Top),
+            Self::Left => (Edge::Left, Edge::Left),
+            Self::Split => (Edge::Left, Edge::Bottom),
+        }
+    }
+
+    /// The preset with these edges, if one has them.
+    pub fn of(sites: Edge, bar: Edge) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.edges() == (sites, bar))
+    }
+}
+
+/// What the card can change, and the control that changes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Item {
+    Done,
+    Preset(Preset),
+    Mode(TabLayout),
+    SitesEdge,
+    BarEdge,
+    Floating,
+    Place(Place),
+    HideScroll,
+    PagePictures,
     Theme(ThemeChoice),
-    Tabs(TabLayout),
+    Blend,
     Icons,
     DarkPages,
     Language,
-    Done,
 }
 
-/// The tab layouts the card offers.
-const TAB_CHOICES: [TabLayout; 2] = [TabLayout::Sidebar, TabLayout::OneLine];
+/// The card's place, its scrollable body, and every control in it, all in window
+/// coordinates for `scroll` pixels down the body.
+pub struct Built {
+    pub card: Area,
+    pub body: Area,
+    pub items: Vec<(Item, Area)>,
+    pub captions: Vec<(Text, Area)>,
+    pub boxes: Vec<Area>,
+    /// The place row's area: its name and note sit on its left, its segments on its right.
+    pub place_row: Area,
+    pub content: f32,
+}
 
 /// The card's place in a window of `size`, centred.
 pub fn card(size: (f32, f32)) -> Area {
     let w = CARD_W.min(size.0 - 2.0 * PAD).max(0.0);
-    let h = CARD_H.min(size.1 - 2.0 * PAD).max(0.0);
+    let h = CARD_MAX_H.min(size.1 - 2.0 * PAD).max(0.0);
     Area::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h)
 }
 
-/// The gap between a group's bottom edge and the next group's caption.
-const GROUP_GAP: f32 = 16.0;
-/// A caption's height, and the space between it and its group's top edge.
-const CAPTION_SPACE: f32 = 22.0;
-
-/// The boxes of the three groups, top to bottom: appearance, tabs, language.
-/// Each caption sits `GROUP_GAP` below the group above it.
-fn groups(c: Area) -> [Area; 3] {
-    let x = c.x + PAD;
-    let w = c.w - 2.0 * PAD;
-    let first = c.y + HEADER + 30.0;
-    let second = first + TILES + ROW + GROUP_GAP + CAPTION_SPACE;
-    let third = second + TILES + ROW + GROUP_GAP + CAPTION_SPACE;
-    [
-        Area::new(x, first, w, TILES + ROW),
-        Area::new(x, second, w, TILES + ROW),
-        Area::new(x, third, w, ROW),
-    ]
+fn body_of(c: Area) -> Area {
+    Area::new(c.x, c.y + HEAD, c.w, (c.h - HEAD).max(0.0))
 }
 
-/// The tiles of a group's top row: `count` of them, spread across the box.
-fn tile_row(group: Area, count: usize) -> Vec<Area> {
-    let avail = group.w - 2.0 * TILE_GAP;
-    let w = (avail - TILE_GAP * (count.max(1) - 1) as f32) / count.max(1) as f32;
-    (0..count)
-        .map(|i| Area::new(group.x + TILE_GAP + i as f32 * (w + TILE_GAP), group.y + TILE_GAP, w, TILE_H))
-        .collect()
+/// How far the body can scroll.
+pub fn max_scroll(size: (f32, f32)) -> f32 {
+    let body = body_of(card(size));
+    (build(size, 0.0).content - body.h).max(0.0)
 }
 
 fn done_button(c: Area) -> Area {
     Area::new(c.right() - PAD - 84.0, c.y + 14.0, 84.0, 30.0)
 }
 
-/// The settings title: centred on the same line as the Done button.
-fn title_area(c: Area) -> Area {
-    let done = done_button(c);
-    Area::new(c.x + 24.0, done.y, done.x - c.x - 24.0 - 8.0, done.h)
-}
-
-/// The row under the theme tiles that sets whether pages prefer a dark scheme.
-fn dark_row(appearance: Area) -> Area {
-    Area::new(appearance.x, appearance.y + TILES, appearance.w, ROW)
-}
-
-/// The switch of the site icons row, and the language dropdown.
+/// A row's switch, dropdown and segmented control, at the row's right end.
 fn switch(row: Area) -> Area {
     Area::new(row.right() - 16.0 - 40.0, row.y + (ROW - 22.0) / 2.0, 40.0, 22.0)
 }
 
 fn dropdown(row: Area) -> Area {
-    Area::new(row.right() - 16.0 - 160.0, row.y + (ROW - 30.0) / 2.0, 160.0, 30.0)
+    Area::new(row.right() - 16.0 - 150.0, row.y + (ROW - 30.0) / 2.0, 150.0, 30.0)
 }
 
-/// Every control of the card with its area, in focus order.
-pub fn items(size: (f32, f32)) -> Vec<(Area, Item)> {
+const SEG_W: f32 = 56.0;
+
+fn segment(row: Area, index: usize, count: usize) -> Area {
+    let w = SEG_W * count as f32;
+    Area::new(row.right() - 16.0 - w + index as f32 * SEG_W, row.y + (ROW - 28.0) / 2.0, SEG_W, 28.0)
+}
+
+/// The controls and captions of the card, scrolled by `scroll`.
+pub fn build(size: (f32, f32), scroll: f32) -> Built {
     let c = card(size);
-    let [appearance, tabs, language] = groups(c);
-    let mut out = Vec::new();
-    for (area, choice) in tile_row(appearance, 3).into_iter().zip([ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark]) {
-        out.push((area, Item::Theme(choice)));
+    let body = body_of(c);
+    let x = c.x + PAD;
+    let w = c.w - 2.0 * PAD;
+    let mut y = body.y + PAD - scroll;
+    let top = y;
+    let mut items = Vec::new();
+    let mut captions = Vec::new();
+    let mut boxes = Vec::new();
+
+    // Layout: the four window pictures, the two modes, then the two edge dropdowns.
+    captions.push((Text::GroupLayout, Area::new(x, y, w, CAPTION)));
+    y += CAPTION;
+    let layout = Area::new(x, y, w, LAYOUT_BOX);
+    boxes.push(layout);
+    let slot = w / 4.0;
+    for (i, preset) in Preset::ALL.into_iter().enumerate() {
+        items.push((Item::Preset(preset), Area::new(x + i as f32 * slot, y + 8.0, slot, PICTURES - 8.0)));
     }
-    for (area, layout) in tile_row(tabs, TAB_CHOICES.len()).into_iter().zip(TAB_CHOICES) {
-        out.push((area, Item::Tabs(layout)));
+    let modes_y = y + PICTURES;
+    for (i, mode) in [TabLayout::Sidebar, TabLayout::OneLine].into_iter().enumerate() {
+        items.push((Item::Mode(mode), Area::new(x + i as f32 * w / 2.0, modes_y, w / 2.0, PICTURES2)));
     }
-    let icons_row = Area::new(tabs.x, tabs.y + TILES, tabs.w, ROW);
-    out.push((icons_row, Item::Icons));
-    out.push((dark_row(appearance), Item::DarkPages));
-    out.push((Area::new(language.x, language.y, language.w, ROW), Item::Language));
-    out.push((done_button(c), Item::Done));
-    out
+    let sites_row = Area::new(x, modes_y + PICTURES2, w, ROW);
+    items.push((Item::SitesEdge, sites_row));
+    items.push((Item::BarEdge, Area::new(x, sites_row.bottom(), w, ROW)));
+    y += LAYOUT_BOX + GROUP_GAP;
+
+    // Bar: floating, its place along the edge, hiding on scroll, page pictures.
+    captions.push((Text::GroupBar, Area::new(x, y, w, CAPTION)));
+    y += CAPTION;
+    boxes.push(Area::new(x, y, w, BAR_BOX));
+    let floating = Area::new(x, y, w, ROW);
+    items.push((Item::Floating, floating));
+    let place_row = Area::new(x, floating.bottom(), w, ROW);
+    for (i, place) in [Place::Start, Place::Middle, Place::End].into_iter().enumerate() {
+        items.push((Item::Place(place), segment(place_row, i, 3)));
+    }
+    items.push((Item::HideScroll, Area::new(x, place_row.bottom(), w, ROW)));
+    items.push((Item::PagePictures, Area::new(x, place_row.bottom() + ROW, w, ROW)));
+    y += BAR_BOX + GROUP_GAP;
+
+    // Look: match the system, light, dark; then blend, site icons, dark pages.
+    captions.push((Text::GroupLook, Area::new(x, y, w, CAPTION)));
+    y += CAPTION;
+    boxes.push(Area::new(x, y, w, LOOK_BOX));
+    for (i, choice) in [ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark].into_iter().enumerate() {
+        items.push((Item::Theme(choice), Area::new(x + i as f32 * w / 3.0, y, w / 3.0, PICTURES)));
+    }
+    let look_rows = y + PICTURES;
+    items.push((Item::Blend, Area::new(x, look_rows, w, ROW)));
+    items.push((Item::Icons, Area::new(x, look_rows + ROW, w, ROW)));
+    items.push((Item::DarkPages, Area::new(x, look_rows + 2.0 * ROW, w, ROW)));
+    y += LOOK_BOX + GROUP_GAP;
+
+    // Language.
+    captions.push((Text::GroupLanguage, Area::new(x, y, w, CAPTION)));
+    y += CAPTION;
+    boxes.push(Area::new(x, y, w, LANGUAGE_BOX));
+    items.push((Item::Language, Area::new(x, y, w, ROW)));
+    y += LANGUAGE_BOX;
+
+    items.push((Item::Done, done_button(c)));
+    let content = y - top + PAD;
+    Built { card: c, body, items, captions, boxes, place_row, content }
 }
 
-/// The control under `point`, if any.
-pub fn item_at(size: (f32, f32), point: (f32, f32)) -> Option<Item> {
-    items(size).into_iter().find(|(a, _)| a.contains(point)).map(|(_, item)| item)
+/// The control under `point`, if any; the body's controls only inside the body.
+pub fn item_at(size: (f32, f32), point: (f32, f32), scroll: f32) -> Option<Item> {
+    let built = build(size, scroll);
+    built
+        .items
+        .into_iter()
+        .find(|(item, a)| a.contains(point) && (*item == Item::Done || built.body.contains(point)))
+        .map(|(item, _)| item)
 }
 
 /// Whether `point` is on the card itself.
@@ -126,12 +210,42 @@ pub fn card_contains(size: (f32, f32), point: (f32, f32)) -> bool {
     card(size).contains(point)
 }
 
-/// Where the language menu opens: under its dropdown.
-pub fn language_menu_at(size: (f32, f32)) -> (f32, f32) {
-    let c = card(size);
-    let row = groups(c)[2];
+/// Where a dropdown's menu opens: under the dropdown of `item`.
+pub fn menu_at(size: (f32, f32), scroll: f32, item: Item) -> (f32, f32) {
+    let built = build(size, scroll);
+    let row = built.items.iter().find(|(i, _)| *i == item).map_or(Area::new(0.0, 0.0, 0.0, 0.0), |(_, a)| *a);
     let d = dropdown(row);
     (d.x, d.bottom() + 4.0)
+}
+
+/// The window picture of a preset or mode: a page, and the strips of the layout.
+fn preset_picture(ctx: &mut dyn DrawingContext, a: Area, sites: Edge, bar: Edge, theme: &Theme) -> AureaResult<()> {
+    draw::round(ctx, a, 6.0, theme.border)?;
+    let inner = Area::new(a.x + 1.0, a.y + 1.0, a.w - 2.0, a.h - 2.0);
+    draw::fill(ctx, inner, theme.page)?;
+    let strip = |e: Edge, rest: Area| -> (Area, Area) {
+        let (t_v, t_h) = (inner.w * 0.2, inner.h * 0.24);
+        match e {
+            Edge::Left => (Area::new(rest.x, rest.y, t_v, rest.h), Area::new(rest.x + t_v, rest.y, rest.w - t_v, rest.h)),
+            Edge::Right => (Area::new(rest.right() - t_v, rest.y, t_v, rest.h), Area::new(rest.x, rest.y, rest.w - t_v, rest.h)),
+            Edge::Top => (Area::new(rest.x, rest.y, rest.w, t_h), Area::new(rest.x, rest.y + t_h, rest.w, rest.h - t_h)),
+            Edge::Bottom => (Area::new(rest.x, rest.bottom() - t_h, rest.w, t_h), Area::new(rest.x, rest.y, rest.w, rest.h - t_h)),
+        }
+    };
+    if sites == bar {
+        let (s, _) = strip(sites, inner);
+        draw::fill(ctx, s, theme.surface)?;
+    } else {
+        // The vertical edge is cut first, as in the window.
+        let (first, second) = if matches!(sites, Edge::Left | Edge::Right) { (sites, bar) } else { (bar, sites) };
+        let (s1, rest) = strip(first, inner);
+        let (s2, _) = strip(second, rest);
+        draw::fill(ctx, s1, theme.surface)?;
+        draw::fill(ctx, s2, theme.surface)?;
+        let accent = if first == sites { s1 } else { s2 };
+        draw::round(ctx, Area::new(accent.x + 3.0, accent.y + 3.0, accent.w.min(6.0), accent.h.min(6.0)), 2.0, theme.accent)?;
+    }
+    Ok(())
 }
 
 /// The settings card, over a dimmed window.
@@ -143,84 +257,176 @@ pub fn draw(
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
+    let scroll = shell.settings_scroll;
+    let built = build(size, scroll);
     let bold = Font::new(shell.lang.font_family(), 15.0).weight(FontWeight::Bold);
     let caption = Font::new(shell.lang.font_family(), 11.0).weight(FontWeight::Bold);
     let small = Font::new(shell.lang.font_family(), 12.0);
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.dimming)?;
-    let c = card(size);
+    let c = built.card;
     draw::shadow(ctx, c, POPUP_RADIUS, theme.shadow)?;
     draw::round(ctx, c, POPUP_RADIUS, theme.surface)?;
     draw::round_outline(ctx, c, POPUP_RADIUS, 1.0, theme.border)?;
-    draw::label(ctx, shell.lang.text(Text::SettingsTitle), title_area(c), &bold, theme.text)?;
-
+    let title = Area::new(c.x + 24.0, c.y + 14.0, c.w - 150.0, 30.0);
+    draw::label(ctx, shell.lang.text(Text::SettingsTitle), title, &bold, theme.text)?;
     let done = done_button(c);
     let hot = hovered == Some(Item::Done);
     draw::round(ctx, done, RADIUS, if hot { theme.hover } else { theme.field })?;
     draw::centred(ctx, shell.lang.text(Text::SettingsDone), done, &small, theme.text)?;
 
-    let [appearance, tabs, language] = groups(c);
-    let captions = [
-        (Text::GroupAppearance, appearance),
-        (Text::GroupTabs, tabs),
-        (Text::GroupLanguage, language),
-    ];
-    for (text, group) in captions {
-        draw::text(ctx, shell.lang.text(text), group.x + 4.0, group.y - 22.0, &caption, theme.dim)?;
-        draw::round(ctx, group, RADIUS, theme.raised)?;
-        draw::round_outline(ctx, group, RADIUS, 1.0, theme.border)?;
+    // The body scrolls: its content is clipped to it.
+    let body = built.body;
+    ctx.save()?;
+    draw::clip_round(ctx, body, 0.0)?;
+    for (text, area) in &built.captions {
+        draw::text(ctx, shell.lang.text(*text), area.x + 4.0, area.y + 4.0, &caption, theme.dim)?;
     }
-
-    let current = shell.registry.borrow().settings().theme;
-    let choices = [
-        (ThemeChoice::System, Text::ThemeSystem),
-        (ThemeChoice::Light, Text::ThemeLight),
-        (ThemeChoice::Dark, Text::ThemeDark),
-    ];
-    for (area, (choice, text)) in tile_row(appearance, 3).into_iter().zip(choices) {
-        let item = Item::Theme(choice);
-        tile(ctx, area, hovered == Some(item), current == choice, Kind::Theme(choice), shell.lang.text(text), &small, theme)?;
+    for area in &built.boxes {
+        draw::round(ctx, *area, RADIUS, theme.raised)?;
+        draw::round_outline(ctx, *area, RADIUS, 1.0, theme.border)?;
     }
-
-    let layout = shell.registry.borrow().settings().tabs;
-    let tab_names = [(TabLayout::Sidebar, Text::TabsSidebar), (TabLayout::OneLine, Text::TabsOneLine)];
-    for (area, layout_choice) in tile_row(tabs, TAB_CHOICES.len()).into_iter().zip(TAB_CHOICES) {
-        let text = tab_names.iter().find(|(l, _)| *l == layout_choice).map_or(Text::TabsSidebar, |(_, t)| *t);
-        let item = Item::Tabs(layout_choice);
-        tile(ctx, area, hovered == Some(item), layout == layout_choice, Kind::Tabs(layout_choice), shell.lang.text(text), &small, theme)?;
+    let registry = shell.registry.borrow();
+    let settings = registry.settings();
+    drop(registry);
+    text_pair(ctx, built.place_row, shell.lang.text(Text::PlaceOnEdge), shell.lang.text(Text::PlaceOnEdgeNote), ui, &small, theme)?;
+    for (item, area) in &built.items {
+        let hot = hovered == Some(*item);
+        draw_item(ctx, *item, *area, hot, &settings, shell, &small, theme)?;
     }
-
-    let dark = dark_row(appearance);
-    if hovered == Some(Item::DarkPages) {
-        draw::round(ctx, dark, RADIUS, theme.hover)?;
+    ctx.restore()?;
+    if built.content > body.h {
+        let track = Area::new(c.right() - 8.0, body.y + 6.0, 4.0, body.h - 12.0);
+        let thumb_h = (track.h * body.h / built.content).max(24.0);
+        let max = built.content - body.h;
+        let thumb_y = track.y + (track.h - thumb_h) * (scroll / max).clamp(0.0, 1.0);
+        draw::round(ctx, Area::new(track.x, thumb_y, track.w, thumb_h), 2.0, theme.border)?;
     }
-    let dark_on = shell.registry.borrow().settings().dark_pages;
-    text_pair(ctx, dark, shell.lang.text(Text::DarkPages), shell.lang.text(Text::DarkPagesNote), ui, &small, theme)?;
-    toggle(ctx, switch(dark), dark_on, theme)?;
-
-    let icons_row = Area::new(tabs.x, tabs.y + TILES, tabs.w, ROW);
-    if hovered == Some(Item::Icons) {
-        draw::round(ctx, icons_row, RADIUS, theme.hover)?;
-    }
-    let on = shell.registry.borrow().settings().show_icons;
-    text_pair(ctx, icons_row, shell.lang.text(Text::ShowIcons), shell.lang.text(Text::ShowIconsNote), ui, &small, theme)?;
-    toggle(ctx, switch(icons_row), on, theme)?;
-
-    let language_row = Area::new(language.x, language.y, language.w, ROW);
-    if hovered == Some(Item::Language) {
-        draw::round(ctx, language_row, RADIUS, theme.hover)?;
-    }
-    text_pair(ctx, language_row, shell.lang.text(Text::LanguageName), shell.lang.text(Text::LanguageNote), ui, &small, theme)?;
-    let d = dropdown(language_row);
-    draw::round(ctx, d, 7.0, theme.field)?;
-    draw::round_outline(ctx, d, 7.0, 1.0, theme.border)?;
-    let name = match shell.registry.borrow().settings().language {
-        LanguageChoice::System => Text::LangSystem,
-        LanguageChoice::English => Text::LangEnglish,
-        LanguageChoice::Korean => Text::LangKorean,
-    };
-    draw::label(ctx, shell.lang.text(name), Area::new(d.x + 12.0, d.y, d.w - 40.0, d.h), ui, theme.text)?;
-    icons::draw(ctx, Area::new(d.right() - 24.0, d.y + (d.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE), Icon::ChevronDown, theme.dim)?;
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_item(
+    ctx: &mut dyn DrawingContext,
+    item: Item,
+    area: Area,
+    hot: bool,
+    settings: &crate::storage::settings::Settings,
+    shell: &Shell,
+    small: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let lang = &shell.lang;
+    let floating = settings.bar_style == BarStyle::Floating;
+    match item {
+        Item::Done => Ok(()),
+        Item::Preset(preset) => {
+            let (sites, bar) = preset.edges();
+            let picked = settings.tabs == TabLayout::Dock && Preset::of(settings.sites_edge, settings.bar_edge) == Some(preset);
+            let name = match preset {
+                Preset::Bottom => Text::LayoutBottom,
+                Preset::Top => Text::LayoutTop,
+                Preset::Left => Text::LayoutLeft,
+                Preset::Split => Text::LayoutSplit,
+            };
+            if hot {
+                draw::round(ctx, area, RADIUS, theme.hover)?;
+            }
+            let picture = Area::new(area.x + (area.w - THUMB_W) / 2.0, area.y + 8.0, THUMB_W, THUMB_H);
+            preset_picture(ctx, picture, sites, bar, theme)?;
+            if picked {
+                draw::round_outline(ctx, Area::new(picture.x - 3.0, picture.y - 3.0, picture.w + 6.0, picture.h + 6.0), RADIUS, FOCUS_RING, theme.accent)?;
+            }
+            draw::centred(ctx, lang.text(name), Area::new(area.x, picture.bottom() + 6.0, area.w, 18.0), small, if picked { theme.text } else { theme.dim })
+        }
+        Item::Mode(mode) => {
+            let selected = settings.tabs == mode;
+            let text = if mode == TabLayout::Sidebar { Text::TabsSidebar } else { Text::TabsOneLine };
+            tile(ctx, area, hot, selected, Kind::Tabs(mode), lang.text(text), small, theme)
+        }
+        Item::Theme(choice) => {
+            let text = match choice {
+                ThemeChoice::System => Text::ThemeSystem,
+                ThemeChoice::Light => Text::ThemeLight,
+                ThemeChoice::Dark => Text::ThemeDark,
+            };
+            tile(ctx, area, hot, settings.theme == choice, Kind::Theme(choice), lang.text(text), small, theme)
+        }
+        Item::SitesEdge | Item::BarEdge => {
+            if hot {
+                draw::round(ctx, area, RADIUS, theme.hover)?;
+            }
+            let (name, note, edge) = if item == Item::SitesEdge {
+                (Text::LayoutSites, Text::LayoutSitesNote, settings.sites_edge)
+            } else {
+                (Text::LayoutBar, Text::LayoutBarNote, settings.bar_edge)
+            };
+            text_pair(ctx, area, lang.text(name), lang.text(note), &ui_font(lang), small, theme)?;
+            let d = dropdown(area);
+            draw::round(ctx, d, 7.0, theme.field)?;
+            draw::round_outline(ctx, d, 7.0, 1.0, theme.border)?;
+            let edge_text = match edge {
+                Edge::Left => Text::EdgeLeft,
+                Edge::Top => Text::EdgeTop,
+                Edge::Right => Text::EdgeRight,
+                Edge::Bottom => Text::EdgeBottom,
+            };
+            draw::label(ctx, lang.text(edge_text), Area::new(d.x + 12.0, d.y, d.w - 40.0, d.h), &ui_font(lang), theme.text)?;
+            icons::draw(ctx, Area::new(d.right() - 24.0, d.y + (d.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE), Icon::ChevronDown, theme.dim)
+        }
+        Item::Floating => {
+            if hot {
+                draw::round(ctx, area, RADIUS, theme.hover)?;
+            }
+            text_pair(ctx, area, lang.text(Text::Floating), lang.text(Text::FloatingNote), &ui_font(lang), small, theme)?;
+            toggle(ctx, switch(area), floating, theme)
+        }
+        Item::Place(place) => {
+            // Drawn once, for the row's three segments; dim when the bar is not floating.
+            let segs = [(Place::Start, Text::PlaceStart), (Place::Middle, Text::PlaceMiddle), (Place::End, Text::PlaceEnd)];
+            let index = segs.iter().position(|(p, _)| *p == place).unwrap_or(0);
+            let on = settings.bar_place == place;
+            let picked_color = if floating { theme.text } else { theme.faint };
+            if on {
+                draw::round(ctx, area, 7.0, if floating { theme.raised } else { theme.field })?;
+            }
+            draw::centred(ctx, lang.text(segs[index].1), area, small, if on { picked_color } else { theme.dim })
+        }
+        Item::HideScroll | Item::PagePictures | Item::Blend | Item::Icons | Item::DarkPages => {
+            if hot {
+                draw::round(ctx, area, RADIUS, theme.hover)?;
+            }
+            let (name, note, on) = match item {
+                Item::HideScroll => (Text::HideOnScroll, Text::HideOnScrollNote, settings.hide_on_scroll),
+                Item::PagePictures => (Text::PagePictures, Text::PagePicturesNote, settings.page_pictures),
+                Item::Blend => (Text::BlendWithPage, Text::BlendWithPageNote, settings.blend),
+                Item::Icons => (Text::ShowIcons, Text::ShowIconsNote, settings.show_icons),
+                _ => (Text::DarkPages, Text::DarkPagesNote, settings.dark_pages),
+            };
+            text_pair(ctx, area, lang.text(name), lang.text(note), &ui_font(lang), small, theme)?;
+            toggle(ctx, switch(area), on, theme)
+        }
+        Item::Language => {
+            if hot {
+                draw::round(ctx, area, RADIUS, theme.hover)?;
+            }
+            text_pair(ctx, area, lang.text(Text::LanguageName), lang.text(Text::LanguageNote), &ui_font(lang), small, theme)?;
+            let d = dropdown(area);
+            draw::round(ctx, d, 7.0, theme.field)?;
+            draw::round_outline(ctx, d, 7.0, 1.0, theme.border)?;
+            let name = match settings.language {
+                LanguageChoice::System => Text::LangSystem,
+                LanguageChoice::English => Text::LangEnglish,
+                LanguageChoice::Korean => Text::LangKorean,
+            };
+            draw::label(ctx, lang.text(name), Area::new(d.x + 12.0, d.y, d.w - 40.0, d.h), &ui_font(lang), theme.text)?;
+            icons::draw(ctx, Area::new(d.right() - 24.0, d.y + (d.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE), Icon::ChevronDown, theme.dim)
+        }
+    }
+}
+
+/// The font of a row's name.
+fn ui_font(lang: &super::lang::Lang) -> Font {
+    Font::new(lang.font_family(), 13.0)
 }
 
 /// The name and the note of a row, on its left.
@@ -233,7 +439,6 @@ fn text_pair(
     small: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
-    // The name and the note as one block, centred on the control's middle line.
     draw::text(ctx, name, row.x + 16.0, row.y + 10.0, ui, theme.text)?;
     draw::text(ctx, note, row.x + 16.0, row.y + 30.0, small, theme.dim)
 }
@@ -269,11 +474,10 @@ fn tile(
     if hot {
         draw::round(ctx, area, RADIUS, theme.hover)?;
     }
-    let picture = Area::new(area.x + (area.w - THUMB_W) / 2.0, area.y + 8.0, THUMB_W, THUMB_H);
+    let picture = Area::new(area.x + (area.w - 96.0) / 2.0, area.y + 8.0, 96.0, 56.0);
     thumb(ctx, picture, kind, theme)?;
-    draw::centred(ctx, name, Area::new(area.x, area.y + 68.0, area.w, 18.0), small, if selected { theme.text } else { theme.dim })?;
+    draw::centred(ctx, name, Area::new(area.x, picture.bottom() + 6.0, area.w, 18.0), small, if selected { theme.text } else { theme.dim })?;
     if selected {
-        // The ring goes round the picture, not the whole choice.
         let ring = Area::new(picture.x - 3.0, picture.y - 3.0, picture.w + 6.0, picture.h + 6.0);
         draw::round_outline(ctx, ring, RADIUS, FOCUS_RING, theme.accent)?;
     }
@@ -299,9 +503,7 @@ fn thumb(ctx: &mut dyn DrawingContext, a: Area, kind: Kind, theme: &Theme) -> Au
         Kind::Tabs(TabLayout::Sidebar) => {
             fill_window(ctx, inner, theme, true)?;
         }
-        // The dock picture comes with the Layout section.
-        Kind::Tabs(TabLayout::Dock) => fill_window(ctx, inner, theme, false)?,
-        Kind::Tabs(TabLayout::OneLine) => {
+        Kind::Tabs(TabLayout::OneLine) | Kind::Tabs(TabLayout::Dock) => {
             draw::fill(ctx, inner, theme.page)?;
             draw::fill(ctx, Area::new(inner.x, inner.y, inner.w, 12.0), theme.surface)?;
             for i in 0..3 {

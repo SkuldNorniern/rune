@@ -34,6 +34,8 @@ pub enum MenuAction {
     Copy(String),
     /// Use this language everywhere.
     SetLanguage(crate::storage::settings::LanguageChoice),
+    SetSitesEdge(crate::storage::settings::Edge),
+    SetBarEdge(crate::storage::settings::Edge),
     /// Use this colour theme.
     SetTheme(crate::storage::settings::ThemeChoice),
     /// Does a keyboard shortcut's action, as if its key were pressed.

@@ -536,7 +536,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         }
     }
     if shell.settings_open {
-        let hot = super::settings::item_at(size, shell.mouse);
+        let hot = super::settings::item_at(size, shell.mouse, shell.settings_scroll);
         super::settings::draw(ctx, size, shell, hot, &ui, &theme)?;
     }
     if let Some(window) = &shell.window {

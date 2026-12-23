@@ -37,7 +37,7 @@ use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
 use crate::storage::history::HistoryStore;
 use suggest::{Pick, Row};
-use crate::storage::settings::{LanguageChoice, ThemeChoice};
+use crate::storage::settings::{Edge, LanguageChoice, ThemeChoice};
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::{Area, Theme};
@@ -153,6 +153,8 @@ pub struct Shell {
     tab_scroll: f32,
     /// How far the dock's site cells are scrolled, in pixels.
     site_scroll: f32,
+    /// How far the settings card's body is scrolled, in pixels.
+    settings_scroll: f32,
     /// The site whose pages are open in the dock, by host.
     open_site: Option<String>,
     /// The selected tab the list was last scrolled to show.
@@ -947,6 +949,12 @@ impl Shell {
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointerUp { x, y, button: button_code(*button).unwrap_or(0) })
             }
+            WindowEvent::Scroll(scroll) if self.settings_open => {
+                let max = settings::max_scroll(self.size);
+                let before = self.settings_scroll;
+                self.settings_scroll = (self.settings_scroll - scroll.delta_y as f32).clamp(0.0, max);
+                self.settings_scroll != before
+            }
             WindowEvent::Scroll(scroll) if scroll.modifiers.command() => {
                 // Ctrl with the wheel zooms the page and never reaches it.
                 self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
@@ -1120,6 +1128,12 @@ impl Shell {
                         let _ = aurea::window::clipboard::set_text(&text);
                     }
                     Some(MenuAction::SetLanguage(choice)) => self.set_language(choice),
+                    Some(MenuAction::SetSitesEdge(edge)) => {
+                        self.registry.borrow_mut().change_settings(|s| s.sites_edge = edge);
+                    }
+                    Some(MenuAction::SetBarEdge(edge)) => {
+                        self.registry.borrow_mut().change_settings(|s| s.bar_edge = edge);
+                    }
                     Some(MenuAction::SetTheme(choice)) => {
                         self.registry.borrow_mut().change_settings(|s| s.theme = choice);
                     }
@@ -1442,12 +1456,55 @@ impl Shell {
         if button != MouseButton::Left {
             return false;
         }
-        match settings::item_at(size, self.mouse) {
+        use crate::storage::settings::{BarStyle, TabLayout};
+        match settings::item_at(size, self.mouse, self.settings_scroll) {
             Some(settings::Item::Theme(choice)) => {
                 self.registry.borrow_mut().change_settings(|s| s.theme = choice);
             }
-            Some(settings::Item::Tabs(layout)) => {
+            Some(settings::Item::Preset(preset)) => {
+                let (sites, bar) = preset.edges();
+                self.registry.borrow_mut().change_settings(|s| {
+                    s.tabs = TabLayout::Dock;
+                    s.sites_edge = sites;
+                    s.bar_edge = bar;
+                });
+            }
+            Some(settings::Item::Mode(layout)) => {
                 self.registry.borrow_mut().change_settings(|s| s.tabs = layout);
+            }
+            Some(item @ (settings::Item::SitesEdge | settings::Item::BarEdge)) => {
+                let sites = item == settings::Item::SitesEdge;
+                let mut items = Vec::new();
+                for (edge, text) in [
+                    (Edge::Left, Text::EdgeLeft),
+                    (Edge::Top, Text::EdgeTop),
+                    (Edge::Right, Text::EdgeRight),
+                    (Edge::Bottom, Text::EdgeBottom),
+                ] {
+                    let action = if sites { MenuAction::SetSitesEdge(edge) } else { MenuAction::SetBarEdge(edge) };
+                    items.push((self.lang.text(text).to_string(), action));
+                }
+                self.menu = menu::Menu::new(settings::menu_at(size, self.settings_scroll, item), items);
+                self.anim.set(view::Anim::Menu, 0.0);
+            }
+            Some(settings::Item::Floating) => {
+                self.registry.borrow_mut().change_settings(|s| {
+                    s.bar_style = if s.bar_style == BarStyle::Floating { BarStyle::Fixed } else { BarStyle::Floating };
+                });
+            }
+            Some(settings::Item::Place(place)) => {
+                if self.registry.borrow().settings().bar_style == BarStyle::Floating {
+                    self.registry.borrow_mut().change_settings(|s| s.bar_place = place);
+                }
+            }
+            Some(settings::Item::HideScroll) => {
+                self.registry.borrow_mut().change_settings(|s| s.hide_on_scroll = !s.hide_on_scroll);
+            }
+            Some(settings::Item::PagePictures) => {
+                self.registry.borrow_mut().change_settings(|s| s.page_pictures = !s.page_pictures);
+            }
+            Some(settings::Item::Blend) => {
+                self.registry.borrow_mut().change_settings(|s| s.blend = !s.blend);
             }
             Some(settings::Item::Icons) => {
                 self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
@@ -1465,7 +1522,7 @@ impl Shell {
                     .into_iter()
                     .map(|(choice, text)| (self.lang.text(text).to_string(), MenuAction::SetLanguage(choice)))
                     .collect();
-                self.menu = menu::Menu::new(settings::language_menu_at(size), items);
+                self.menu = menu::Menu::new(settings::menu_at(size, self.settings_scroll, settings::Item::Language), items);
                 self.anim.set(view::Anim::Menu, 0.0);
             }
             Some(settings::Item::Done) => self.settings_open = false,
@@ -2341,6 +2398,7 @@ impl Shell {
             tab_scroll: 0.0,
             site_scroll: 0.0,
             open_site: None,
+            settings_scroll: 0.0,
             revealed: None,
             viewport_sent: None,
             writer: None,
