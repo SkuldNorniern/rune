@@ -2,11 +2,41 @@
 //! search row. Pure data here; drawing and keys live in the window code.
 
 use crate::browser::TabId;
+use crate::browser::shortcuts::Shortcut;
+use super::lang::Text;
 use crate::storage::history::Entry;
 
 /// Most open tabs listed, and most remembered pages listed.
 const TABS: usize = 4;
 const VISITS: usize = 5;
+/// Most rows in the panel at once; an empty query lists fewer of each.
+const ROWS: usize = 10;
+
+/// The commands the panel offers, in the order it lists them.
+pub const COMMANDS: [Shortcut; 8] = [
+    Shortcut::NewTab,
+    Shortcut::ReopenClosedTab,
+    Shortcut::Find,
+    Shortcut::ZoomIn,
+    Shortcut::ZoomOut,
+    Shortcut::ZoomReset,
+    Shortcut::ToggleSidebar,
+    Shortcut::DevTools,
+];
+
+/// The name a command has in the panel.
+pub fn command_text(shortcut: Shortcut) -> Text {
+    match shortcut {
+        Shortcut::NewTab => Text::NewTab,
+        Shortcut::ReopenClosedTab => Text::MenuReopen,
+        Shortcut::Find => Text::FindPlaceholder,
+        Shortcut::ZoomIn => Text::MenuZoomIn,
+        Shortcut::ZoomOut => Text::MenuZoomOut,
+        Shortcut::ZoomReset => Text::ZoomReset,
+        Shortcut::ToggleSidebar => Text::CmdToggleSidebar,
+        _ => Text::MenuConsole,
+    }
+}
 
 /// What choosing a row does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +45,8 @@ pub enum Pick {
     Tab(TabId),
     /// Go to a remembered page.
     Visit(String),
+    /// Run a command.
+    Command(Shortcut),
     /// Search for the text as typed (or open it as an address).
     Search,
 }
@@ -22,48 +54,55 @@ pub enum Pick {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub pick: Pick,
-    /// The page's title, or the address when there is none.
+    /// The page's title, the command's name, or the address when there is no title.
     pub title: String,
-    /// Shown dim after the title: the host, or what the row is.
-    pub detail: String,
     /// The page address, for the icon of a remembered page.
     pub url: String,
 }
 
-/// The rows for `query`. Empty when there is nothing typed.
+/// The rows for `query`: with nothing typed, the latest remembered pages and
+/// the commands; otherwise open tabs that match, remembered pages, matching
+/// commands, then a search row.
 /// `tabs` are the open tabs of the current workspace: id, title, address.
-pub fn rows(query: &str, tabs: &[(TabId, String, String)], visits: &[Entry]) -> Vec<Row> {
+pub fn rows(query: &str, tabs: &[(TabId, String, String)], visits: &[Entry], commands: &[(Shortcut, String)]) -> Vec<Row> {
     let query = query.trim();
-    if query.is_empty() {
-        return Vec::new();
-    }
     let needle = query.to_lowercase();
     let hit = |title: &str, url: &str| title.to_lowercase().contains(&needle) || url.to_lowercase().contains(&needle);
     let mut out = Vec::new();
     let mut listed = Vec::new();
-    for (id, title, url) in tabs.iter().filter(|(_, t, u)| hit(t, u)).take(TABS) {
-        listed.push(url.clone());
-        out.push(Row {
-            pick: Pick::Tab(*id),
-            title: shown_title(title, url),
-            detail: host(url).to_string(),
-            url: url.clone(),
-        });
-    }
-    for entry in visits.iter().filter(|e| !listed.contains(&e.url)).take(VISITS) {
+    let tab_rows: Vec<Row> = if needle.is_empty() {
+        Vec::new()
+    } else {
+        tabs.iter()
+            .filter(|(_, t, u)| hit(t, u))
+            .take(TABS)
+            .map(|(id, title, url)| {
+                listed.push(url.clone());
+                Row { pick: Pick::Tab(*id), title: shown_title(title, url), url: url.clone() }
+            })
+            .collect()
+    };
+    out.extend(tab_rows);
+    let shown_visits = if needle.is_empty() { 4 } else { VISITS };
+    for entry in visits.iter().filter(|e| !listed.contains(&e.url)).take(shown_visits) {
         out.push(Row {
             pick: Pick::Visit(entry.url.clone()),
             title: shown_title(&entry.title, &entry.url),
-            detail: host(&entry.url).to_string(),
             url: entry.url.clone(),
         });
     }
-    out.push(Row {
-        pick: Pick::Search,
-        title: query.to_string(),
-        detail: String::new(),
-        url: String::new(),
-    });
+    let commands_shown = if needle.is_empty() { 4 } else { COMMANDS.len() };
+    for (shortcut, label) in commands
+        .iter()
+        .filter(|(_, label)| needle.is_empty() || label.to_lowercase().contains(&needle))
+        .take(commands_shown)
+    {
+        out.push(Row { pick: Pick::Command(*shortcut), title: label.clone(), url: String::new() });
+    }
+    if !needle.is_empty() {
+        out.push(Row { pick: Pick::Search, title: query.to_string(), url: String::new() });
+    }
+    out.truncate(ROWS);
     out
 }
 
@@ -128,15 +167,15 @@ mod tests {
     }
 
     #[test]
-    fn nothing_typed_gives_no_rows() {
-        assert!(rows("  ", &[], &[]).is_empty());
+    fn nothing_typed_gives_no_search_row() {
+        assert!(rows("  ", &[], &[], &[]).iter().all(|r| r.pick != Pick::Search));
     }
 
     #[test]
     fn tabs_then_visits_then_search() {
         let tabs = [(TabId::new(1), "Rust Book".to_string(), "https://doc.rust-lang.org/book/".to_string())];
         let visits = [visit("https://doc.rust-lang.org/book/", "Rust Book"), visit("https://news.test/rust", "")];
-        let out = rows("rust", &tabs, &visits);
+        let out = rows("rust", &tabs, &visits, &[]);
         assert_eq!(out[0].pick, Pick::Tab(TabId::new(1)));
         // The page already open is not listed twice.
         assert_eq!(out[1].pick, Pick::Visit("https://news.test/rust".into()));

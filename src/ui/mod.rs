@@ -1221,14 +1221,21 @@ impl Shell {
             }
         }
         // A click on a suggestion row chooses it.
-        if button == MouseButton::Left && self.editing {
+        // A click in the panel keeps it open: on its rows it chooses, on its field it places the caret.
+        if button == MouseButton::Left && was_editing {
+            self.editing = true;
             let rows = self.suggestion_rows();
             let new_tab = snapshot_is_new_tab(self);
-            let anchor = view::suggestion_anchor(&view::layout(self.size, self.console_open, self.sidebar_w()), new_tab);
-            if let Some(i) = view::suggestion_at(anchor, rows.len(), self.mouse) {
+            let l = view::layout(self.size, self.console_open, self.sidebar_w());
+            if let Some(i) = view::suggestion_at(&l, new_tab, rows.len(), self.mouse) {
                 let row = rows[i].clone();
                 return self.accept_suggestion(row);
             }
+            if view::panel_contains(&l, new_tab, rows.len(), self.mouse) {
+                return true;
+            }
+            // A click outside the panel ends editing; the click itself still happens.
+            self.editing = false;
         }
         // An error page's own controls.
         if button == MouseButton::Left
@@ -1702,8 +1709,16 @@ impl Shell {
             .iter()
             .map(|t| (t.id, t.title.clone(), t.url.clone()))
             .collect();
-        let visits = self.history.matching(snapshot.profile, &query, 16);
-        suggest::rows(&query, &tabs, &visits)
+        let visits = if query.is_empty() {
+            self.history.most_visited(snapshot.profile, 8)
+        } else {
+            self.history.matching(snapshot.profile, &query, 16)
+        };
+        let commands: Vec<(Shortcut, String)> = suggest::COMMANDS
+            .iter()
+            .map(|s| (*s, self.lang.text(suggest::command_text(*s)).to_string()))
+            .collect();
+        suggest::rows(&query, &tabs, &visits, &commands)
     }
 
     /// Does what a suggestion row says. Returns whether to redraw.
@@ -1718,6 +1733,11 @@ impl Shell {
             Pick::Visit(url) => {
                 self.omnibox = TextInput::start(&url);
                 self.submit_omnibox()
+            }
+            Pick::Command(shortcut) => {
+                self.editing = false;
+                self.omnibox = TextInput::default();
+                self.perform(shortcut)
             }
             Pick::Search => self.submit_omnibox(),
         }
@@ -2075,6 +2095,9 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::Right => KeyCode::Right,
         Key::F12 => KeyCode::F12,
         Key::B => KeyCode::B,
+        Key::K => KeyCode::K,
+        Key::D => KeyCode::D,
+        Key::F6 => KeyCode::F6,
         Key::Up => KeyCode::Up,
         Key::Down => KeyCode::Down,
     }

@@ -109,6 +109,8 @@ pub struct Layout {
     pub console: Option<Area>,
 }
 
+/// The widest the title button gets.
+const TITLE_MAX: f32 = 440.0;
 const CONSOLE: f32 = 200.0;
 const CONSOLE_LINE: f32 = 18.0;
 
@@ -122,6 +124,12 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
     let top = (TOOLBAR - BUTTON) / 2.0;
     let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
     let omnibox_x = content_x + 8.0 + 3.0 * (BUTTON + 4.0) + 6.0;
+    // The title is centred over the page, as far as the buttons on either side allow.
+    let left = omnibox_x;
+    let right = w - CARD_GAP - CAPTIONS - BUTTON - 6.0;
+    let mid = (content_x + w - CAPTIONS) / 2.0;
+    let half = (mid - left).min(right - mid).clamp(0.0, TITLE_MAX / 2.0);
+    let title = Area::new(mid - half, top, half * 2.0, BUTTON);
     let page = Area::new(
         content_x,
         TOOLBAR,
@@ -134,7 +142,7 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
-        omnibox: Area::new(omnibox_x, top, (w - CARD_GAP - CAPTIONS - BUTTON - 6.0 - omnibox_x).max(0.0), BUTTON),
+        omnibox: title,
         menu: Area::new(w - CARD_GAP - CAPTIONS - BUTTON, top, BUTTON, BUTTON),
         page,
         console: console_open.then(|| {
@@ -352,7 +360,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
 
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
     sidebar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
-    shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    toolbar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
     if let Some(caret) = rename_field(ctx, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
     }
@@ -379,7 +387,9 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui, &theme)?;
     }
-    suggestions(ctx, &l, &snapshot, shell, &ui, &theme)?;
+    if let Some(caret) = suggestions(ctx, &l, &snapshot, shell, &ui, &theme)? {
+        shell.ime_area = Some(caret);
+    }
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
     caption_bar(ctx, shell, &theme)?;
     // Keyboard focus: an accent ring. The omnibox shows its own while typing.
@@ -546,30 +556,48 @@ fn tooltip(
 }
 
 /// Height of one suggestion row.
-pub const SUGGEST_ROW: f32 = 32.0;
+pub const SUGGEST_ROW: f32 = 40.0;
+/// The panel's width over the page, its field's height, and the space around both.
+pub const PANEL_W: f32 = 640.0;
+const PANEL_FIELD: f32 = 36.0;
+const PANEL_PAD: f32 = 8.0;
 
-/// The suggestion popup under the omnibox, for `rows` rows.
-pub fn suggestion_area(omnibox: Area, rows: usize) -> Area {
-    Area::new(omnibox.x, omnibox.bottom() + 6.0, omnibox.w, rows as f32 * SUGGEST_ROW + 8.0)
+/// Where the panel's rows start, from its top edge.
+fn panel_rows_top(new_tab: bool) -> f32 {
+    if new_tab { PANEL_PAD } else { PANEL_PAD * 2.0 + PANEL_FIELD }
 }
 
-/// Where the suggestions hang: under the toolbar field, or under the large field on a new tab.
-pub fn suggestion_anchor(l: &Layout, new_tab: bool) -> Area {
-    if new_tab { new_tab_field(l.page) } else { l.omnibox }
+/// The panel: over the page under the title, or under the large field on a new
+/// tab (where the field itself is the input). It shows `rows` rows.
+pub fn panel(l: &Layout, new_tab: bool, rows: usize) -> Area {
+    let list = rows as f32 * SUGGEST_ROW;
+    if new_tab {
+        let field = new_tab_field(l.page);
+        let h = if rows == 0 { 0.0 } else { list + 2.0 * PANEL_PAD };
+        return Area::new(field.x, field.bottom() + PANEL_PAD, field.w, h);
+    }
+    let w = (l.page.w - 24.0).clamp(0.0, PANEL_W);
+    let x = l.page.x + (l.page.w - w) / 2.0;
+    Area::new(x, TOOLBAR + PANEL_PAD, w, panel_rows_top(false) + list + PANEL_PAD)
 }
 
-/// The row under `point`, if the popup of `rows` rows is there.
-pub fn suggestion_at(omnibox: Area, rows: usize, point: (f32, f32)) -> Option<usize> {
-    let area = suggestion_area(omnibox, rows);
+/// Whether the pointer is on the panel, field included.
+pub fn panel_contains(l: &Layout, new_tab: bool, rows: usize, point: (f32, f32)) -> bool {
+    panel(l, new_tab, rows).contains(point)
+}
+
+/// The row under `point`, if the panel of `rows` rows is there.
+pub fn suggestion_at(l: &Layout, new_tab: bool, rows: usize, point: (f32, f32)) -> Option<usize> {
+    let area = panel(l, new_tab, rows);
     if rows == 0 || !area.contains(point) {
         return None;
     }
-    let index = ((point.1 - area.y - 4.0) / SUGGEST_ROW).floor();
+    let index = ((point.1 - area.y - panel_rows_top(new_tab)) / SUGGEST_ROW).floor();
     (index >= 0.0 && (index as usize) < rows).then_some(index as usize)
 }
 
-/// The open suggestions: a popup under the omnibox, one row each, the matched
-/// part of each title in bold and the host dim at the end.
+/// The panel: the address field (typed text, with its caret) and the rows
+/// below it. Returns the caret's place for the input method, when the field is shown.
 fn suggestions(
     ctx: &mut dyn DrawingContext,
     l: &Layout,
@@ -577,43 +605,57 @@ fn suggestions(
     shell: &mut Shell,
     ui: &Font,
     theme: &Theme,
-) -> AureaResult<()> {
-    let rows = shell.suggestion_rows();
-    if rows.is_empty() {
+) -> AureaResult<Option<Rect>> {
+    if !shell.editing {
         shell.anim.set(Anim::Popup, 0.0);
-        return Ok(());
+        return Ok(None);
     }
-    // The popup fades in and drops into place, like the menus.
+    let new_tab = snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal);
+    let rows = shell.suggestion_rows();
+    if new_tab && rows.is_empty() {
+        return Ok(None);
+    }
+    // The panel fades in and drops into place, like the menus.
     let shown = shell.anim.to(Anim::Popup, 1.0);
-    let rest = suggestion_area(suggestion_anchor(l, snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)), rows.len());
+    let rest = panel(l, new_tab, rows.len());
     let area = Area::new(rest.x, rest.y - (1.0 - shown) * 6.0, rest.w, rest.h);
     draw::shadow(ctx, area, POPUP_RADIUS, theme.shadow)?;
     draw::round(ctx, area, POPUP_RADIUS, draw::mix(theme.surface, theme.raised, shown))?;
     draw::round_outline(ctx, area, POPUP_RADIUS, 1.0, theme.border)?;
+
+    let mut caret = None;
+    if !new_tab {
+        let field = Area::new(area.x + PANEL_PAD, area.y + PANEL_PAD, area.w - 2.0 * PANEL_PAD, PANEL_FIELD);
+        draw::round(ctx, field, RADIUS, theme.field)?;
+        draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
+        let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
+        let hint = shell.lang.text(Text::OmniboxPlaceholder);
+        caret = Some(text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme)?);
+    }
+
     let query = shell.omnibox.text.trim().to_string();
     let bold = Font::new(shell.lang.font_family(), 13.0).weight(FontWeight::Bold);
+    let top = area.y + panel_rows_top(new_tab);
     for (i, row) in rows.iter().enumerate() {
-        let r = Area::new(area.x + 4.0, area.y + 4.0 + i as f32 * SUGGEST_ROW, area.w - 8.0, SUGGEST_ROW);
+        let r = Area::new(area.x + PANEL_PAD / 2.0, top + i as f32 * SUGGEST_ROW, area.w - PANEL_PAD, SUGGEST_ROW);
         if shell.suggest_highlight.unwrap_or(0) == i || r.contains(shell.mouse) {
             draw::round(ctx, r, RADIUS, theme.hover)?;
         }
-        let icon = Area::new(r.x + 8.0, r.y + (r.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        let icon = Area::new(r.x + 10.0, r.y + (r.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
         suggestion_icon(ctx, icon, row, snapshot, shell, theme)?;
-        let detail = match row.pick {
-            Pick::Tab(_) => shell.lang.text(Text::SuggestTab).to_string(),
-            Pick::Search => shell.lang.text(Text::SuggestSearch).to_string(),
-            Pick::Visit(_) => row.detail.clone(),
+        let kind = match row.pick {
+            Pick::Tab(_) => shell.lang.text(Text::SuggestTab),
+            Pick::Visit(_) => shell.lang.text(Text::KindHistory),
+            Pick::Command(_) => shell.lang.text(Text::KindCommand),
+            Pick::Search => shell.lang.text(Text::SuggestSearch),
         };
-        let detail_w = if detail.is_empty() { 0.0 } else { ctx.measure_text(&detail, ui)?.width + 16.0 };
-        let text = Area::new(r.x + 32.0, r.y, r.w - 32.0 - 10.0 - detail_w, r.h);
+        let kind_w = ctx.measure_text(kind, ui)?.width;
+        let text = Area::new(r.x + 40.0, r.y, r.w - 40.0 - kind_w - 24.0, r.h);
         emphasised(ctx, &row.title, &query, text, ui, &bold, theme)?;
-        if !detail.is_empty() {
-            let w = ctx.measure_text(&detail, ui)?.width;
-            let y = r.y + (r.h - ui.size) / 2.0;
-            draw::text(ctx, &detail, r.right() - 10.0 - w, y, ui, theme.faint)?;
-        }
+        let y = r.y + (r.h - ui.size) / 2.0;
+        draw::text(ctx, kind, r.right() - 12.0 - kind_w, y, ui, theme.faint)?;
     }
-    Ok(())
+    Ok(caret)
 }
 
 /// A suggestion's icon: the open tab's site icon, a remembered page's icon or
@@ -644,6 +686,7 @@ fn suggestion_icon(
                 None => icons::draw(ctx, a, Icon::Globe, theme.dim),
             }
         }
+        Pick::Command(_) => icons::draw(ctx, a, Icon::Menu, theme.dim),
         Pick::Search => icons::draw(ctx, a, Icon::Search, theme.dim),
     }
 }
@@ -1065,112 +1108,51 @@ fn toolbar(
     button(ctx, l.reload, reload, can_reload, t, theme)?;
     let t = hover(shell, Hit::Menu, hovered);
     button(ctx, l.menu, Icon::Menu, true, t, theme)?;
-
-    // At rest the field is a plain filled shape; only focus draws a ring.
-    let field = l.omnibox;
-    draw::round(ctx, field, RADIUS, theme.field)?;
-    // On a new tab the large field takes the typing (see `new_tab_content`).
-    let on_new_tab = tab.is_some_and(|t| t.state == LoadState::Internal);
-    if shell.editing && !on_new_tab {
-        draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
-    }
-    let shown = tab
-        .filter(|t| t.state != LoadState::Internal)
-        .map(|t| t.url.clone())
-        .unwrap_or_default();
-    if shell.editing {
-        // While typing, the icon says what Enter does: a search, or the kind of the highlighted row.
-        let rows = shell.suggestion_rows();
-        let at = shell.suggest_highlight.unwrap_or(0).min(rows.len().saturating_sub(1));
-        let icon = match rows.get(at).map(|r| &r.pick) {
-            Some(Pick::Tab(_) | Pick::Visit(_)) => Icon::Globe,
-            _ => Icon::Search,
-        };
-        let glyph = Area::new(field.x + 8.0, field.y + (field.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
-        icons::draw(ctx, glyph, icon, theme.dim)?;
-    } else {
-        security_icon(ctx, field, &shown, theme)?;
-    }
-    let inner = Area::new(field.x + 32.0, field.y, field.w - 44.0, field.h);
-    if shell.editing && !on_new_tab {
-        let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        return text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme).map(Some);
-    }
-    if shown.is_empty() {
-        if !on_new_tab {
-            let hint = shell.lang.text(Text::OmniboxPlaceholder);
-            draw::label(ctx, hint, inner, ui, theme.faint)?;
-        }
-    } else {
-        origin(ctx, inner, &shown, shell, ui, theme)?;
+    // While editing, the address is typed in the panel (see `suggestions`).
+    if !shell.editing {
+        title_button(ctx, l, snapshot, shell, hovered, ui, theme)?;
     }
     Ok(None)
 }
 
-/// The icon at the start of the address field: a lock for `https`, a warning
-/// for `http`, a globe for other pages and a search glyph where there is no page.
-fn security_icon(ctx: &mut dyn DrawingContext, field: Area, url: &str, theme: &Theme) -> AureaResult<()> {
-    let area = Area::new(field.x + 8.0, field.y + (field.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
-    let (icon, tint) = match url.split_once("://").map(|(scheme, _)| scheme) {
-        Some("https") => (Icon::Lock, theme.dim),
-        Some("http") => (Icon::Warning, theme.warn),
-        Some(_) => (Icon::Globe, theme.dim),
-        None => (Icon::Search, theme.faint),
-    };
-    icons::draw(ctx, area, icon, tint)
-}
-
-/// The address at rest: the host stands out, the rest is quiet, `https://`
-/// is implied, and a page over plain `http://` is marked not secure.
-fn origin(
+/// The title of the page and its host, centred over the page, as one button
+/// that opens the panel. An insecure page shows a warning and its word first.
+fn title_button(
     ctx: &mut dyn DrawingContext,
-    inner: Area,
-    url: &str,
-    shell: &Shell,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    hovered: Option<Hit>,
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return draw::label(ctx, url, inner, ui, theme.text);
+    let area = l.omnibox;
+    let t = hover(shell, Hit::Omnibox, hovered);
+    highlight(ctx, area, theme.surface, t, theme)?;
+    let Some(tab) = snapshot.selected_tab().filter(|t| t.state != LoadState::Internal) else {
+        return Ok(());
     };
-    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (host, path) = rest.split_at(host_end);
-    let mut x = inner.x;
-    if scheme == "http" {
-        let tag = shell.lang.text(Text::NotSecure);
-        let w = ctx.measure_text(tag, ui)?.width + 16.0;
-        let chip = Area::new(x, inner.y + 6.0, w, inner.h - 12.0);
-        draw::round(ctx, chip, RADIUS, draw::mix(theme.field, theme.warn, 0.14))?;
-        draw::centred(ctx, tag, chip, ui, theme.warn)?;
-        x = chip.right() + 8.0;
-    } else if scheme != "https" {
-        let prefix = format!("{scheme}://");
-        draw::label(
-            ctx,
-            &prefix,
-            Area::new(x, inner.y, inner.right() - x, inner.h),
-            ui,
-            theme.dim,
-        )?;
-        x += ctx.measure_text(&prefix, ui)?.width;
+    let title = tab_label(shell, tab);
+    let host = suggest::host(&tab.url);
+    let host = if host == tab.url { "" } else { host };
+    let insecure = tab.url.starts_with("http://");
+    let tag = shell.lang.text(Text::NotSecure);
+    const GAP: f32 = 8.0;
+    let tag_w = if insecure { icons::SIZE + 4.0 + ctx.measure_text(tag, ui)?.width } else { 0.0 };
+    let title_w = ctx.measure_text(&title, ui)?.width;
+    let host_w = if host.is_empty() { 0.0 } else { GAP + ctx.measure_text(host, ui)?.width };
+    let total = tag_w + if insecure { GAP } else { 0.0 } + title_w + host_w;
+    let mut x = area.x + ((area.w - total) / 2.0).max(4.0);
+    let y = area.y + (area.h - ui.size) / 2.0;
+    if insecure {
+        let icon = Area::new(x, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        icons::draw(ctx, icon, Icon::Warning, theme.warn)?;
+        draw::text(ctx, tag, x + icons::SIZE + 4.0, y, ui, theme.warn)?;
+        x += tag_w + GAP;
     }
-    let host_w = ctx.measure_text(host, ui)?.width;
-    draw::label(
-        ctx,
-        host,
-        Area::new(x, inner.y, inner.right() - x, inner.h),
-        ui,
-        theme.text,
-    )?;
-    let x = x + host_w;
-    if !path.is_empty() && x < inner.right() {
-        draw::label(
-            ctx,
-            path,
-            Area::new(x, inner.y, inner.right() - x, inner.h),
-            ui,
-            theme.dim,
-        )?;
+    draw::text(ctx, &title, x, y, ui, theme.text)?;
+    if !host.is_empty() {
+        draw::text(ctx, host, x + title_w + GAP, y, ui, theme.dim)?;
     }
     Ok(())
 }

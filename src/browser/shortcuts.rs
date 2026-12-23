@@ -41,6 +41,9 @@ pub enum Key {
     Minus,
     Zero,
     B,
+    K,
+    D,
+    F6,
     Up,
     Down,
 }
@@ -53,7 +56,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 16] = [
+const KEYS: [Key; 19] = [
     Key::T,
     Key::W,
     Key::L,
@@ -70,6 +73,9 @@ const KEYS: [Key; 16] = [
     Key::B,
     Key::Up,
     Key::Down,
+    Key::K,
+    Key::D,
+    Key::F6,
 ];
 
 /// Every key and modifier combination that is a shortcut.
@@ -96,7 +102,7 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::T, true, true, false) => Some(Shortcut::ReopenClosedTab),
         (Key::T, true, false, false) => Some(Shortcut::NewTab),
         (Key::W, true, false, false) => Some(Shortcut::CloseTab),
-        (Key::L, true, false, false) => Some(Shortcut::FocusOmnibox),
+        (Key::L, true, false, false) | (Key::K, true, false, false) | (Key::D, false, false, true) | (Key::F6, false, false, false) => Some(Shortcut::FocusOmnibox),
         (Key::F, true, false, false) => Some(Shortcut::Find),
         (Key::Equals, true, false, false) | (Key::Equals, true, true, false) => Some(Shortcut::ZoomIn),
         (Key::Minus, true, false, false) => Some(Shortcut::ZoomOut),
@@ -129,7 +135,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 24);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 
