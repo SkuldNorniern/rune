@@ -6,7 +6,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use aurea::elements::{Axis, Stack};
-use aurea::render::{Canvas, RendererBackend, request_canvas_redraw};
+use aurea::render::{Canvas, request_canvas_redraw};
 use aurea::{AureaResult, Container, Window, WindowEvent};
 
 use super::draw::{self, Area};
@@ -158,7 +158,7 @@ impl App {
         if cfg!(windows) {
             window.set_title_bar(aurea::window::TitleBar::Custom)?;
         }
-        let canvas = Canvas::new((WIDTH as u32, HEIGHT as u32), RendererBackend::Cpu)?;
+        let canvas = Canvas::new_preferring_gpu((WIDTH as u32, HEIGHT as u32))?;
         let dark = aurea::platform::prefers_dark().unwrap_or(false);
         // Pages are written for blending in sRGB, as other browsers do.
         canvas.set_blend_space(aurea::render::BlendSpace::Srgb)?;
