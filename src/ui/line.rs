@@ -213,7 +213,9 @@ pub fn draw(
     ctx.clip_rect(strip.rect())?;
     let result = (|| -> AureaResult<()> {
         for (tab, area) in snapshot.tabs.iter().zip(&areas) {
-            if area.clipped(strip).w <= 0.0 || dragging == Some(tab.id) {
+            // An icon tab at the edge of a scrolled strip shows whole or not at all.
+            let shown = area.clipped(strip).w;
+            if shown <= 0.0 || (area.w < TITLE_MIN && shown < area.w - 0.5) || dragging == Some(tab.id) {
                 continue;
             }
             draw_tab(ctx, *area, tab, snapshot, shell, hovered, ui, theme)?;

@@ -152,7 +152,12 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
     let right = w - CARD_GAP - CAPTIONS - BUTTON - 6.0;
     let mid = (content_x + w - CAPTIONS) / 2.0;
     let half = (mid - left).min(right - mid).clamp(0.0, TITLE_MAX / 2.0);
-    let title = Area::new(mid - half, top, half * 2.0, BUTTON);
+    let title = if half * 2.0 < TITLE_CENTRED_MIN {
+        // Too narrow to centre: it takes all the room between the buttons.
+        Area::new(left, top, (right - left).clamp(0.0, TITLE_MAX), BUTTON)
+    } else {
+        Area::new(mid - half, top, half * 2.0, BUTTON)
+    };
     let page = Area::new(
         content_x,
         TOOLBAR,
@@ -173,6 +178,11 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
         }),
     }
 }
+
+/// Below this width the title no longer keeps to the middle of the page.
+const TITLE_CENTRED_MIN: f32 = 280.0;
+/// The host shows as long as this much of the title still fits.
+const TITLE_READABLE: f32 = 140.0;
 
 /// Tab row `index` as it sits when the list is scrolled down by `scroll`.
 pub fn row(index: usize, scroll: f32, sb: f32) -> Area {
@@ -858,19 +868,14 @@ fn sidebar(
     result?;
     restored?;
     tab_scroll_thumb(ctx, list, snapshot.tabs.len(), shell, theme)?;
-    // While a tab is dragged, a line shows where it would land.
-    if shell.tab_press.is_some_and(|p| p.active) {
-        let index = drop_index(shell.mouse.1, shell.tab_scroll, snapshot.tabs.len());
-        let y = ROWS_TOP + index as f32 * ROW - shell.tab_scroll - 2.0;
-        draw::round(ctx, Area::new(12.0, y, sb - 24.0, 2.0), 1.0, theme.accent)?;
-    }
     // The dragged tab lifts off the list and follows the pointer.
     if let Some(press) = shell.tab_press.filter(|p| p.active)
         && let Some(index) = snapshot.tabs.iter().position(|t| t.id == press.tab)
     {
         let tab = &snapshot.tabs[index];
         let base = row(index, shell.tab_scroll, sb);
-        let lifted = Area::new(base.x, base.y + (shell.mouse.1 - press.origin.1), base.w, base.h);
+        let y = (base.y + shell.mouse.1 - press.origin.1).clamp(list.y, (list.bottom() - base.h).max(list.y));
+        let lifted = Area::new(base.x, y, base.w, base.h);
         draw::shadow(ctx, lifted, RADIUS, theme.shadow)?;
         draw::round(ctx, lifted, RADIUS, theme.raised)?;
         draw::round_outline(ctx, lifted, RADIUS, 1.0, theme.border)?;
@@ -949,8 +954,15 @@ fn tab_rows(
 ) -> AureaResult<()> {
     let sb = shell.sidebar_w();
     let collapsed = is_collapsed(sb);
+    // A dragged tab leaves its row, and the others make room where it would land.
+    let dragged = shell.tab_press.filter(|p| p.active).and_then(|p| snapshot.tabs.iter().position(|t| t.id == p.tab));
+    let landing = drop_index(shell.mouse.1, shell.tab_scroll, snapshot.tabs.len());
     for (i, tab) in snapshot.tabs.iter().enumerate() {
-        let full = row(i, shell.tab_scroll, sb);
+        if dragged == Some(i) {
+            continue;
+        }
+        let slot = dragged.map_or(i, |from| slot_while_dragging(i, from, landing));
+        let full = row(slot, shell.tab_scroll, sb);
         if full.clipped(*list).h <= 0.0 {
             continue;
         }
@@ -1253,10 +1265,17 @@ fn title_button(
     let tag = shell.lang.text(Text::NotSecure);
     const GAP: f32 = 8.0;
     let tag_w = if insecure { icons::SIZE + 4.0 + ctx.measure_text(tag, ui)?.width } else { 0.0 };
-    let title_w = ctx.measure_text(&title, ui)?.width;
+    const PAD: f32 = 8.0;
+    let lead = tag_w + if insecure { GAP } else { 0.0 };
+    let room = (area.w - 2.0 * PAD - lead).max(0.0);
+    let full_w = ctx.measure_text(&title, ui)?.width;
     let host_w = if host.is_empty() { 0.0 } else { GAP + ctx.measure_text(host, ui)?.width };
-    let total = tag_w + if insecure { GAP } else { 0.0 } + title_w + host_w;
-    let mut x = area.x + ((area.w - total) / 2.0).max(4.0);
+    // Short of room, a long title is cut first, down to a readable length; then the host goes.
+    let host_fits = !host.is_empty() && full_w.min(TITLE_READABLE) + host_w <= room;
+    let host_w = if host_fits { host_w } else { 0.0 };
+    let title_w = full_w.min(room - host_w);
+    let title_area = |x: f32| Area::new(x, area.y, title_w, area.h);
+    let mut x = area.x + PAD + (room - title_w - host_w) / 2.0;
     let y = area.y + (area.h - ui.size) / 2.0;
     if insecure {
         let icon = Area::new(x, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
@@ -1264,8 +1283,8 @@ fn title_button(
         draw::text(ctx, tag, x + icons::SIZE + 4.0, y, ui, theme.warn)?;
         x += tag_w + GAP;
     }
-    draw::text(ctx, &title, x, y, ui, theme.text)?;
-    if !host.is_empty() {
+    draw::label(ctx, &title, title_area(x), ui, theme.text)?;
+    if host_fits {
         draw::text(ctx, host, x + title_w + GAP, y, ui, theme.dim)?;
     }
     Ok(())
@@ -1876,6 +1895,12 @@ pub fn draw_icon(
     ctx.draw_image_rect(image, Area::new(a.x + inset, a.y + inset, a.w - 2.0 * inset, a.h - 2.0 * inset).rect())
 }
 
+/// The row tab `i` shows in while tab `from` is dragged over row `to`.
+fn slot_while_dragging(i: usize, from: usize, to: usize) -> usize {
+    let without = if i > from { i - 1 } else { i };
+    if without >= to { without + 1 } else { without }
+}
+
 /// Where a tab dragged to height `y` would land among `count` tabs, scrolled by `scroll`.
 pub fn drop_index(y: f32, scroll: f32, count: usize) -> usize {
     if count == 0 {
@@ -1901,11 +1926,11 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         Hit::Omnibox => l.omnibox,
         Hit::NewTab if super::line::active(sb) => super::line::new_tab_area(size),
         Hit::NewTab => l.new_tab,
+        Hit::Downloads if is_collapsed(sb) && !super::line::active(sb) => rail_downloads(sb, size.1),
         Hit::Downloads => super::line::downloads_area(size),
         Hit::MemoryReload => memory_reload_area(l.page),
         Hit::Sidebar => sidebar_toggle(sb),
         Hit::Profile => profile_area(sb, size.1),
-        Hit::Downloads if is_collapsed(sb) => rail_downloads(sb, size.1),
         Hit::Tab(id) => {
             let i = index_of(id)?;
             let full = row(i, tab_scroll, sb);
@@ -1922,4 +1947,28 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         _ => return None,
     };
     Some(area)
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn the_title_keeps_clear_of_the_buttons_at_every_width() {
+        for w in (420..2000).step_by(20) {
+            for sb in [56.0, 180.0, 232.0] {
+                let l = layout((w as f32, 700.0), false, sb);
+                assert!(l.omnibox.x >= l.reload.right(), "{w} {sb}");
+                assert!(l.omnibox.w == 0.0 || l.omnibox.right() <= l.menu.x, "{w} {sb}");
+            }
+        }
+    }
+
+    #[test]
+    fn rows_make_room_for_a_dragged_tab() {
+        let slots = |from, to| (0..5).filter(|i| *i != from).map(|i| slot_while_dragging(i, from, to)).collect::<Vec<_>>();
+        assert_eq!(slots(1, 1), [0, 2, 3, 4]);
+        assert_eq!(slots(1, 3), [0, 1, 2, 4]);
+        assert_eq!(slots(4, 0), [1, 2, 3, 4]);
+    }
 }
