@@ -278,7 +278,7 @@ fn mini_pill(ctx: &mut dyn DrawingContext, strip: Area, vertical: bool, theme: &
     } else {
         Area::new(strip.x + strip.w * 0.4, strip.y + (strip.h - 5.0) / 2.0, strip.w * 0.5, 5.0)
     };
-    draw::round(ctx, pill, 2.5, theme.field)
+    draw::round(ctx, pill, 2.5, theme.faint)
 }
 
 /// The settings card, over a dimmed window.
@@ -374,7 +374,16 @@ fn draw_item(
         Item::Mode(mode) => {
             let selected = settings.tabs == mode;
             let text = if mode == TabLayout::Sidebar { Text::TabsSidebar } else { Text::TabsOneLine };
-            tile(ctx, area, hot, selected, Kind::Tabs(mode), lang.text(text), small, theme)
+            // The same picture box as the layout pictures, so the rows match in size.
+            if hot {
+                draw::round(ctx, area, RADIUS, theme.hover)?;
+            }
+            let picture = Area::new(area.x + (area.w - THUMB_W) / 2.0, area.y + 8.0, THUMB_W, THUMB_H);
+            thumb(ctx, picture, Kind::Tabs(mode), theme)?;
+            if selected {
+                draw::round_outline(ctx, Area::new(picture.x - 3.0, picture.y - 3.0, picture.w + 6.0, picture.h + 6.0), RADIUS, FOCUS_RING, theme.accent)?;
+            }
+            draw::centred(ctx, lang.text(text), Area::new(area.x, picture.bottom() + 6.0, area.w, 18.0), small, if selected { theme.text } else { theme.dim })
         }
         Item::Theme(choice) => {
             let text = match choice {
@@ -418,14 +427,22 @@ fn draw_item(
             let segs = [(Place::Start, Text::PlaceStart), (Place::Middle, Text::PlaceMiddle), (Place::End, Text::PlaceEnd)];
             let index = segs.iter().position(|(p, _)| *p == place).unwrap_or(0);
             let on = settings.bar_place == place;
-            // Three segments make a track; the chosen one is raised on it.
-            draw::round(ctx, area, 7.0, theme.field)?;
-            draw::round_outline(ctx, area, 7.0, 1.0, theme.border)?;
-            if on {
+            // The three segments read as one control: one track outline, the chosen part raised.
+            // Off unless the bar floats: the row is dimmed and its clicks are ignored.
+            let seg0 = Area::new(area.x - index as f32 * SEG_W, area.y, SEG_W * 3.0, area.h);
+            if index == 0 {
+                draw::round(ctx, seg0, 7.0, if floating { theme.field } else { theme.hover })?;
+                draw::round_outline(ctx, seg0, 7.0, 1.0, theme.border)?;
+            }
+            if on && floating {
                 draw::round(ctx, area, 7.0, theme.raised)?;
                 draw::round_outline(ctx, area, 7.0, 1.0, theme.accent)?;
             }
-            let color = if !floating { theme.faint } else if on { theme.text } else { theme.dim };
+            let color = match (floating, on) {
+                (false, _) => theme.faint,
+                (true, true) => theme.text,
+                (true, false) => theme.dim,
+            };
             draw::centred(ctx, lang.text(segs[index].1), area, small, color)
         }
         Item::HideScroll | Item::PagePictures | Item::Blend | Item::Icons | Item::DarkPages => {
