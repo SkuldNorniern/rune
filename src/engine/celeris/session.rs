@@ -519,9 +519,9 @@ async fn run(
                         document.browser.key_up(&key, &code, modifiers).prevented
                     };
                     // Keys the page did not use scroll it, as the window's arrow keys do.
-                    if pressed && !prevented {
+                    if pressed && !prevented && !document.browser.text_field_focused() {
                         let height = viewport.1 as f32;
-                        key_scroll(&mut document.browser, &key, height);
+                        key_scroll(&mut document.browser, &key, modifiers.shift, height);
                     }
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
@@ -681,11 +681,14 @@ async fn run(
 const KEY_SCROLL_STEP: f32 = 48.0;
 
 /// Scrolls the document for a navigation key the page did not use.
-fn key_scroll(browser: &mut Browser, key: &str, page_height: f32) {
+fn key_scroll(browser: &mut Browser, key: &str, shift: bool, page_height: f32) {
     let (x, y) = browser.scroll_offset();
     let dy = match key {
         "ArrowUp" => -KEY_SCROLL_STEP,
         "ArrowDown" => KEY_SCROLL_STEP,
+        // Space pages down; Shift+Space pages up.
+        " " if shift => -page_height * 0.9,
+        " " => page_height * 0.9,
         "PageUp" => -page_height * 0.9,
         "PageDown" => page_height * 0.9,
         "Home" => f32::MIN,

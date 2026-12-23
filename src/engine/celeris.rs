@@ -11,6 +11,8 @@ use crate::browser::{ProfileId, TabId};
 use crate::paths::engine_dir;
 
 #[cfg(test)]
+mod input_tests;
+#[cfg(test)]
 mod leak_tests;
 mod icon;
 mod session;
