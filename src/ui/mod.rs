@@ -161,6 +161,8 @@ pub struct Shell {
     damage: Option<Area>,
     /// The sidebar edge is being dragged to a new width.
     resizing: bool,
+    /// A press on the sidebar edge: the edge resizes once the pointer moves `DRAG_START` pixels.
+    edge_press: Option<(f32, f32)>,
     /// The control keyboard focus is on, if any.
     focus: Option<Hit>,
     /// A tab pressed with the pointer: a drag reorders it once the pointer moves.
@@ -715,12 +717,14 @@ impl Shell {
         // A release, anywhere, ends a press that was waiting to become a window move.
         if matches!(event, WindowEvent::MouseButton { button: MouseButton::Left, pressed: false, .. }) {
             self.window_press = None;
+            self.edge_press = None;
         }
         // Losing the window closes its popups.
         if matches!(event, WindowEvent::Unfocused | WindowEvent::Minimized) {
             let open = self.menu.is_some();
             // The release of a held button may never arrive once the window is left.
             self.resizing = false;
+            self.edge_press = None;
             self.tab_press = None;
             self.window_press = None;
             self.button_press = None;
@@ -799,6 +803,15 @@ impl Shell {
                         if let Some(window) = &self.window {
                             let _ = window.start_move();
                         }
+                        return true;
+                    }
+                }
+                if let Some(origin) = self.edge_press {
+                    let (dx, dy) = (self.mouse.0 - origin.0, self.mouse.1 - origin.1);
+                    if (dx * dx + dy * dy).sqrt() >= DRAG_START {
+                        self.edge_press = None;
+                        self.resizing = true;
+                        self.drag_sidebar(self.mouse.0);
                         return true;
                     }
                 }
@@ -884,7 +897,7 @@ impl Shell {
             } => {
                 self.mouse = (*x as f32, *y as f32);
                 if *button == MouseButton::Left && self.at_sidebar_edge() {
-                    self.resizing = true;
+                    self.edge_press = Some(self.mouse);
                     return true;
                 }
                 // Chrome buttons act when the press is released on them, not on the press.
@@ -2217,6 +2230,7 @@ impl Shell {
             tip: None,
             damage: None,
             resizing: false,
+            edge_press: None,
             focus: None,
             tab_press: None,
             window_press: None,
@@ -2987,6 +3001,32 @@ mod interaction_tests {
         assert!(shell.window_press.is_some(), "two pixels is still a click");
         shell.event(&move_to((empty + 5.0, 8.0)));
         assert!(shell.window_press.is_none(), "past the threshold the window move starts");
+    }
+
+    #[test]
+    fn a_sidebar_edge_press_resizes_only_after_the_drag_threshold() {
+        let mut shell = shell(2);
+        lay_out(&mut shell);
+        let edge = shell.sidebar_w();
+        shell.event(&pointer(MouseButton::Left, true, (edge, 300.0)));
+        assert!(shell.edge_press.is_some() && !shell.resizing, "the press waits");
+        shell.event(&move_to((edge + 2.0, 300.0)));
+        assert!(!shell.resizing, "two pixels is still a click");
+        shell.event(&move_to((edge + 5.0, 300.0)));
+        assert!(shell.resizing && shell.edge_press.is_none(), "past the threshold the edge resizes");
+        shell.event(&pointer(MouseButton::Left, false, (edge + 5.0, 300.0)));
+        assert!(!shell.resizing, "the release ends the resize");
+    }
+
+    #[test]
+    fn a_release_on_the_sidebar_edge_ends_a_press_that_never_resized() {
+        let mut shell = shell(2);
+        lay_out(&mut shell);
+        let edge = shell.sidebar_w();
+        shell.event(&pointer(MouseButton::Left, true, (edge, 300.0)));
+        shell.event(&pointer(MouseButton::Left, false, (edge, 300.0)));
+        shell.event(&move_to((edge + 9.0, 300.0)));
+        assert!(!shell.resizing && shell.edge_press.is_none(), "a plain click never resizes");
     }
 
     #[test]

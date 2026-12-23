@@ -242,6 +242,7 @@ impl App {
             damage: None,
             fullscreen: false,
             resizing: false,
+            edge_press: None,
             focus: None,
             tab_press: None,
             window_press: None,
