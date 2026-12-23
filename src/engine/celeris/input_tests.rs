@@ -386,10 +386,10 @@ impl Rig {
         self.send(EngineCommand::PageKey { tab, key: "Enter".into(), code: "Enter".into(), modifiers: Default::default(), pressed: true })
     }
 
-    fn chord(&mut self, key: &str, code: &str, shift: bool) {
+    fn chord(&mut self, key: &str, code: &str, shift: bool) -> Vec<EngineEvent> {
         let tab = self.tab;
         let modifiers = KeyModifiers { ctrl: true, shift, ..Default::default() };
-        self.send(EngineCommand::PageKey { tab, key: key.into(), code: code.into(), modifiers, pressed: true });
+        self.send(EngineCommand::PageKey { tab, key: key.into(), code: code.into(), modifiers, pressed: true })
     }
 
     /// A press with `clicks` clicks in a row (2 for a double click).
@@ -436,3 +436,35 @@ fn ctrl_a_then_typing_replaces_the_field() {
     assert_eq!(submitted(&rig.enter()).as_deref(), Some("new"));
 }
 
+
+/// The text the page copied, from its copy event.
+fn copied(events: &[EngineEvent]) -> Option<String> {
+    events.iter().find_map(|e| match e {
+        EngineEvent::PageCopied { text, .. } => Some(text.clone()),
+        _ => None,
+    })
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_drag_selects_text_and_ctrl_c_copies_it() {
+    let mut rig = Rig::new(&tall_page("<p style='font-size:20px;margin:0'>hello world</p>"));
+    let tab = rig.tab;
+    rig.send(EngineCommand::PagePointerDown { tab, x: 1.0, y: 10.0, button: 0, clicks: 1 });
+    rig.send(EngineCommand::PagePointerMove { tab, x: 400.0, y: 10.0 });
+    rig.send(EngineCommand::PagePointerUp { tab, x: 400.0, y: 10.0, button: 0 });
+    let events = rig.chord("c", "KeyC", false);
+    let text = copied(&events).expect("Ctrl+C copies the selection");
+    assert!(text.contains("hello world"), "the dragged text is copied, got {text:?}");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn ctrl_a_then_copy_keeps_the_line_breaks() {
+    let mut rig = Rig::new(&tall_page("<p style='margin:0'>first</p><p style='margin:0'>second</p>"));
+    rig.chord("a", "KeyA", false);
+    let events = rig.chord("c", "KeyC", false);
+    let text = copied(&events).expect("Ctrl+C copies the page selection");
+    assert!(text.contains("first") && text.contains("second"), "got {text:?}");
+    assert!(text.contains('\n'), "the two paragraphs keep a line break between them, got {text:?}");
+}
