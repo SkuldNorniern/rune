@@ -496,13 +496,14 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell, &theme)?;
-    if dock {
-        super::dock_view::draw(ctx, size, shell, &snapshot, hovered, &ui, &theme)?;
-    }
     if snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
         && let Some(caret) = new_tab_content(ctx, &l, &snapshot, shell, &ui, &theme)?
     {
         shell.ime_area = Some(caret);
+    }
+    // The dock comes after the page and its new tab content, so nothing they draw shows over it.
+    if dock {
+        super::dock_view::draw(ctx, size, shell, &snapshot, hovered, &ui, &theme)?;
     }
     if !one_line && !dock {
         zoom_indicator(ctx, &l, shell, hovered, &ui, &theme)?;
