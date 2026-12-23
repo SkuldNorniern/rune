@@ -423,6 +423,8 @@ fn settings_pictures() {
         for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
             for size in [WINDOW, NARROW] {
                 let (mut shell, _log) = sample(lang, appearance);
+                // The dock is the layout behind the card, as the user sees it.
+                shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::Dock);
                 shell.settings_open = true;
                 let rgba = render(&mut shell, size);
                 write_png(&dir, &format!("{prefix}{theme}-settings-{tag}-{}x{}.png", size.0, size.1), size, rgba);

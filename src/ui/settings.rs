@@ -218,12 +218,13 @@ pub fn menu_at(size: (f32, f32), scroll: f32, item: Item) -> (f32, f32) {
     (d.x, d.bottom() + 4.0)
 }
 
-/// The window picture of a preset or mode: a page, and the strips of the layout.
+/// The window picture of a preset: a page, the site dots and the address pill in their strips.
 fn preset_picture(ctx: &mut dyn DrawingContext, a: Area, sites: Edge, bar: Edge, theme: &Theme) -> AureaResult<()> {
     draw::round(ctx, a, 6.0, theme.border)?;
     let inner = Area::new(a.x + 1.0, a.y + 1.0, a.w - 2.0, a.h - 2.0);
     draw::fill(ctx, inner, theme.page)?;
-    let strip = |e: Edge, rest: Area| -> (Area, Area) {
+    // The strip on an edge, and the rest of the window beside it.
+    let cut = |e: Edge, rest: Area| -> (Area, Area) {
         let (t_v, t_h) = (inner.w * 0.2, inner.h * 0.24);
         match e {
             Edge::Left => (Area::new(rest.x, rest.y, t_v, rest.h), Area::new(rest.x + t_v, rest.y, rest.w - t_v, rest.h)),
@@ -233,19 +234,51 @@ fn preset_picture(ctx: &mut dyn DrawingContext, a: Area, sites: Edge, bar: Edge,
         }
     };
     if sites == bar {
-        let (s, _) = strip(sites, inner);
-        draw::fill(ctx, s, theme.surface)?;
+        let (strip, _) = cut(sites, inner);
+        draw::fill(ctx, strip, theme.surface)?;
+        mini_dots(ctx, strip, matches!(sites, Edge::Left | Edge::Right), theme)?;
+        mini_pill(ctx, strip, matches!(sites, Edge::Left | Edge::Right), theme)?;
     } else {
         // The vertical edge is cut first, as in the window.
         let (first, second) = if matches!(sites, Edge::Left | Edge::Right) { (sites, bar) } else { (bar, sites) };
-        let (s1, rest) = strip(first, inner);
-        let (s2, _) = strip(second, rest);
-        draw::fill(ctx, s1, theme.surface)?;
-        draw::fill(ctx, s2, theme.surface)?;
-        let accent = if first == sites { s1 } else { s2 };
-        draw::round(ctx, Area::new(accent.x + 3.0, accent.y + 3.0, accent.w.min(6.0), accent.h.min(6.0)), 2.0, theme.accent)?;
+        let (s1, rest) = cut(first, inner);
+        let (s2, _) = cut(second, rest);
+        for (strip, edge, is_sites) in [(s1, first, first == sites), (s2, second, second == sites)] {
+            draw::fill(ctx, strip, theme.surface)?;
+            let vertical = matches!(edge, Edge::Left | Edge::Right);
+            if is_sites {
+                mini_dots(ctx, strip, vertical, theme)?;
+            } else {
+                mini_pill(ctx, strip, vertical, theme)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// Three small site squares along a strip: a column on a vertical one, a row otherwise.
+fn mini_dots(ctx: &mut dyn DrawingContext, strip: Area, vertical: bool, theme: &Theme) -> AureaResult<()> {
+    let colors = [theme.accent, theme.dim, theme.border];
+    for (i, color) in colors.into_iter().enumerate() {
+        let step = i as f32 * 7.0;
+        let dot = if vertical {
+            Area::new(strip.x + (strip.w - 4.0) / 2.0, strip.y + 4.0 + step, 4.0, 4.0)
+        } else {
+            Area::new(strip.x + 4.0 + step, strip.y + (strip.h - 4.0) / 2.0, 4.0, 4.0)
+        };
+        draw::round(ctx, dot, 1.0, color)?;
+    }
+    Ok(())
+}
+
+/// The address pill along a strip; on a vertical one, a small square for the search button.
+fn mini_pill(ctx: &mut dyn DrawingContext, strip: Area, vertical: bool, theme: &Theme) -> AureaResult<()> {
+    let pill = if vertical {
+        Area::new(strip.x + (strip.w - 6.0) / 2.0, strip.y + strip.h - 14.0, 6.0, 6.0)
+    } else {
+        Area::new(strip.x + strip.w * 0.4, strip.y + (strip.h - 5.0) / 2.0, strip.w * 0.5, 5.0)
+    };
+    draw::round(ctx, pill, 2.5, theme.field)
 }
 
 /// The settings card, over a dimmed window.
@@ -385,11 +418,15 @@ fn draw_item(
             let segs = [(Place::Start, Text::PlaceStart), (Place::Middle, Text::PlaceMiddle), (Place::End, Text::PlaceEnd)];
             let index = segs.iter().position(|(p, _)| *p == place).unwrap_or(0);
             let on = settings.bar_place == place;
-            let picked_color = if floating { theme.text } else { theme.faint };
+            // Three segments make a track; the chosen one is raised on it.
+            draw::round(ctx, area, 7.0, theme.field)?;
+            draw::round_outline(ctx, area, 7.0, 1.0, theme.border)?;
             if on {
-                draw::round(ctx, area, 7.0, if floating { theme.raised } else { theme.field })?;
+                draw::round(ctx, area, 7.0, theme.raised)?;
+                draw::round_outline(ctx, area, 7.0, 1.0, theme.accent)?;
             }
-            draw::centred(ctx, lang.text(segs[index].1), area, small, if on { picked_color } else { theme.dim })
+            let color = if !floating { theme.faint } else if on { theme.text } else { theme.dim };
+            draw::centred(ctx, lang.text(segs[index].1), area, small, color)
         }
         Item::HideScroll | Item::PagePictures | Item::Blend | Item::Icons | Item::DarkPages => {
             if hot {
