@@ -2,8 +2,64 @@
 
 use rusqlite::{Connection, params};
 
+/// Which tab layout the window uses: the sidebar, or one line under the toolbar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TabLayout {
+    /// Tabs in a sidebar, open or as a rail of icons.
+    #[default]
+    Sidebar,
+    /// Tabs in the top line; the selected one holds the address.
+    OneLine,
+}
+
+impl TabLayout {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sidebar => "sidebar",
+            Self::OneLine => "one_line",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "sidebar" => Some(Self::Sidebar),
+            "one_line" => Some(Self::OneLine),
+            _ => None,
+        }
+    }
+}
+
+/// The language of menus, settings and Rune's own pages.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LanguageChoice {
+    /// The system's language.
+    #[default]
+    System,
+    English,
+    Korean,
+}
+
+impl LanguageChoice {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::English => "en",
+            Self::Korean => "ko",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "system" => Some(Self::System),
+            "en" => Some(Self::English),
+            "ko" => Some(Self::Korean),
+            _ => None,
+        }
+    }
+}
+
 /// Which colours the window uses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum ThemeChoice {
     /// Dark or light, as the system says.
     #[default]
@@ -45,6 +101,8 @@ pub struct Settings {
     pub sidebar_width: u32,
     /// Whether the sidebar shows only its icons.
     pub sidebar_collapsed: bool,
+    pub tabs: TabLayout,
+    pub language: LanguageChoice,
 }
 
 impl Default for Settings {
@@ -54,6 +112,8 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             sidebar_width: SIDEBAR_DEFAULT,
             sidebar_collapsed: false,
+            tabs: TabLayout::Sidebar,
+            language: LanguageChoice::System,
         }
     }
 }
@@ -75,6 +135,8 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
                 }
             }
             "sidebar_collapsed" => settings.sidebar_collapsed = value == "1",
+            "tabs" => settings.tabs = TabLayout::parse(&value).unwrap_or_default(),
+            "language" => settings.language = LanguageChoice::parse(&value).unwrap_or_default(),
             _ => {}
         }
     }
@@ -88,6 +150,8 @@ pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> 
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('theme', ?1)", params![settings.theme.as_str()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidebar_width', ?1)", params![settings.sidebar_width.to_string()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidebar_collapsed', ?1)", params![if settings.sidebar_collapsed { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tabs', ?1)", params![settings.tabs.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('language', ?1)", params![settings.language.as_str()])?;
     tx.commit()
 }
 
@@ -105,6 +169,8 @@ mod tests {
             theme: ThemeChoice::Dark,
             sidebar_width: 300,
             sidebar_collapsed: true,
+            tabs: TabLayout::OneLine,
+            language: LanguageChoice::Korean,
         };
         save(&mut conn, &changed).expect("save");
         assert_eq!(load(&conn).expect("load"), changed);

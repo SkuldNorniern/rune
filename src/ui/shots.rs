@@ -411,3 +411,22 @@ fn real_page_pictures() {
         }
     }
 }
+
+/// The settings card over the window, in both languages, themes and sizes.
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn settings_pictures() {
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui4".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            for size in [WINDOW, NARROW] {
+                let (mut shell, _log) = sample(lang, appearance);
+                shell.settings_open = true;
+                let rgba = render(&mut shell, size);
+                write_png(&dir, &format!("{prefix}{theme}-settings-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+            }
+        }
+    }
+}

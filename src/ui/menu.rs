@@ -32,6 +32,8 @@ pub enum MenuAction {
     Download(u64, DownloadAction),
     /// Put text on the clipboard.
     Copy(String),
+    /// Use this language everywhere.
+    SetLanguage(crate::storage::settings::LanguageChoice),
     /// Use this colour theme.
     SetTheme(crate::storage::settings::ThemeChoice),
     /// Does a keyboard shortcut's action, as if its key were pressed.

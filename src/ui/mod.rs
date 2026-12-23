@@ -9,6 +9,7 @@ mod images;
 mod lang;
 mod menu;
 mod motion;
+mod settings;
 #[cfg(test)]
 mod shots;
 mod suggest;
@@ -33,7 +34,7 @@ use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
 use crate::storage::history::HistoryStore;
 use suggest::{Pick, Row};
-use crate::storage::settings::ThemeChoice;
+use crate::storage::settings::{LanguageChoice, ThemeChoice};
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::{Area, Theme};
@@ -160,6 +161,8 @@ pub struct Shell {
     tab_press: Option<TabPress>,
     /// Whether an error page shows its technical detail.
     details_open: bool,
+    /// The settings card is open over the window.
+    settings_open: bool,
     /// The native window, for moving, maximising and closing it. Tests have none.
     window: Option<std::rc::Rc<aurea::Window>>,
     /// Remembered pages, for omnibox suggestions and the new tab page.
@@ -632,6 +635,14 @@ impl Shell {
                 return true;
             }
         }
+        // The settings card takes Escape before anything else (a menu it opened is closed first).
+        if self.settings_open
+            && let WindowEvent::KeyInput { key: KeyCode::Escape, pressed: true, .. } = event
+            && self.menu.is_none()
+        {
+            self.settings_open = false;
+            return true;
+        }
         if self.menu.is_some()
             && let Some(redraw) = self.menu_event(event)
         {
@@ -898,6 +909,7 @@ impl Shell {
                     Some(MenuAction::Copy(text)) => {
                         let _ = aurea::window::clipboard::set_text(&text);
                     }
+                    Some(MenuAction::SetLanguage(choice)) => self.set_language(choice),
                     Some(MenuAction::SetTheme(choice)) => {
                         self.registry.borrow_mut().change_settings(|s| s.theme = choice);
                     }
@@ -1157,6 +1169,54 @@ impl Shell {
         self.command(Command::SwitchWorkspace(snapshot.workspaces[next].id))
     }
 
+    /// A press while the settings card is open: its controls act, a press outside
+    /// the card closes it. Always consumed, so nothing under the card reacts.
+    fn settings_click(&mut self, button: MouseButton) -> bool {
+        let size = self.size;
+        if button != MouseButton::Left {
+            return false;
+        }
+        match settings::item_at(size, self.mouse) {
+            Some(settings::Item::Theme(choice)) => {
+                self.registry.borrow_mut().change_settings(|s| s.theme = choice);
+            }
+            Some(settings::Item::Tabs(layout)) => {
+                self.registry.borrow_mut().change_settings(|s| s.tabs = layout);
+            }
+            Some(settings::Item::Icons) => {
+                self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
+            }
+            Some(settings::Item::Language) => {
+                let choices = [
+                    (LanguageChoice::System, Text::LangSystem),
+                    (LanguageChoice::English, Text::LangEnglish),
+                    (LanguageChoice::Korean, Text::LangKorean),
+                ];
+                let items = choices
+                    .into_iter()
+                    .map(|(choice, text)| (self.lang.text(text).to_string(), MenuAction::SetLanguage(choice)))
+                    .collect();
+                self.menu = menu::Menu::new(settings::language_menu_at(size), items);
+                self.anim.set(view::Anim::Menu, 0.0);
+            }
+            Some(settings::Item::Done) => self.settings_open = false,
+            None => {
+                if !settings::card_contains(size, self.mouse) {
+                    self.settings_open = false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Changes the language everywhere: this window, and the pages Rune draws.
+    fn set_language(&mut self, choice: LanguageChoice) {
+        self.registry.borrow_mut().change_settings(|s| s.language = choice);
+        self.lang = Lang::resolve(choice);
+        #[cfg(feature = "celeris")]
+        crate::engine::celeris::set_page_language(self.lang.tag());
+    }
+
     fn click(&mut self, button: MouseButton, modifiers: aurea::Modifiers, clicks: u32) -> bool {
         // A pointer press moves keyboard focus off the controls.
         self.focus = None;
@@ -1165,6 +1225,9 @@ impl Shell {
                 return false;
             }
             self.rename = None;
+        }
+        if self.settings_open {
+            return self.settings_click(button);
         }
         let snapshot = self.controller.snapshot();
         let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
@@ -1368,6 +1431,10 @@ impl Shell {
             Shortcut::Reload => tab.is_some_and(|t| self.command(Command::Reload(t))),
             Shortcut::Back => tab.is_some_and(|t| self.command(Command::Back(t))),
             Shortcut::Forward => tab.is_some_and(|t| self.command(Command::Forward(t))),
+            Shortcut::Settings => {
+                self.settings_open = true;
+                true
+            }
             Shortcut::DevTools => {
                 if self.controller.capabilities().devtools {
                     self.command(Command::OpenDevTools);
@@ -1603,6 +1670,7 @@ impl Shell {
         }
         items.push((format!("{}{}", check(settings.show_icons), lang.text(Text::ShowSiteIcons)), MenuAction::ToggleSiteIcons));
         items.push(separator());
+        items.push((format!("{}\tCtrl+,", lang.text(Text::MenuSettings)), MenuAction::Run(Shortcut::Settings)));
         items.push((format!("{}\tF12", lang.text(Text::MenuConsole)), MenuAction::Run(Shortcut::DevTools)));
         let button = view::layout(self.size, self.console_open, self.sidebar_w()).menu;
         self.menu = menu::Menu::anchored((button.right() - 216.0, button.bottom() + 6.0), items);
@@ -1899,6 +1967,7 @@ impl Shell {
             focus: None,
             tab_press: None,
             details_open: false,
+            settings_open: false,
             window: None,
             history: HistoryStore::new(false),
             suggest_highlight: None,
@@ -2098,6 +2167,7 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::K => KeyCode::K,
         Key::D => KeyCode::D,
         Key::F6 => KeyCode::F6,
+        Key::Comma => KeyCode::Comma,
         Key::Up => KeyCode::Up,
         Key::Down => KeyCode::Down,
     }

@@ -56,6 +56,22 @@ pub enum Text {
     KindHistory,
     KindCommand,
     CmdToggleSidebar,
+    SettingsTitle,
+    SettingsDone,
+    GroupAppearance,
+    GroupTabs,
+    GroupLanguage,
+    TabsSidebar,
+    TabsOneLine,
+    ShowIcons,
+    ShowIconsNote,
+    LanguageName,
+    LanguageNote,
+    LangSystem,
+    LangEnglish,
+    LangKorean,
+    MenuSettings,
+
     ButtonReload,
     ButtonBack,
     ButtonDetails,
@@ -92,6 +108,16 @@ pub enum Text {
 }
 
 impl Lang {
+    /// The language a setting names; the system choice asks the system.
+    pub fn resolve(choice: crate::storage::settings::LanguageChoice) -> Self {
+        use crate::storage::settings::LanguageChoice;
+        match choice {
+            LanguageChoice::System => Self::detect(),
+            LanguageChoice::English => Self::En,
+            LanguageChoice::Korean => Self::Ko,
+        }
+    }
+
     pub fn detect() -> Self {
         let wanted = std::env::var("RUNE_LANG")
             .ok()
@@ -224,6 +250,37 @@ impl Lang {
             (Self::Ko, Text::KindCommand) => "명령",
             (Self::En, Text::CmdToggleSidebar) => "Toggle sidebar",
             (Self::Ko, Text::CmdToggleSidebar) => "사이드바 열기/닫기",
+            (Self::En, Text::SettingsTitle) => "Settings",
+            (Self::Ko, Text::SettingsTitle) => "설정",
+            (Self::En, Text::SettingsDone) => "Done",
+            (Self::Ko, Text::SettingsDone) => "완료",
+            (Self::En, Text::GroupAppearance) => "APPEARANCE",
+            (Self::Ko, Text::GroupAppearance) => "화면",
+            (Self::En, Text::GroupTabs) => "TABS",
+            (Self::Ko, Text::GroupTabs) => "탭",
+            (Self::En, Text::GroupLanguage) => "LANGUAGE",
+            (Self::Ko, Text::GroupLanguage) => "언어",
+            (Self::En, Text::TabsSidebar) => "Sidebar",
+            (Self::Ko, Text::TabsSidebar) => "사이드바",
+            (Self::En, Text::TabsOneLine) => "One line",
+            (Self::Ko, Text::TabsOneLine) => "한 줄",
+            (Self::En, Text::ShowIcons) => "Show site icons",
+            (Self::Ko, Text::ShowIcons) => "사이트 아이콘 표시",
+            (Self::En, Text::ShowIconsNote) => "In tabs, suggestions and the new tab page.",
+            (Self::Ko, Text::ShowIconsNote) => "탭, 제안 목록, 새 탭 페이지에 표시합니다.",
+            (Self::En, Text::LanguageName) => "Language",
+            (Self::Ko, Text::LanguageName) => "언어",
+            (Self::En, Text::LanguageNote) => "Menus, settings and built-in pages.",
+            (Self::Ko, Text::LanguageNote) => "메뉴, 설정, 내장 페이지에 쓰입니다.",
+            (Self::En, Text::LangSystem) => "Match the system",
+            (Self::Ko, Text::LangSystem) => "시스템 설정 따르기",
+            (Self::En, Text::LangEnglish) => "English",
+            (Self::Ko, Text::LangEnglish) => "English",
+            (Self::En, Text::LangKorean) => "한국어",
+            (Self::Ko, Text::LangKorean) => "한국어",
+            (Self::En, Text::MenuSettings) => "Settings",
+            (Self::Ko, Text::MenuSettings) => "설정",
+
             (Self::En, Text::ErrorAdvice) => "Check the address and your connection, then try again.",
             (Self::Ko, Text::ErrorAdvice) => "주소와 인터넷 연결을 확인한 뒤 다시 시도하세요.",
             (Self::En, Text::ButtonReload) => "Reload",

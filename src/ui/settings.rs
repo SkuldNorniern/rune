@@ -1,0 +1,295 @@
+//! The settings card: one box over the window with the settings that work.
+//! Every change applies at once and is saved by the registry.
+
+use aurea::AureaResult;
+use aurea::render::{Color, DrawingContext, Font, FontWeight};
+
+use super::draw::{self, Area, FOCUS_RING, POPUP_RADIUS, RADIUS, Theme};
+use super::icons::{self, Icon};
+use super::lang::Text;
+use super::Shell;
+use crate::storage::settings::{LanguageChoice, TabLayout, ThemeChoice};
+
+pub const CARD_W: f32 = 600.0;
+const CARD_H: f32 = 500.0;
+const HEADER: f32 = 56.0;
+const PAD: f32 = 16.0;
+/// A row of a group: name and note on the left, a control on the right.
+const ROW: f32 = 62.0;
+/// The tile row at the top of a group.
+const TILES: f32 = 104.0;
+const TILE_H: f32 = 88.0;
+const TILE_GAP: f32 = 8.0;
+const THUMB_W: f32 = 96.0;
+const THUMB_H: f32 = 56.0;
+
+/// What the card can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Item {
+    Theme(ThemeChoice),
+    Tabs(TabLayout),
+    Icons,
+    Language,
+    Done,
+}
+
+/// The tab layouts the card offers.
+const TAB_CHOICES: [TabLayout; 1] = [TabLayout::Sidebar];
+
+/// The card's place in a window of `size`, centred.
+pub fn card(size: (f32, f32)) -> Area {
+    let w = CARD_W.min(size.0 - 2.0 * PAD).max(0.0);
+    let h = CARD_H.min(size.1 - 2.0 * PAD).max(0.0);
+    Area::new((size.0 - w) / 2.0, (size.1 - h) / 2.0, w, h)
+}
+
+/// The boxes of the three groups, top to bottom: appearance, tabs, language.
+fn groups(c: Area) -> [Area; 3] {
+    let x = c.x + PAD;
+    let w = c.w - 2.0 * PAD;
+    [
+        Area::new(x, c.y + HEADER + 30.0, w, TILES),
+        Area::new(x, c.y + HEADER + 166.0, w, TILES + ROW),
+        Area::new(x, c.y + HEADER + 366.0, w, ROW),
+    ]
+}
+
+/// The tiles of a group's top row: `count` of them, spread across the box.
+fn tile_row(group: Area, count: usize) -> Vec<Area> {
+    let avail = group.w - 2.0 * TILE_GAP;
+    let w = (avail - TILE_GAP * (count.max(1) - 1) as f32) / count.max(1) as f32;
+    (0..count)
+        .map(|i| Area::new(group.x + TILE_GAP + i as f32 * (w + TILE_GAP), group.y + TILE_GAP, w, TILE_H))
+        .collect()
+}
+
+fn done_button(c: Area) -> Area {
+    Area::new(c.right() - PAD - 84.0, c.y + 14.0, 84.0, 30.0)
+}
+
+/// The switch of the site icons row, and the language dropdown.
+fn switch(row: Area) -> Area {
+    Area::new(row.right() - 16.0 - 40.0, row.y + (ROW - 22.0) / 2.0, 40.0, 22.0)
+}
+
+fn dropdown(row: Area) -> Area {
+    Area::new(row.right() - 16.0 - 160.0, row.y + 16.0, 160.0, 30.0)
+}
+
+/// Every control of the card with its area, in focus order.
+pub fn items(size: (f32, f32)) -> Vec<(Area, Item)> {
+    let c = card(size);
+    let [appearance, tabs, language] = groups(c);
+    let mut out = Vec::new();
+    for (area, choice) in tile_row(appearance, 3).into_iter().zip([ThemeChoice::System, ThemeChoice::Light, ThemeChoice::Dark]) {
+        out.push((area, Item::Theme(choice)));
+    }
+    for (area, layout) in tile_row(tabs, TAB_CHOICES.len()).into_iter().zip(TAB_CHOICES) {
+        out.push((area, Item::Tabs(layout)));
+    }
+    let icons_row = Area::new(tabs.x, tabs.y + TILES, tabs.w, ROW);
+    out.push((icons_row, Item::Icons));
+    out.push((Area::new(language.x, language.y, language.w, ROW), Item::Language));
+    out.push((done_button(c), Item::Done));
+    out
+}
+
+/// The control under `point`, if any.
+pub fn item_at(size: (f32, f32), point: (f32, f32)) -> Option<Item> {
+    items(size).into_iter().find(|(a, _)| a.contains(point)).map(|(_, item)| item)
+}
+
+/// Whether `point` is on the card itself.
+pub fn card_contains(size: (f32, f32), point: (f32, f32)) -> bool {
+    card(size).contains(point)
+}
+
+/// Where the language menu opens: under its dropdown.
+pub fn language_menu_at(size: (f32, f32)) -> (f32, f32) {
+    let c = card(size);
+    let row = groups(c)[2];
+    let d = dropdown(row);
+    (d.x, d.bottom() + 4.0)
+}
+
+/// The settings card, over a dimmed window.
+pub fn draw(
+    ctx: &mut dyn DrawingContext,
+    size: (f32, f32),
+    shell: &Shell,
+    hovered: Option<Item>,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let bold = Font::new(shell.lang.font_family(), 15.0).weight(FontWeight::Bold);
+    let caption = Font::new(shell.lang.font_family(), 11.0).weight(FontWeight::Bold);
+    let small = Font::new(shell.lang.font_family(), 12.0);
+    draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.scrim)?;
+    let c = card(size);
+    draw::shadow(ctx, c, POPUP_RADIUS, theme.shadow)?;
+    draw::round(ctx, c, POPUP_RADIUS, theme.raised)?;
+    draw::round_outline(ctx, c, POPUP_RADIUS, 1.0, theme.border)?;
+    let title_y = c.y + (HEADER - bold.size) / 2.0 - 2.0;
+    draw::text(ctx, shell.lang.text(Text::SettingsTitle), c.x + 24.0, title_y, &bold, theme.text)?;
+
+    let done = done_button(c);
+    let hot = hovered == Some(Item::Done);
+    draw::round(ctx, done, RADIUS, if hot { theme.hover } else { theme.field })?;
+    draw::centred(ctx, shell.lang.text(Text::SettingsDone), done, &small, theme.text)?;
+
+    let [appearance, tabs, language] = groups(c);
+    let captions = [
+        (Text::GroupAppearance, appearance),
+        (Text::GroupTabs, tabs),
+        (Text::GroupLanguage, language),
+    ];
+    for (text, group) in captions {
+        draw::text(ctx, shell.lang.text(text), group.x + 4.0, group.y - 22.0, &caption, theme.dim)?;
+        draw::round(ctx, group, RADIUS, theme.surface)?;
+        draw::round_outline(ctx, group, RADIUS, 1.0, theme.border)?;
+    }
+
+    let current = shell.registry.borrow().settings().theme;
+    let choices = [
+        (ThemeChoice::System, Text::ThemeSystem),
+        (ThemeChoice::Light, Text::ThemeLight),
+        (ThemeChoice::Dark, Text::ThemeDark),
+    ];
+    for (area, (choice, text)) in tile_row(appearance, 3).into_iter().zip(choices) {
+        let item = Item::Theme(choice);
+        tile(ctx, area, hovered == Some(item), current == choice, Kind::Theme(choice), shell.lang.text(text), &small, theme)?;
+    }
+
+    let layout = shell.registry.borrow().settings().tabs;
+    let tab_names = [(TabLayout::Sidebar, Text::TabsSidebar)];
+    for (area, layout_choice) in tile_row(tabs, TAB_CHOICES.len()).into_iter().zip(TAB_CHOICES) {
+        let text = tab_names.iter().find(|(l, _)| *l == layout_choice).map_or(Text::TabsSidebar, |(_, t)| *t);
+        let item = Item::Tabs(layout_choice);
+        tile(ctx, area, hovered == Some(item), layout == layout_choice, Kind::Tabs(layout_choice), shell.lang.text(text), &small, theme)?;
+    }
+
+    let icons_row = Area::new(tabs.x, tabs.y + TILES, tabs.w, ROW);
+    if hovered == Some(Item::Icons) {
+        draw::round(ctx, icons_row, RADIUS, theme.hover)?;
+    }
+    let on = shell.registry.borrow().settings().show_icons;
+    text_pair(ctx, icons_row, shell.lang.text(Text::ShowIcons), shell.lang.text(Text::ShowIconsNote), ui, &small, theme)?;
+    toggle(ctx, switch(icons_row), on, theme)?;
+
+    let language_row = Area::new(language.x, language.y, language.w, ROW);
+    if hovered == Some(Item::Language) {
+        draw::round(ctx, language_row, RADIUS, theme.hover)?;
+    }
+    text_pair(ctx, language_row, shell.lang.text(Text::LanguageName), shell.lang.text(Text::LanguageNote), ui, &small, theme)?;
+    let d = dropdown(language_row);
+    draw::round(ctx, d, 7.0, theme.field)?;
+    draw::round_outline(ctx, d, 7.0, 1.0, theme.border)?;
+    let name = match shell.registry.borrow().settings().language {
+        LanguageChoice::System => Text::LangSystem,
+        LanguageChoice::English => Text::LangEnglish,
+        LanguageChoice::Korean => Text::LangKorean,
+    };
+    draw::label(ctx, shell.lang.text(name), Area::new(d.x + 12.0, d.y, d.w - 40.0, d.h), ui, theme.text)?;
+    icons::draw(ctx, Area::new(d.right() - 24.0, d.y + (d.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE), Icon::ChevronDown, theme.dim)?;
+    Ok(())
+}
+
+/// The name and the note of a row, on its left.
+fn text_pair(
+    ctx: &mut dyn DrawingContext,
+    row: Area,
+    name: &str,
+    note: &str,
+    ui: &Font,
+    small: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    draw::text(ctx, name, row.x + 16.0, row.y + 12.0, ui, theme.text)?;
+    draw::text(ctx, note, row.x + 16.0, row.y + 34.0, small, theme.dim)
+}
+
+/// A switch: an accent track when on, a knob on the right.
+fn toggle(ctx: &mut dyn DrawingContext, track: Area, on: bool, theme: &Theme) -> AureaResult<()> {
+    let color = if on { theme.accent } else { theme.pressed };
+    draw::round(ctx, track, track.h / 2.0, color)?;
+    let knob = track.h - 4.0;
+    let x = if on { track.right() - knob - 2.0 } else { track.x + 2.0 };
+    draw::round(ctx, Area::new(x, track.y + 2.0, knob, knob), knob / 2.0, theme.raised)
+}
+
+/// What a tile's picture shows.
+#[derive(Clone, Copy)]
+enum Kind {
+    Theme(ThemeChoice),
+    Tabs(TabLayout),
+}
+
+/// A choice: its picture, its name, and a ring when it is the current one.
+#[allow(clippy::too_many_arguments)]
+fn tile(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    hot: bool,
+    selected: bool,
+    kind: Kind,
+    name: &str,
+    small: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    if hot {
+        draw::round(ctx, area, RADIUS, theme.hover)?;
+    }
+    let picture = Area::new(area.x + (area.w - THUMB_W) / 2.0, area.y + 8.0, THUMB_W, THUMB_H);
+    thumb(ctx, picture, kind)?;
+    draw::centred(ctx, name, Area::new(area.x, area.y + 68.0, area.w, 18.0), small, if selected { theme.text } else { theme.dim })?;
+    if selected {
+        draw::round_outline(ctx, area, RADIUS, FOCUS_RING, theme.accent)?;
+    }
+    Ok(())
+}
+
+/// A small window drawn for a choice: light, dark, or split for the system;
+/// a sidebar or a single line of tabs.
+fn thumb(ctx: &mut dyn DrawingContext, a: Area, kind: Kind) -> AureaResult<()> {
+    let light = Theme::LIGHT;
+    let dark = Theme::DARK;
+    draw::round(ctx, a, 6.0, light.border)?;
+    let inner = Area::new(a.x + 1.0, a.y + 1.0, a.w - 2.0, a.h - 2.0);
+    match kind {
+        Kind::Theme(ThemeChoice::Light) => fill_window(ctx, inner, &light, false)?,
+        Kind::Theme(ThemeChoice::Dark) => fill_window(ctx, inner, &dark, false)?,
+        Kind::Theme(ThemeChoice::System) => {
+            let half = inner.w / 2.0;
+            fill_window(ctx, Area::new(inner.x, inner.y, half, inner.h), &light, false)?;
+            fill_window(ctx, Area::new(inner.x + half, inner.y, inner.w - half, inner.h), &dark, false)?;
+        }
+        Kind::Tabs(TabLayout::Sidebar) => {
+            fill_window(ctx, inner, &light, true)?;
+        }
+        Kind::Tabs(TabLayout::OneLine) => {
+            draw::fill(ctx, inner, light.page)?;
+            draw::fill(ctx, Area::new(inner.x, inner.y, inner.w, 12.0), light.surface)?;
+            for i in 0..3 {
+                let x = inner.x + 6.0 + i as f32 * 22.0;
+                let color = if i == 0 { light.accent } else { light.border };
+                draw::round(ctx, Area::new(x, inner.y + 4.0, 16.0, 4.0), 2.0, color)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A window's surface: a page, and optionally a sidebar strip with its rows.
+fn fill_window(ctx: &mut dyn DrawingContext, a: Area, t: &Theme, sidebar: bool) -> AureaResult<()> {
+    draw::fill(ctx, a, t.page)?;
+    if sidebar {
+        let strip = Area::new(a.x, a.y, a.w * 0.36, a.h);
+        draw::fill(ctx, strip, t.surface)?;
+        for i in 0..3 {
+            let y = a.y + 8.0 + i as f32 * 9.0;
+            let color: Color = if i == 0 { t.accent } else { t.border };
+            draw::round(ctx, Area::new(a.x + 5.0, y, strip.w - 10.0, 4.0), 2.0, color)?;
+        }
+    }
+    Ok(())
+}

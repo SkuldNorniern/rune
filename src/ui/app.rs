@@ -76,7 +76,7 @@ pub struct App {
 
 impl App {
     pub fn new(factory: EngineFactory, registry: Registry) -> Rc<Self> {
-        let lang = Lang::detect();
+        let lang = Lang::resolve(registry.settings().language);
         #[cfg(feature = "celeris")]
         crate::engine::celeris::set_page_language(lang.tag());
         Rc::new_cyclic(|me| Self {
@@ -189,7 +189,7 @@ impl App {
             surfaces: setup.surfaces,
             kind,
             registry: Rc::clone(&self.registry),
-            lang: self.lang,
+            lang: Lang::resolve(self.registry.borrow().settings().language),
             omnibox: TextInput::default(),
             rename: None,
             page_press: None,
@@ -233,6 +233,7 @@ impl App {
             focus: None,
             tab_press: None,
             details_open: false,
+            settings_open: false,
             window: Some(Rc::clone(&window)),
             history: HistoryStore::new(kind == WindowKind::Normal),
             suggest_highlight: None,

@@ -399,6 +399,10 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
             draw::round_outline(ctx, area, RADIUS, FOCUS_RING, theme.accent)?;
         }
     }
+    if shell.settings_open {
+        let hot = super::settings::item_at(size, shell.mouse);
+        super::settings::draw(ctx, size, shell, hot, &ui, &theme)?;
+    }
     if let Some(window) = &shell.window {
         let max = caption_buttons(size.0)[1].1;
         window.set_maximize_area(Some(max.rect()))?;

@@ -13,7 +13,7 @@ const VISITS: usize = 5;
 const ROWS: usize = 10;
 
 /// The commands the panel offers, in the order it lists them.
-pub const COMMANDS: [Shortcut; 8] = [
+pub const COMMANDS: [Shortcut; 9] = [
     Shortcut::NewTab,
     Shortcut::ReopenClosedTab,
     Shortcut::Find,
@@ -22,6 +22,7 @@ pub const COMMANDS: [Shortcut; 8] = [
     Shortcut::ZoomReset,
     Shortcut::ToggleSidebar,
     Shortcut::DevTools,
+    Shortcut::Settings,
 ];
 
 /// The name a command has in the panel.
@@ -34,6 +35,7 @@ pub fn command_text(shortcut: Shortcut) -> Text {
         Shortcut::ZoomOut => Text::MenuZoomOut,
         Shortcut::ZoomReset => Text::ZoomReset,
         Shortcut::ToggleSidebar => Text::CmdToggleSidebar,
+        Shortcut::Settings => Text::MenuSettings,
         _ => Text::MenuConsole,
     }
 }

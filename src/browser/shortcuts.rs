@@ -22,6 +22,7 @@ pub enum Shortcut {
     MoveTabUp,
     MoveTabDown,
     DevTools,
+    Settings,
 }
 
 /// The keys shortcuts use.
@@ -44,6 +45,7 @@ pub enum Key {
     K,
     D,
     F6,
+    Comma,
     Up,
     Down,
 }
@@ -56,7 +58,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 19] = [
+const KEYS: [Key; 20] = [
     Key::T,
     Key::W,
     Key::L,
@@ -76,6 +78,7 @@ const KEYS: [Key; 19] = [
     Key::K,
     Key::D,
     Key::F6,
+    Key::Comma,
 ];
 
 /// Every key and modifier combination that is a shortcut.
@@ -116,6 +119,7 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::Right, true, false, true) => Some(Shortcut::NextWorkspace),
         (Key::F12, false, false, false) => Some(Shortcut::DevTools),
         (Key::B, true, false, false) => Some(Shortcut::ToggleSidebar),
+        (Key::Comma, true, false, false) => Some(Shortcut::Settings),
         (Key::Up, true, true, false) => Some(Shortcut::MoveTabUp),
         (Key::Down, true, true, false) => Some(Shortcut::MoveTabDown),
         _ => None,
@@ -135,7 +139,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 24);
+        assert_eq!(all.len(), 25);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 
