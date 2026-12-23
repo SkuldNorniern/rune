@@ -2807,6 +2807,23 @@ mod interaction_tests {
     }
 
     #[test]
+    fn enter_while_composing_hangul_only_ends_the_composition() {
+        let mut shell = shell(1);
+        shell.event(&key(KeyCode::L, true, false));
+        assert!(shell.editing);
+        shell.event(&WindowEvent::ImePreedit { text: "한".into(), cursor: None });
+        // Enter while a syllable is still being composed commits it, and does not go.
+        shell.event(&key(KeyCode::Enter, false, false));
+        assert!(shell.editing, "the address stays open while composing");
+        shell.event(&WindowEvent::ImePreedit { text: String::new(), cursor: None });
+        shell.event(&WindowEvent::TextInput { text: "한".into() });
+        assert_eq!(shell.omnibox.text, "한");
+        // Enter with nothing composing goes to the typed text (a search here), and leaves the field.
+        shell.event(&key(KeyCode::Enter, false, false));
+        assert!(!shell.editing);
+    }
+
+    #[test]
     fn one_line_new_tab_button_stays_on_screen_with_many_tabs() {
         let mut shell = shell(30);
         shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::OneLine);
