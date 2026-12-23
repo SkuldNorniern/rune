@@ -366,13 +366,12 @@ fn draw_item(
                 Preset::Left => Text::LayoutLeft,
                 Preset::Split => Text::LayoutSplit,
             };
-            if hot {
-                draw::round(ctx, area, RADIUS, theme.hover)?;
-            }
             let picture = Area::new(area.x + (area.w - THUMB_W) / 2.0, area.y + 8.0, THUMB_W, THUMB_H);
             preset_picture(ctx, picture, sites, bar, theme)?;
             if picked {
                 draw::round_outline(ctx, Area::new(picture.x - 3.0, picture.y - 3.0, picture.w + 6.0, picture.h + 6.0), RADIUS, FOCUS_RING, theme.accent)?;
+            } else if hot {
+                draw::round_outline(ctx, picture, RADIUS, 1.0, theme.faint)?;
             }
             draw::centred(ctx, lang.text(name), Area::new(area.x, picture.bottom() + 6.0, area.w, 18.0), small, if picked { theme.text } else { theme.dim })
         }
@@ -380,13 +379,12 @@ fn draw_item(
             let selected = settings.tabs == mode;
             let text = if mode == TabLayout::Sidebar { Text::TabsSidebar } else { Text::TabsOneLine };
             // The same picture box as the layout pictures, so the rows match in size.
-            if hot {
-                draw::round(ctx, area, RADIUS, theme.hover)?;
-            }
             let picture = Area::new(area.x + (area.w - THUMB_W) / 2.0, area.y + 8.0, THUMB_W, THUMB_H);
             thumb(ctx, picture, Kind::Tabs(mode), theme)?;
             if selected {
                 draw::round_outline(ctx, Area::new(picture.x - 3.0, picture.y - 3.0, picture.w + 6.0, picture.h + 6.0), RADIUS, FOCUS_RING, theme.accent)?;
+            } else if hot {
+                draw::round_outline(ctx, picture, RADIUS, 1.0, theme.faint)?;
             }
             draw::centred(ctx, lang.text(text), Area::new(area.x, picture.bottom() + 6.0, area.w, 18.0), small, if selected { theme.text } else { theme.dim })
         }
@@ -534,15 +532,14 @@ fn tile(
     small: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
-    if hot {
-        draw::round(ctx, area, RADIUS, theme.hover)?;
-    }
     let picture = Area::new(area.x + (area.w - 96.0) / 2.0, area.y + 8.0, 96.0, 56.0);
     thumb(ctx, picture, kind, theme)?;
     draw::centred(ctx, name, Area::new(area.x, picture.bottom() + 6.0, area.w, 18.0), small, if selected { theme.text } else { theme.dim })?;
     if selected {
         let ring = Area::new(picture.x - 3.0, picture.y - 3.0, picture.w + 6.0, picture.h + 6.0);
         draw::round_outline(ctx, ring, RADIUS, FOCUS_RING, theme.accent)?;
+    } else if hot {
+        draw::round_outline(ctx, picture, RADIUS, 1.0, theme.faint)?;
     }
     Ok(())
 }

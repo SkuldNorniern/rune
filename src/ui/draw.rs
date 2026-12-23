@@ -233,7 +233,6 @@ pub fn shadow(ctx: &mut dyn DrawingContext, area: Area, radius: f32, c: Color) -
     ctx.draw_shadow(area.rect(), radius, SHADOW_BLUR, c)
 }
 
-/// Clips what follows to `area` with rounded corners. Pair with `ctx.save()` and `ctx.restore()`.
 /// The outline of `area` with each corner rounded only where its flag is set, in the order
 /// top left, top right, bottom right, bottom left. A square corner is a plain right angle.
 fn corner_path(area: Area, radius: f32, corners: [bool; 4]) -> Path {
@@ -274,6 +273,7 @@ pub fn clip_corners(ctx: &mut dyn DrawingContext, area: Area, radius: f32, corne
     ctx.clip_path(&corner_path(area, radius, corners))
 }
 
+/// Clips what follows to `area` with rounded corners. Pair with `ctx.save()` and `ctx.restore()`.
 pub fn clip_round(ctx: &mut dyn DrawingContext, area: Area, radius: f32) -> AureaResult<()> {
     ctx.clip_path(&Path::rounded_rect(area.rect(), radius))
 }

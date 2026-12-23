@@ -4,7 +4,7 @@ use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, FillRule, Font, GradientStop, Paint, Path, PathCommand, Point, RadialGradient, Rect};
 use celeris::rendering::{BackgroundFill, DisplayItem, DisplayList, GradientShape};
 
-use super::draw::{self, Area, RADIUS, Theme};
+use super::draw::{self, Area, Theme};
 
 // The page's own colours: a web page keeps its light look whatever the window's theme.
 const PAGE_WHITE: Color = Color::rgb(255, 255, 255);
@@ -68,12 +68,12 @@ pub fn paint(
     scroll: f32,
     family: &str,
 ) -> AureaResult<()> {
-    draw::round(ctx, area, RADIUS, PAGE_WHITE)?;
+    draw::fill(ctx, area, PAGE_WHITE)?;
     let small = Font::new(family, 12.0);
     let (top, bottom) = (scroll, scroll + area.h);
 
     ctx.save()?;
-    draw::clip_round(ctx, area, RADIUS)?;
+    draw::clip_round(ctx, area, 0.0)?;
     ctx.translate(area.x, area.y - scroll)?;
     let mut result = Ok(());
     // Inside a transformed group the item's position is in layout coordinates, not on the
