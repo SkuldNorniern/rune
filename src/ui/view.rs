@@ -655,7 +655,9 @@ fn sidebar(
         draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
     }
     let name = shell.profile_label();
-    let label = Area::new(profile.x + 24.0, profile.y, profile.w - 48.0, profile.h);
+    // With one profile its dot is gone, so the name starts on the icons column.
+    let lead = if several { 24.0 } else { 16.0 };
+    let label = Area::new(profile.x + lead, profile.y, profile.w - lead - 24.0, profile.h);
     draw::label(ctx, &name, label, ui, theme.text)?;
     let caret = Area::new(profile.right() - 24.0, profile.y, 16.0, profile.h);
     icons::draw(ctx, caret, Icon::ChevronDown, theme.dim)?;
@@ -1418,7 +1420,8 @@ fn new_tab_content(
     Ok(caret)
 }
 
-/// Where an error page's controls sit inside the page card `a`.
+/// Where an error page's controls sit inside the page card `a`: everything is
+/// centred in the card, the block a little above the middle.
 pub struct ErrorControls {
     pub reload: Area,
     pub back: Area,
@@ -1428,18 +1431,19 @@ pub struct ErrorControls {
 }
 
 pub fn error_controls(a: Area) -> ErrorControls {
-    let x = a.x + 48.0;
+    let cx = a.x + a.w / 2.0;
+    let w = 640.0f32.min(a.w - 96.0);
     let y = a.y + a.h * 0.3;
     ErrorControls {
-        reload: Area::new(x, y + 92.0, 104.0, 32.0),
-        back: Area::new(x + 112.0, y + 92.0, 104.0, 32.0),
-        details: Area::new(x, y + 140.0, 96.0, 24.0),
-        detail_box: Area::new(x, y + 172.0, (a.w - 96.0).min(640.0), 88.0),
+        reload: Area::new(cx - 112.0, y + 92.0, 104.0, 32.0),
+        back: Area::new(cx + 8.0, y + 92.0, 104.0, 32.0),
+        details: Area::new(cx - 60.0, y + 140.0, 120.0, 24.0),
+        detail_box: Area::new(cx - w / 2.0, y + 172.0, w, 88.0),
     }
 }
 
 /// An error page: a plain sentence, Reload and Go back, and the technical
-/// detail behind a "Details" link.
+/// detail behind a "Details" link with a chevron.
 fn message_page(
     ctx: &mut dyn DrawingContext,
     a: Area,
@@ -1454,10 +1458,10 @@ fn message_page(
     let big = Font::new(family, 20.0).weight(FontWeight::Bold);
     let small = Font::new(family, 13.0);
     let c = error_controls(a);
-    let x = a.x + 48.0;
     let y = a.y + a.h * 0.3;
-    draw::text(ctx, headline, x, y, &big, theme.text)?;
-    draw::text(ctx, shell.lang.text(Text::ErrorAdvice), x, y + 40.0, &small, theme.dim)?;
+    let line = |top: f32| Area::new(a.x, top, a.w, 24.0);
+    draw::centred(ctx, headline, line(y), &big, theme.text)?;
+    draw::centred(ctx, shell.lang.text(Text::ErrorAdvice), line(y + 40.0), &small, theme.dim)?;
 
     for (area, text, primary) in [
         (c.reload, Text::ButtonReload, true),
@@ -1471,9 +1475,11 @@ fn message_page(
         draw::centred(ctx, shell.lang.text(text), area, &small, ink)?;
     }
 
-    let arrow = if details_open { "\u{2212} " } else { "+ " };
-    let link = format!("{arrow}{}", shell.lang.text(Text::ButtonDetails));
-    draw::label(ctx, &link, c.details, &small, theme.dim)?;
+    let chevron = if details_open { Icon::ChevronDown } else { Icon::ChevronRight };
+    let glyph = Area::new(c.details.x + 24.0, c.details.y + (c.details.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+    icons::draw(ctx, glyph, chevron, theme.dim)?;
+    let label = Area::new(c.details.x + 44.0, c.details.y, c.details.w - 44.0, c.details.h);
+    draw::label(ctx, shell.lang.text(Text::ButtonDetails), label, &small, theme.dim)?;
     if details_open && !detail.is_empty() {
         draw::round(ctx, c.detail_box, RADIUS, theme.field)?;
         draw::label(

@@ -12,6 +12,8 @@ use super::view::SIDEBAR;
 use crate::app::Command;
 
 const ITEM: f32 = 32.0;
+/// A separator between groups takes this much height, not a whole row.
+const SEPARATOR: f32 = 9.0;
 const WIDTH: f32 = SIDEBAR - 16.0;
 const PAD: f32 = 4.0;
 /// Marks a checked item. Labels that start with it get a check column; the rest of the label is the item's text.
@@ -74,7 +76,7 @@ impl Menu {
     }
 
     pub fn area(&self, size: (f32, f32)) -> Area {
-        let h = self.items.len() as f32 * ITEM + 2.0 * PAD;
+        let h = self.height_of(self.items.len()) + 2.0 * PAD;
         let y = self.at.1.min(size.1 - h - 4.0).max(4.0);
         let x = if self.anchored {
             self.at.0.min(size.0 - WIDTH - 4.0).max(4.0)
@@ -84,14 +86,19 @@ impl Menu {
         Area::new(x, y, WIDTH, h)
     }
 
+    /// Height of the first `count` items.
+    fn height_of(&self, count: usize) -> f32 {
+        self.items.iter().take(count).map(|(_, action)| match action {
+            MenuAction::Separator => SEPARATOR,
+            _ => ITEM,
+        }).sum()
+    }
+
     fn item(&self, size: (f32, f32), index: usize) -> Area {
         let a = self.area(size);
-        Area::new(
-            a.x + PAD,
-            a.y + PAD + index as f32 * ITEM,
-            a.w - 2.0 * PAD,
-            ITEM,
-        )
+        let top = a.y + PAD + self.height_of(index);
+        let h = if matches!(self.items.get(index), Some((_, MenuAction::Separator))) { SEPARATOR } else { ITEM };
+        Area::new(a.x + PAD, top, a.w - 2.0 * PAD, h)
     }
 
     pub fn item_at(&self, size: (f32, f32), point: (f32, f32)) -> Option<usize> {

@@ -932,6 +932,7 @@ impl Shell {
             MenuAction::ToggleSiteIcons,
         )];
         items.push((String::new(), MenuAction::Separator));
+        items.push((self.lang.text(Text::ThemeGroup).to_string(), MenuAction::SelectGroup));
         let themes = [
             (ThemeChoice::System, Text::ThemeSystem),
             (ThemeChoice::Light, Text::ThemeLight),

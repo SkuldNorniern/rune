@@ -23,6 +23,7 @@ pub enum Icon {
     Close,
     Plus,
     ChevronDown,
+    ChevronRight,
     Lock,
     Warning,
     Search,
@@ -81,6 +82,7 @@ fn shapes(icon: Icon) -> Vec<Stroke> {
         ],
         Icon::Plus => vec![open(&[(8.0, 3.5), (8.0, 12.5)]), open(&[(3.5, 8.0), (12.5, 8.0)])],
         Icon::ChevronDown => vec![open(&[(4.0, 6.5), (8.0, 10.5), (12.0, 6.5)])],
+        Icon::ChevronRight => vec![open(&[(6.5, 4.0), (10.5, 8.0), (6.5, 12.0)])],
         Icon::Lock => {
             let mut shackle = vec![(5.5, 7.5), (5.5, 5.5)];
             shackle.extend(arc(8.0, 5.5, 2.5, 180.0, 360.0));
