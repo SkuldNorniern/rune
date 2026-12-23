@@ -261,7 +261,7 @@ const WINDOW_F: (f32, f32) = (1280.0, 820.0);
 
 /// A page with headings, text, a picture, a link and a button, in English and Korean.
 #[cfg(feature = "celeris")]
-const SAMPLE_PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Rune sample page</title>
+const SAMPLE_PAGE: &str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="theme-color" content="#2b5a8c"><title>Rune sample page</title>
 <style>
 body { font-family: sans-serif; margin: 0; padding: 28px; background: #ffffff; color: #1d1d22; }
 h1 { font-size: 30px; margin: 0 0 6px; }
@@ -272,7 +272,7 @@ img { width: 320px; height: 160px; display: block; margin: 10px 0; }
 button { background: #3b5bdb; color: #ffffff; border: 0; padding: 9px 18px; font-size: 15px; }
 a { color: #3b5bdb; }
 </style></head><body>
-<h1>Rune sample page</h1>
+<header style="background:#2b5a8c;color:#ffffff;margin:-28px -28px 18px;padding:18px 28px"><h1 style="margin:0;color:#ffffff">Rune sample page</h1></header>
 <p class="lead">A small local page with headings, text, a picture and a button.</p>
 <h2>Reading</h2>
 <p>Rune draws this page through the Celeris engine. The paragraph wraps across the card so that line length and spacing can be judged at both window sizes.</p>
@@ -280,7 +280,7 @@ a { color: #3b5bdb; }
 <p>한국어 문단도 함께 보입니다. 본문의 줄바꿈과 글꼴 크기를 확인하기 위한 예시입니다.</p>
 <p><a href="/next">A link to the next page</a></p>
 <button>Continue</button>
-</body></html>"#;
+</body></html>"##;
 
 /// Serves the sample page and its picture on loopback. Returns the page's URL.
 #[cfg(feature = "celeris")]
@@ -429,6 +429,33 @@ fn settings_pictures() {
                 let rgba = render(&mut shell, size);
                 write_png(&dir, &format!("{prefix}{theme}-settings-{tag}-{}x{}.png", size.0, size.1), size, rgba);
             }
+        }
+    }
+}
+
+/// The default look: six sites, a real page with a coloured header behind the dock, so the
+/// blended bar takes the page's colour. Light and dark, English and Korean.
+#[cfg(feature = "celeris")]
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn default_pictures() {
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui12".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            let size = WINDOW;
+            let (mut shell, _log) = sample(lang, appearance);
+            shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::Dock);
+            // Six sites: keep the first six named tabs and close the rest.
+            let snapshot = shell.controller.snapshot();
+            for tab in snapshot.tabs.iter().skip(6) {
+                shell.command(Command::CloseTab(tab.id));
+            }
+            let sb = shell.sidebar_w();
+            let (_engine, _events) = load_sample_page(&mut shell, size, sb);
+            let rgba = render(&mut shell, size);
+            write_png(&dir, &format!("{prefix}default-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
         }
     }
 }

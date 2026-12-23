@@ -593,7 +593,20 @@ pub fn caption_at(size: (f32, f32), point: (f32, f32)) -> Option<Caption> {
 /// The window's caption buttons: a hover fill (red for close) and their icons.
 fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme) -> AureaResult<()> {
     let maximized = shell.window.as_ref().is_some_and(|w| w.is_maximized());
-    for (caption, a) in caption_buttons(shell.size) {
+    // A blended window band takes the page colour; the island of a floating dock keeps the theme.
+    let blend = super::dock_view::blended(shell, shell.size).filter(|_| !super::dock::floating_island());
+    let buttons = caption_buttons(shell.size);
+    let theme = &match blend {
+        Some(colour) => {
+            if let (Some((_, first)), Some((_, last))) = (buttons.first(), buttons.last()) {
+                let band = super::dock_view::blend_theme(theme, colour);
+                draw::fill(ctx, first.union(*last), band.surface)?;
+            }
+            super::dock_view::blend_theme(theme, colour)
+        }
+        None => *theme,
+    };
+    for (caption, a) in buttons {
         let hot = a.contains(shell.mouse);
         let (fill, ink) = match caption {
             Caption::Close if hot => (Color::rgb(196, 43, 28), Color::rgb(255, 255, 255)),

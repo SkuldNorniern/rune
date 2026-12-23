@@ -49,6 +49,29 @@ pub(super) fn pages(size: (f32, f32), snapshot: &Snapshot, host: Option<&str>) -
     Some(Pages { panel, cards })
 }
 
+/// The page colour the joined bar and the window band take, when blending applies now.
+pub(super) fn blended(shell: &Shell, size: (f32, f32)) -> Option<(u8, u8, u8)> {
+    let st = dock::state()?;
+    let (frame, _) = dock::controls(size)?;
+    let selected = shell.controller.snapshot().selected?;
+    #[cfg(feature = "celeris")]
+    let colour = shell.surfaces.as_ref()?.colour(selected);
+    #[cfg(not(feature = "celeris"))]
+    let colour: Option<(u8, u8, u8)> = {
+        let _ = selected;
+        None
+    };
+    colour.filter(|_| dock::blends(&st, &frame))
+}
+
+/// The theme with the page colour in place of its surface, and the ink picked for it.
+pub(super) fn blend_theme(theme: &Theme, colour: (u8, u8, u8)) -> Theme {
+    let (r, g, b) = colour;
+    let ink = dock::ink_for(colour);
+    let ink = aurea::render::Color::rgb(ink.0, ink.1, ink.2);
+    Theme { surface: aurea::render::Color::rgb(r, g, b), text: ink, dim: ink, faint: ink, ..*theme }
+}
+
 /// The tab a site's icon shows: the selected one when it is on the site, else its first.
 fn representative(group: &SiteGroup, snapshot: &Snapshot) -> Option<usize> {
     let tab = snapshot.selected.filter(|id| group.tabs.contains(id)).or_else(|| group.tabs.first().copied())?;
@@ -80,11 +103,7 @@ pub fn draw(
     #[cfg(not(feature = "celeris"))]
     let page: Option<(u8, u8, u8)> = None;
     let bar_theme = match page.filter(|_| dock::blends(&st, &frame)) {
-        Some((r, g, b)) => {
-            let ink = dock::ink_for((r, g, b));
-            let ink = aurea::render::Color::rgb(ink.0, ink.1, ink.2);
-            Theme { surface: aurea::render::Color::rgb(r, g, b), text: ink, dim: ink, faint: ink, ..*theme }
-        }
+        Some(colour) => blend_theme(theme, colour),
         None => *theme,
     };
 
