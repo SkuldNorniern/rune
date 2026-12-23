@@ -469,7 +469,7 @@ fn frame_costs() {
     let _ = render(&mut shell, size);
     let _ = render(&mut shell, size);
     let idle_busy = shell.anim.busy();
-    let mut time = |label: &str, shell: &mut Shell, step: &dyn Fn(&mut Shell, u32)| {
+    let time = |label: &str, shell: &mut Shell, step: &dyn Fn(&mut Shell, u32)| {
         let start = Instant::now();
         for i in 0..FRAMES {
             step(shell, i);

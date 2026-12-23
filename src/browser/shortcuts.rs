@@ -18,6 +18,10 @@ pub enum Shortcut {
     Forward,
     NextWorkspace,
     PreviousWorkspace,
+    /// No key: offered in the command panel and the profile menu.
+    NewWorkspace,
+    /// No key: offered in the command panel.
+    RenameWorkspace,
     ToggleSidebar,
     MoveTabUp,
     MoveTabDown,

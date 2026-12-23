@@ -13,7 +13,11 @@ const VISITS: usize = 5;
 const ROWS: usize = 10;
 
 /// The commands the panel offers, in the order it lists them.
-pub const COMMANDS: [Shortcut; 9] = [
+pub const COMMANDS: [Shortcut; 13] = [
+    Shortcut::NextWorkspace,
+    Shortcut::PreviousWorkspace,
+    Shortcut::NewWorkspace,
+    Shortcut::RenameWorkspace,
     Shortcut::NewTab,
     Shortcut::ReopenClosedTab,
     Shortcut::Find,
@@ -35,6 +39,10 @@ pub fn command_text(shortcut: Shortcut) -> Text {
         Shortcut::ZoomOut => Text::MenuZoomOut,
         Shortcut::ZoomReset => Text::ZoomReset,
         Shortcut::ToggleSidebar => Text::CmdToggleSidebar,
+        Shortcut::NextWorkspace => Text::CmdNextWorkspace,
+        Shortcut::PreviousWorkspace => Text::CmdPreviousWorkspace,
+        Shortcut::NewWorkspace => Text::TipNewWorkspace,
+        Shortcut::RenameWorkspace => Text::RenameWorkspace,
         Shortcut::Settings => Text::MenuSettings,
         _ => Text::MenuConsole,
     }

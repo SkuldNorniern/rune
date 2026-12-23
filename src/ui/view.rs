@@ -11,7 +11,7 @@ use super::suggest::{self, Pick, Row};
 use super::{RenameTarget, Shell};
 use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
 use crate::browser::downloads::{Download, DownloadState};
-use crate::browser::{LoadState, ProfileId, TabId, WorkspaceId};
+use crate::browser::{LoadState, ProfileId, TabId};
 
 /// Width of the sidebar when it only shows its icons.
 pub const COLLAPSED: f32 = 56.0;
@@ -55,8 +55,6 @@ pub const TOOLBAR: f32 = 44.0;
 const BUTTON: f32 = 32.0;
 /// Pitch of the tab rows; each row is two pixels shorter.
 pub const ROW: f32 = 36.0;
-const WORKSPACES_TOP: f32 = 40.0;
-const CHIP: f32 = 28.0;
 const NEW_TAB_TOP: f32 = 48.0;
 const ROWS_TOP: f32 = 84.0;
 const CLOSE: f32 = 24.0;
@@ -76,8 +74,7 @@ pub enum Hit {
     NewTab,
     Tab(TabId),
     CloseTab(TabId),
-    Workspace(WorkspaceId),
-    NewWorkspace,
+    /// The workspace switcher: lists workspaces, profiles, and workspace tools.
     Profile,
     Download(u64),
     /// A remembered page on the new tab page, by its place in the grid.
@@ -210,17 +207,10 @@ pub fn sidebar_toggle(sb: f32) -> Area {
     }
 }
 
+/// The workspace and profile button at the top of the sidebar. In the rail it is a tile.
 pub fn profile_area(sb: f32) -> Area {
-    Area::new(8.0, (TOOLBAR - 32.0) / 2.0, (sb - 44.0).max(0.0), 32.0)
-}
-
-pub fn chip(index: usize) -> Area {
-    Area::new(
-        16.0 + index as f32 * (CHIP + 6.0),
-        WORKSPACES_TOP,
-        CHIP,
-        CHIP,
-    )
+    let w = if is_collapsed(sb) { (sb - 16.0).max(0.0) } else { (sb - 44.0).max(0.0) };
+    Area::new(8.0, (TOOLBAR - 32.0) / 2.0, w, 32.0)
 }
 
 /// What a workspace is called: its name, or "Workspace n".
@@ -269,9 +259,7 @@ impl Hits {
             (sidebar_toggle(sb), Hit::Sidebar),
         ];
         let collapsed = is_collapsed(sb);
-        if !collapsed {
-            regions.push((profile_area(sb), Hit::Profile));
-        }
+        regions.push((profile_area(sb), Hit::Profile));
         for (area, download) in download_rows(size.1, downloads, sb).filter(|_| !collapsed) {
             regions.push((area, Hit::Download(download.id)));
         }
@@ -502,7 +490,6 @@ fn tip_of(hit: Hit, loading: bool) -> Option<(Text, &'static str)> {
         Hit::Reload if loading => (Text::TipStop, ""),
         Hit::Reload => (Text::TipReload, "Ctrl+R"),
         Hit::NewTab => (Text::TipNewTab, "Ctrl+T"),
-        Hit::NewWorkspace => (Text::TipNewWorkspace, ""),
         Hit::Profile => (Text::TipProfile, ""),
         Hit::Sidebar => (Text::TipSidebar, "Ctrl+B"),
         Hit::Menu => (Text::TipMenu, ""),
@@ -549,7 +536,6 @@ fn tooltip(
         Hit::Forward => l.forward,
         Hit::Reload => l.reload,
         Hit::NewTab => l.new_tab,
-        Hit::NewWorkspace => chip(snapshot.workspaces.len()),
         Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
         Hit::Menu => l.menu,
         _ => profile_area(sb),
@@ -757,17 +743,24 @@ fn sidebar(
     highlight(ctx, toggle, theme.surface, t, theme)?;
     icons::draw(ctx, toggle, Icon::Sidebar, theme.dim)?;
 
-    if !collapsed {
-        let profile = profile_area(sb);
-        let t = hover(shell, Hit::Profile, hovered);
-        highlight(ctx, profile, theme.surface, t, theme)?;
-        // Profile and workspace dots show only when there is more than one profile to tell apart.
+    let profile = profile_area(sb);
+    let t = hover(shell, Hit::Profile, hovered);
+    highlight(ctx, profile, theme.surface, t, theme)?;
+    let workspaces = snapshot.workspaces.len();
+    if collapsed {
+        // The rail shows the current workspace's initial.
+        let name = shell.workspace_name(snapshot);
+        let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        draw::centred(ctx, &initial, profile, ui, theme.text)?;
+    } else {
+        // Profile dots show only when there is more than one profile to tell apart.
         let several = shell.registry.borrow().profiles().len() > 1;
         let dot = Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0);
         if several {
             draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
         }
-        let name = shell.profile_label();
+        // With several workspaces the button names the workspace; otherwise the profile.
+        let name = if workspaces > 1 { shell.workspace_name(snapshot) } else { shell.profile_label() };
         // With one profile its dot is gone, so the name starts on the icons column.
         let lead = if several { 24.0 } else { 16.0 };
         let label = Area::new(profile.x + lead, profile.y, profile.w - lead - 24.0, profile.h);
@@ -1800,13 +1793,8 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         Hit::Omnibox if new_tab => new_tab_field(l.page),
         Hit::Omnibox => l.omnibox,
         Hit::Sidebar => sidebar_toggle(sb),
-        Hit::Profile if !is_collapsed(sb) => profile_area(sb),
+        Hit::Profile => profile_area(sb),
         Hit::NewTab => l.new_tab,
-        Hit::Workspace(id) => {
-            let i = snapshot.workspaces.iter().position(|w| w.id == id)?;
-            chip(i)
-        }
-        Hit::NewWorkspace if !is_collapsed(sb) => chip(snapshot.workspaces.len()),
         Hit::Tab(id) => {
             let i = index_of(id)?;
             let full = row(i, tab_scroll, sb);

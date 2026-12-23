@@ -270,11 +270,48 @@ impl Shell {
         App::profile_label(self.lang, &self.registry.borrow(), profile)
     }
 
-    /// Profiles for the current workspace, a new profile, a private window.
+    /// What the current workspace is called in the sidebar and the rail.
+    fn workspace_name(&self, snapshot: &crate::app::Snapshot) -> String {
+        snapshot
+            .workspaces
+            .iter()
+            .position(|w| w.id == snapshot.workspace)
+            .map(|i| view::workspace_label(self, &snapshot.workspaces[i], i))
+            .unwrap_or_default()
+    }
+
+    /// Workspaces (switch, new, rename, close), then profiles and windows.
     fn open_profile_menu(&mut self) -> bool {
         let snapshot = self.controller.snapshot();
         let workspace = snapshot.workspace;
         let mut items = Vec::new();
+        for (i, ws) in snapshot.workspaces.iter().enumerate() {
+            let mark = if ws.id == workspace { "✓ " } else { "" };
+            let name = view::workspace_label(self, ws, i);
+            items.push((format!("{mark}{name}"), MenuAction::Command(Command::SwitchWorkspace(ws.id))));
+        }
+        items.push((
+            self.lang.text(Text::TipNewWorkspace).to_string(),
+            MenuAction::Command(Command::CreateWorkspace { name: String::new() }),
+        ));
+        items.push((
+            self.lang.text(Text::RenameWorkspace).to_string(),
+            MenuAction::Rename(RenameTarget::Workspace(workspace)),
+        ));
+        // The last workspace stays: closing it is not offered.
+        if snapshot.workspaces.len() > 1 {
+            items.extend([
+                (
+                    self.lang.text(Text::CloseWorkspaceKeepTabs).to_string(),
+                    MenuAction::Command(Command::DeleteWorkspace { workspace, close_tabs: false }),
+                ),
+                (
+                    self.lang.text(Text::CloseWorkspaceAndTabs).to_string(),
+                    MenuAction::Command(Command::DeleteWorkspace { workspace, close_tabs: true }),
+                ),
+            ]);
+        }
+        items.push(("".to_string(), MenuAction::Separator));
         if self.kind == WindowKind::Normal {
             let registry = self.registry.borrow();
             for profile in registry.profiles() {
@@ -1120,38 +1157,6 @@ impl Shell {
         true
     }
 
-    fn open_workspace_menu(&mut self, workspace: WorkspaceId) -> bool {
-        let mut items = vec![(
-            self.lang.text(Text::RenameWorkspace).to_string(),
-            MenuAction::Rename(RenameTarget::Workspace(workspace)),
-        )];
-        // The last workspace stays: closing it is not offered.
-        if self.controller.snapshot().workspaces.len() < 2 {
-            self.menu = menu::Menu::new(self.mouse, items);
-            self.anim.set(view::Anim::Menu, 0.0);
-            return true;
-        }
-        items.extend([
-            (
-                self.lang.text(Text::CloseWorkspaceKeepTabs).to_string(),
-                MenuAction::Command(Command::DeleteWorkspace {
-                    workspace,
-                    close_tabs: false,
-                }),
-            ),
-            (
-                self.lang.text(Text::CloseWorkspaceAndTabs).to_string(),
-                MenuAction::Command(Command::DeleteWorkspace {
-                    workspace,
-                    close_tabs: true,
-                }),
-            ),
-        ]);
-        self.menu = menu::Menu::new(self.mouse, items);
-        self.anim.set(view::Anim::Menu, 0.0);
-        true
-    }
-
     fn open_download_menu(&mut self, id: u64) -> bool {
         let Some(download) = self.downloads.get(id) else {
             return false;
@@ -1404,22 +1409,11 @@ impl Shell {
             (MouseButton::Right, None) if view::layout(self.size, self.console_open, self.sidebar_w()).sidebar.contains(self.mouse) => {
                 self.open_sidebar_menu()
             }
-            (MouseButton::Left, Some(Hit::Workspace(id))) => {
-                self.command(Command::SwitchWorkspace(id)) || was_editing
-            }
-            (MouseButton::Right, Some(Hit::Workspace(id))) => self.open_workspace_menu(id),
             (MouseButton::Left, Some(Hit::Profile)) => self.open_profile_menu(),
             (MouseButton::Left, Some(Hit::Download(id))) => {
                 self.download_action(id, DownloadAction::Open) || was_editing
             }
             (MouseButton::Right, Some(Hit::Download(id))) => self.open_download_menu(id),
-            (MouseButton::Left, Some(Hit::NewWorkspace)) => {
-                self.command(Command::CreateWorkspace {
-                    name: String::new(),
-                });
-                self.focus_omnibox();
-                true
-            }
             (MouseButton::Left, Some(Hit::CloseTab(id)))
             | (MouseButton::Middle, Some(Hit::Tab(id))) => {
                 self.command(Command::CloseTab(id))
@@ -1512,6 +1506,15 @@ impl Shell {
             Shortcut::MoveTabUp => self.step_tab(-1),
             Shortcut::MoveTabDown => self.step_tab(1),
             Shortcut::PreviousWorkspace => self.cycle_workspace(false),
+            Shortcut::NewWorkspace => {
+                self.command(Command::CreateWorkspace { name: String::new() });
+                true
+            }
+            Shortcut::RenameWorkspace => {
+                let workspace = self.controller.snapshot().workspace;
+                self.start_rename(RenameTarget::Workspace(workspace));
+                true
+            }
         }
     }
 
@@ -1735,7 +1738,6 @@ impl Shell {
     /// Every control Tab reaches, in order, for the current page.
     fn focus_order(&mut self) -> Vec<Hit> {
         let snapshot = self.controller.snapshot();
-        let sb = self.sidebar_w();
         let mut order = vec![Hit::Back, Hit::Forward, Hit::Reload, Hit::Omnibox, Hit::Menu];
         match snapshot.selected_tab().map(|t| t.state.clone()) {
             Some(LoadState::Internal) => {
@@ -1748,11 +1750,7 @@ impl Shell {
             _ => {}
         }
         order.push(Hit::Sidebar);
-        if !view::is_collapsed(sb) {
-            order.push(Hit::Profile);
-            order.extend(snapshot.workspaces.iter().map(|w| Hit::Workspace(w.id)));
-            order.push(Hit::NewWorkspace);
-        }
+        order.push(Hit::Profile);
         order.push(Hit::NewTab);
         order.extend(snapshot.tabs.iter().map(|t| Hit::Tab(t.id)));
         order
@@ -2696,6 +2694,27 @@ mod interaction_tests {
         let snapshot = shell.controller.snapshot();
         let sb = shell.sidebar_w();
         shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, sb);
+    }
+
+    #[test]
+    fn profile_menu_lists_and_switches_workspaces() {
+        let mut shell = shell(1);
+        shell.command(Command::CreateWorkspace { name: "Second".to_string() });
+        let snapshot = shell.controller.snapshot();
+        assert_eq!(snapshot.workspaces.len(), 2);
+        let first = snapshot.workspaces[0].id;
+        let current = snapshot.workspace;
+        assert_ne!(first, current);
+        // The button names the current workspace once there are several.
+        assert_eq!(shell.workspace_name(&snapshot), "Second");
+        lay_out(&mut shell);
+        let button = view::profile_area(shell.sidebar_w());
+        shell.event(&pointer(MouseButton::Left, true, (button.x + button.w / 2.0, button.y + button.h / 2.0)));
+        let menu = shell.menu.as_ref().expect("the workspace menu opens");
+        assert_eq!(menu.labels()[..2], ["Workspace 1".to_string(), "\u{2713} Second".to_string()]);
+        let (x, y) = menu.item_center(shell.size, 0);
+        shell.event(&pointer(MouseButton::Left, true, (x, y)));
+        assert_eq!(shell.controller.snapshot().workspace, first);
     }
 
     #[test]
