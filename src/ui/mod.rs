@@ -1476,25 +1476,22 @@ impl Shell {
             if !rows.is_empty() {
                 match key {
                     KeyCode::Down => {
-                        self.suggest_highlight = Some(self.suggest_highlight.map_or(0, |i| (i + 1).min(rows.len() - 1)));
+                        let at = self.suggest_highlight.unwrap_or(0);
+                        self.suggest_highlight = Some((at + 1).min(rows.len() - 1));
                         return Some(true);
                     }
                     KeyCode::Up => {
-                        self.suggest_highlight = match self.suggest_highlight {
-                            Some(i) if i > 0 => Some(i - 1),
-                            Some(_) => None,
-                            None => Some(rows.len() - 1),
-                        };
+                        self.suggest_highlight = Some(self.suggest_highlight.unwrap_or(0).saturating_sub(1));
                         return Some(true);
                     }
-                    KeyCode::Enter if self.suggest_highlight.is_some() => {
+                    // Enter takes the highlighted row; the first row is highlighted from the start.
+                    KeyCode::Enter => {
                         let row = rows[self.suggest_highlight.unwrap_or(0).min(rows.len() - 1)].clone();
                         return Some(self.accept_suggestion(row));
                     }
                     KeyCode::Escape => {
-                        if self.suggest_highlight.take().is_none() {
-                            self.suggest_hidden = true;
-                        }
+                        self.suggest_hidden = true;
+                        self.suggest_highlight = None;
                         return Some(true);
                     }
                     _ => {}

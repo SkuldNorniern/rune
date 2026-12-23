@@ -9,8 +9,6 @@ use aurea::render::Image;
 struct Cached {
     icon: Favicon,
     image: Image,
-    /// Mostly dark pixels: a dark theme puts a light plate behind them.
-    dark: bool,
 }
 
 #[derive(Default)]
@@ -24,12 +22,11 @@ impl Images {
             .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
     }
 
-    /// The tab's icon as an image, and whether it is mostly dark.
-    pub fn favicon(&mut self, tab: TabId, icon: &Favicon) -> (&Image, bool) {
+    /// The tab's icon as an image.
+    pub fn favicon(&mut self, tab: TabId, icon: &Favicon) -> &Image {
         let fresh = |icon: &Favicon| Cached {
             icon: icon.clone(),
             image: Image::new(icon.width, icon.height, icon.rgba.to_vec()),
-            dark: icon.is_dark(),
         };
         let cached = self.icons.entry(tab).or_insert_with(|| fresh(icon));
         if cached.icon.width != icon.width
@@ -38,7 +35,7 @@ impl Images {
         {
             *cached = fresh(icon);
         }
-        (&cached.image, cached.dark)
+        &cached.image
     }
 }
 
@@ -51,10 +48,10 @@ mod tests {
         let mut images = Images::default();
         let tab = TabId::new(1);
         let icon = Favicon::new(1, 1, vec![0, 0, 0, 255]).expect("icon");
-        let first = images.favicon(tab, &icon).0.id();
-        assert_eq!(images.favicon(tab, &icon.clone()).0.id(), first);
+        let first = images.favicon(tab, &icon).id();
+        assert_eq!(images.favicon(tab, &icon.clone()).id(), first);
         let changed = Favicon::new(1, 1, vec![255, 0, 0, 255]).expect("icon");
-        assert_ne!(images.favicon(tab, &changed).0.id(), first);
+        assert_ne!(images.favicon(tab, &changed).id(), first);
         images.retain(&[]);
         assert!(images.icons.is_empty());
     }

@@ -374,7 +374,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
 /// Size of one of the window's own caption buttons, drawn over the top right
 /// corner when the title bar is merged with the toolbar (Windows).
 pub const CAPTION_W: f32 = 46.0;
-pub const CAPTION_H: f32 = 32.0;
+pub const CAPTION_H: f32 = TOOLBAR;
 /// Width the caption buttons take from the toolbar's right side.
 pub const CAPTIONS: f32 = if cfg!(windows) { 3.0 * CAPTION_W } else { 0.0 };
 
@@ -554,7 +554,7 @@ fn suggestions(
     let bold = Font::new(shell.lang.font_family(), 13.0).weight(FontWeight::Bold);
     for (i, row) in rows.iter().enumerate() {
         let r = Area::new(area.x + 4.0, area.y + 4.0 + i as f32 * SUGGEST_ROW, area.w - 8.0, SUGGEST_ROW);
-        if shell.suggest_highlight == Some(i) || r.contains(shell.mouse) {
+        if shell.suggest_highlight.unwrap_or(0) == i || r.contains(shell.mouse) {
             draw::round(ctx, r, RADIUS, theme.hover)?;
         }
         let icon = Area::new(r.x + 8.0, r.y + (r.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
@@ -594,7 +594,7 @@ fn suggestion_icon(
         Pick::Visit(url) => {
             if let Some(icon) = shell.icons.get(snapshot.profile, url).cloned() {
                 let image = aurea::render::Image::new(icon.width, icon.height, icon.rgba.to_vec());
-                return ctx.draw_image_rect(&image, a.rect());
+                return draw_icon(ctx, a, &icon, &image, theme);
             }
             match host_of(url) {
                 Some(host) => {
@@ -850,13 +850,8 @@ fn site_icon(
             .clone()
             .or_else(|| shell.icons.get(profile, &tab.url).cloned());
         if let Some(icon) = known {
-            let (image, dark) = shell.images.favicon(tab.id, &icon);
-            // A dark icon on the dark theme's surface gets a faint light plate.
-            if dark && theme.is_dark {
-                let plate = Area::new(a.x - 2.0, a.y - 2.0, a.w + 4.0, a.h + 4.0);
-                draw::round(ctx, plate, 4.0, Color::rgba(255, 255, 255, 34))?;
-            }
-            return ctx.draw_image_rect(image, a.rect());
+            let image = shell.images.favicon(tab.id, &icon).clone();
+            return draw_icon(ctx, a, &icon, &image, theme);
         }
     }
     if tab.state == LoadState::Loading {
@@ -868,7 +863,9 @@ fn site_icon(
         };
         return icons::spinner(ctx, a, start, theme.accent);
     }
-    match host_of(&tab.url) {
+    // Rune's own pages (the new tab) have no site: a globe, never a letter.
+    let host = if tab.state == LoadState::Internal { None } else { host_of(&tab.url) };
+    match host {
         Some(host) => {
             let font = Font::new(shell.lang.font_family(), 10.0).weight(FontWeight::Bold);
             letter_tile(ctx, a, host, &font, theme)
@@ -979,7 +976,19 @@ fn toolbar(
         .filter(|t| t.state != LoadState::Internal)
         .map(|t| t.url.clone())
         .unwrap_or_default();
-    security_icon(ctx, field, &shown, theme)?;
+    if shell.editing {
+        // While typing, the icon says what Enter does: a search, or the kind of the highlighted row.
+        let rows = shell.suggestion_rows();
+        let at = shell.suggest_highlight.unwrap_or(0).min(rows.len().saturating_sub(1));
+        let icon = match rows.get(at).map(|r| &r.pick) {
+            Some(Pick::Tab(_) | Pick::Visit(_)) => Icon::Globe,
+            _ => Icon::Search,
+        };
+        let glyph = Area::new(field.x + 8.0, field.y + (field.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        icons::draw(ctx, glyph, icon, theme.dim)?;
+    } else {
+        security_icon(ctx, field, &shown, theme)?;
+    }
     let inner = Area::new(field.x + 32.0, field.y, field.w - 44.0, field.h);
     if shell.editing && !on_new_tab {
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
@@ -1316,32 +1325,45 @@ fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, theme: &Theme) -> AureaRe
     draw::round(ctx, a, RADIUS, theme.page)
 }
 
-/// The large search field on a new tab: centred, a little above the middle.
+/// Corner radius of the new tab page's search field.
+const NEW_TAB_FIELD_RADIUS: f32 = 12.0;
+/// The new tab tiles: a square well for the icon, then the title.
+const TILE_W: f32 = 120.0;
+const TILE_H: f32 = 96.0;
+const TILE_GAP: f32 = 12.0;
+const TILE_WELL: f32 = 56.0;
+const TILES_PER_ROW: usize = 4;
+
+/// The large search field on a new tab: 48 px high, centred, a little above the middle.
 pub fn new_tab_field(page: Area) -> Area {
     let w = (page.w - 96.0).clamp(240.0, 560.0);
-    Area::new(page.x + (page.w - w) / 2.0, page.y + page.h * 0.3, w, 44.0)
+    Area::new(page.x + (page.w - w) / 2.0, page.y + page.h * 0.3, w, 48.0)
 }
 
-/// Tiles of the most visited pages under the search field, four to a row.
+/// Tiles of the most visited pages under the search field, four to a row. Each
+/// row is centred, the last one too when it is incomplete.
 pub fn new_tab_tiles(page: Area, count: usize) -> Vec<Area> {
-    const W: f32 = 128.0;
-    const H: f32 = 96.0;
-    const GAP: f32 = 12.0;
     let field = new_tab_field(page);
-    let per_row = 4usize;
-    let row_w = per_row as f32 * W + (per_row as f32 - 1.0) * GAP;
-    let x0 = page.x + (page.w - row_w) / 2.0;
-    let y0 = field.bottom() + 56.0;
+    let y0 = field.bottom() + 48.0;
     (0..count)
         .map(|i| {
-            let (col, row) = ((i % per_row) as f32, (i / per_row) as f32);
-            Area::new(x0 + col * (W + GAP), y0 + row * (H + GAP), W, H)
+            let row = i / TILES_PER_ROW;
+            let col = i % TILES_PER_ROW;
+            let in_row = (count - row * TILES_PER_ROW).min(TILES_PER_ROW);
+            let row_w = in_row as f32 * TILE_W + (in_row as f32 - 1.0) * TILE_GAP;
+            let x0 = page.x + (page.w - row_w) / 2.0;
+            Area::new(
+                x0 + col as f32 * (TILE_W + TILE_GAP),
+                y0 + row as f32 * (TILE_H + TILE_GAP),
+                TILE_W,
+                TILE_H,
+            )
         })
         .collect()
 }
 
-/// The new tab page's search field, its most visited tiles and a plain hint.
-/// Returns the caret rectangle when the field takes typing.
+/// The new tab page's search field and its most visited tiles. Returns the
+/// caret rectangle when the field takes typing.
 fn new_tab_content(
     ctx: &mut dyn DrawingContext,
     l: &Layout,
@@ -1351,50 +1373,45 @@ fn new_tab_content(
     theme: &Theme,
 ) -> AureaResult<Option<Rect>> {
     let field = new_tab_field(l.page);
-    draw::round(ctx, field, RADIUS, theme.field)?;
-    let inner = Area::new(field.x + 16.0, field.y, field.w - 32.0, field.h);
+    draw::round(ctx, field, NEW_TAB_FIELD_RADIUS, theme.field)?;
+    let glyph = Area::new(field.x + 16.0, field.y + (field.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+    icons::draw(ctx, glyph, Icon::Search, theme.dim)?;
+    let inner = Area::new(field.x + 44.0, field.y, field.w - 60.0, field.h);
     let caret = if shell.editing {
-        draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
+        draw::round_outline(ctx, field, NEW_TAB_FIELD_RADIUS, FOCUS_RING, theme.accent)?;
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
         Some(text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme)?)
     } else {
         draw::label(ctx, shell.lang.text(Text::OmniboxPlaceholder), inner, ui, theme.faint)?;
         None
     };
-    draw::centred(
-        ctx,
-        shell.lang.text(Text::NewTabHint),
-        Area::new(field.x, field.bottom() + 12.0, field.w, 20.0),
-        &Font::new(shell.lang.font_family(), 12.0),
-        theme.dim,
-    )?;
 
     let profile = snapshot.profile;
     let visits = shell.history.most_visited(profile, 8);
-    for (area, entry) in new_tab_tiles(l.page, visits.len()).into_iter().zip(&visits) {
-        if area.contains(shell.mouse) {
-            draw::round(ctx, area, RADIUS, theme.hover)?;
+    let small = Font::new(shell.lang.font_family(), 12.0);
+    for (cell, entry) in new_tab_tiles(l.page, visits.len()).into_iter().zip(&visits) {
+        let hot = cell.contains(shell.mouse);
+        if hot {
+            draw::round(ctx, cell, RADIUS, theme.hover)?;
         }
-        let icon = Area::new(area.x + (area.w - 32.0) / 2.0, area.y + 14.0, 32.0, 32.0);
+        let well = Area::new(cell.x + (cell.w - TILE_WELL) / 2.0, cell.y, TILE_WELL, TILE_WELL);
+        draw::round(ctx, well, RADIUS, draw::mix(theme.page, theme.text, 0.06))?;
+        let icon = Area::new(well.x + (TILE_WELL - 28.0) / 2.0, well.y + (TILE_WELL - 28.0) / 2.0, 28.0, 28.0);
         match shell.icons.get(profile, &entry.url).cloned() {
             Some(known) => {
-                if known.is_dark() && theme.is_dark {
-                    draw::round(ctx, Area::new(icon.x - 2.0, icon.y - 2.0, icon.w + 4.0, icon.h + 4.0), 6.0, Color::rgba(255, 255, 255, 34))?;
-                }
                 let image = aurea::render::Image::new(known.width, known.height, known.rgba.to_vec());
-                ctx.draw_image_rect(&image, icon.rect())?;
+                draw_icon(ctx, icon, &known, &image, theme)?;
             }
-            None => match host_of(&entry.url) {
-                Some(host) => {
-                    let font = Font::new(shell.lang.font_family(), 14.0).weight(FontWeight::Bold);
+            None => match suggest::host(&entry.url) {
+                host if host != entry.url => {
+                    let font = Font::new(shell.lang.font_family(), 12.0).weight(FontWeight::Bold);
                     letter_tile(ctx, icon, host, &font, theme)?;
                 }
-                None => icons::draw(ctx, icon, Icon::Globe, theme.dim)?,
+                _ => icons::draw(ctx, icon, Icon::Globe, theme.dim)?,
             },
         }
         let title = if entry.title.is_empty() { suggest::host(&entry.url).to_string() } else { entry.title.clone() };
-        let label = Area::new(area.x + 8.0, area.y + 58.0, area.w - 16.0, 20.0);
-        let small = Font::new(shell.lang.font_family(), 12.0);
+        let label = Area::new(cell.x + 6.0, cell.y + TILE_WELL + 8.0, cell.w - 12.0, 20.0);
         let shown = draw::fit(ctx, &title, label.w, &small)?;
         draw::centred(ctx, &shown, label, &small, theme.text)?;
     }
@@ -1623,4 +1640,23 @@ mod tests {
     fn a_short_list_does_not_scroll() {
         assert_eq!(max_tab_scroll(WINDOW.1, &[], 3), 0.0);
     }
+}
+
+/// A site icon in `a`. Where the icon would disappear into the surface (dark
+/// on the dark theme, white on the light one) a faint plate of the opposite
+/// tone sits behind it, 2 px larger each side, so the icon keeps its size.
+pub fn draw_icon(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    icon: &crate::browser::Favicon,
+    image: &aurea::render::Image,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let plate = Area::new(a.x - 2.0, a.y - 2.0, a.w + 4.0, a.h + 4.0);
+    if theme.is_dark && icon.is_dark() {
+        draw::round(ctx, plate, 5.0, Color::rgba(255, 255, 255, 18))?;
+    } else if !theme.is_dark && icon.is_light() {
+        draw::round(ctx, plate, 5.0, Color::rgba(0, 0, 0, 16))?;
+    }
+    ctx.draw_image_rect(image, a.rect())
 }

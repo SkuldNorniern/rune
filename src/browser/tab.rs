@@ -39,7 +39,8 @@ impl Favicon {
 
 impl Favicon {
     /// Whether most visible pixels are dark, so a dark theme puts a light plate behind the icon.
-    pub fn is_dark(&self) -> bool {
+    /// Mean brightness of the visible pixels, 0 (black) to 1 (white).
+    pub fn brightness(&self) -> Option<f64> {
         let (mut sum, mut count) = (0.0f64, 0u32);
         for px in self.rgba.chunks_exact(4) {
             if px[3] < 128 {
@@ -49,7 +50,17 @@ impl Favicon {
             sum += luma / 255.0;
             count += 1;
         }
-        count > 0 && sum / f64::from(count) < 0.22
+        (count > 0).then(|| sum / f64::from(count))
+    }
+
+    /// Mostly dark pixels: a light theme leaves them alone, a dark theme plates them.
+    pub fn is_dark(&self) -> bool {
+        self.brightness().is_some_and(|b| b < 0.22)
+    }
+
+    /// Mostly white pixels: a light theme plates them.
+    pub fn is_light(&self) -> bool {
+        self.brightness().is_some_and(|b| b > 0.8)
     }
 }
 
