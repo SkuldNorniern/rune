@@ -467,7 +467,16 @@ async fn run(
                     context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link });
                 }
             }
-            Command::PointerMove { x, y } => {
+            Command::PointerMove { mut x, mut y } => {
+                // Only the latest of the moves waiting in a row matters.
+                while let Ok(command) = rx.try_recv() {
+                    if let Command::PointerMove { x: next_x, y: next_y } = command {
+                        (x, y) = (next_x, next_y);
+                    } else {
+                        pending = Some(command);
+                        break;
+                    }
+                }
                 let Some(document) = page.as_mut() else { continue };
                 // The element under the pointer comes from the frame on screen.
                 let under = context.surfaces.frame(tab).and_then(|frame| frame.node_at((x, y)));
@@ -476,13 +485,25 @@ async fn run(
                 context.surfaces.lock().cursors.insert(tab, cursor);
                 let generation = document.generation;
                 page_requests(context, tab, generation, &mut document.browser);
-                // Only a change of element can change `:hover`; other moves repaint nothing.
-                if under != document.hovered {
+                // A change of element can change `:hover` and a drag the selection; other moves repaint nothing.
+                if under != document.hovered || document.browser.is_dragging() {
                     document.hovered = under;
                     reflow(context, tab, &mut page, viewport);
                 }
             }
-            Command::Wheel { x, y, dy } => {
+            Command::Wheel { mut x, mut y, mut dy } => {
+                // Turns waiting in a row the same way scroll once, by their sum.
+                while let Ok(command) = rx.try_recv() {
+                    match command {
+                        Command::Wheel { x: next_x, y: next_y, dy: more } if (more < 0.0) == (dy < 0.0) => {
+                            (x, y, dy) = (next_x, next_y, dy + more);
+                        }
+                        command => {
+                            pending = Some(command);
+                            break;
+                        }
+                    }
+                }
                 if let Some(document) = page.as_mut() {
                     let scrolled = document.browser.wheel(x, y, 0.0, dy).scrolled;
                     let generation = document.generation;

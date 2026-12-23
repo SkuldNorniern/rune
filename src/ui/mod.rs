@@ -707,6 +707,14 @@ impl Shell {
         // Losing the window closes its popups.
         if matches!(event, WindowEvent::Unfocused | WindowEvent::Minimized) {
             let open = self.menu.is_some();
+            // The release of a held button may never arrive once the window is left.
+            self.resizing = false;
+            self.tab_press = None;
+            self.button_press = None;
+            if let Some(button) = self.page_press.take() {
+                // Off the page, so nothing is clicked.
+                self.command(Command::PagePointerUp { x: -1.0, y: -1.0, button });
+            }
             self.close_popups();
             return open;
         }
