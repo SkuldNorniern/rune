@@ -10,6 +10,13 @@ use crate::engine::{Engine, EngineCommand, EngineEvent};
 /// How many closed tabs can be reopened.
 const RECENTLY_CLOSED: usize = 25;
 
+/// A closed tab's history, so reopening it brings back its place and scrolls.
+pub(crate) struct ClosedTab {
+    history: Vec<String>,
+    position: usize,
+    scrolls: Vec<f32>,
+}
+
 /// Everything the UI can ask for.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -30,6 +37,8 @@ pub enum Command {
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
+    /// The vertical scroll of the selected tab's page, kept for its history entry.
+    RememberScroll { tab: TabId, y: f32 },
     /// Reload, first dropping the engine's copy of the page.
     ReloadFresh(TabId),
     Stop(TabId),
@@ -236,7 +245,7 @@ pub struct AppController {
     tabs: Vec<Tab>,
     /// The current workspace's selected tab.
     selected: Option<TabId>,
-    closed: Vec<String>,
+    closed: Vec<ClosedTab>,
     /// The zoom each site keeps, in percent, by host; a site without one is at 100.
     site_zooms: BTreeMap<String, u32>,
     next_tab: u64,
@@ -471,6 +480,12 @@ impl AppController {
                 Some(url) => self.navigate(tab, &url, false),
                 None => false,
             },
+            Command::RememberScroll { tab, y } => {
+                if let Some(t) = self.tab_mut(tab).filter(|t| !t.is_loading()) {
+                    t.remember_scroll(y);
+                }
+                false
+            }
             Command::ReloadFresh(tab) => match self.tab(tab).map(|t| t.url().to_string()) {
                 Some(url) => {
                     self.engine.handle(EngineCommand::ForgetCached { tab, url: url.clone() });
@@ -480,8 +495,15 @@ impl AppController {
             },
             Command::Stop(tab) => self.stop(tab),
             Command::ReopenClosedTab => match self.closed.pop() {
-                Some(url) => {
-                    self.open_tab(Some(url));
+                Some(closed) => {
+                    let url = closed.history.get(closed.position).cloned();
+                    self.open_tab(None);
+                    if let (Some(id), Some(url)) = (self.selected, url) {
+                        if let Some(tab) = self.tab_mut(id) {
+                            tab.restore_history(closed.history, closed.position, closed.scrolls);
+                        }
+                        self.navigate(id, &url, false);
+                    }
                     true
                 }
                 None => false,
@@ -717,7 +739,14 @@ impl AppController {
             EngineEvent::MemoryStopped { .. } => tab.set_stopped_for_memory(true),
             EngineEvent::NavigationCommitted { url, .. } => tab.commit(&url),
             EngineEvent::TitleChanged { title, .. } => tab.set_title(&title),
-            EngineEvent::NavigationFinished { .. } => tab.set_state(LoadState::Ready),
+            EngineEvent::NavigationFinished { .. } => {
+                tab.set_state(LoadState::Ready);
+                // Back, forward and reload return to where the page was left.
+                let saved = tab.saved_scroll();
+                if saved > 0.0 {
+                    self.engine.handle(EngineCommand::PageScroll { tab: event.tab(), dy: saved });
+                }
+            }
             EngineEvent::LoadFailed { message, .. } => tab.set_state(LoadState::Failed(message)),
             EngineEvent::FaviconChanged { icon, .. } => tab.set_favicon(icon),
             EngineEvent::ViewCrashed { .. } => {
@@ -826,7 +855,8 @@ impl AppController {
             if self.closed.len() == RECENTLY_CLOSED {
                 self.closed.remove(0);
             }
-            self.closed.push(tab.url().to_string());
+            let (history, position, scrolls) = tab.history_state();
+            self.closed.push(ClosedTab { history, position, scrolls });
         }
         Some(tab)
     }

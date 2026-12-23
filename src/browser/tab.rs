@@ -87,6 +87,8 @@ pub struct Tab {
     /// Whether the engine has a view for this tab.
     has_view: bool,
     history: Vec<String>,
+    /// The vertical scroll each history entry's page was left at, beside `history`.
+    scrolls: Vec<f32>,
     position: usize,
     /// The site's icon, once the engine reported one.
     favicon: Option<Favicon>,
@@ -108,6 +110,7 @@ impl Tab {
             generation: 0,
             has_view: false,
             history: vec![NEW_TAB_URL.to_string()],
+            scrolls: vec![0.0],
             position: 0,
             favicon: None,
             stopped_for_memory: false,
@@ -138,6 +141,7 @@ impl Tab {
             generation: 0,
             has_view: false,
             history: vec![url.to_string()],
+            scrolls: vec![0.0],
             position: 0,
             favicon: None,
             stopped_for_memory: false,
@@ -233,9 +237,7 @@ impl Tab {
     /// history entry; back, forward and reload move within it instead.
     pub(crate) fn begin(&mut self, url: &str, generation: u64, record: bool) {
         if record {
-            self.history.truncate(self.position + 1);
-            self.history.push(url.to_string());
-            self.position = self.history.len() - 1;
+            self.push_entry(url);
         }
         self.url = url.to_string();
         self.generation = generation;
@@ -248,13 +250,47 @@ impl Tab {
         }
     }
 
+    /// Adds a history entry for `url` after the current one, dropping the entries ahead of it.
+    fn push_entry(&mut self, url: &str) {
+        self.history.truncate(self.position + 1);
+        self.scrolls.truncate(self.position + 1);
+        self.history.push(url.to_string());
+        self.scrolls.push(0.0);
+        self.position = self.history.len() - 1;
+    }
+
+    /// Keeps the vertical scroll the current entry's page was left at.
+    pub(crate) fn remember_scroll(&mut self, y: f32) {
+        if let Some(scroll) = self.scrolls.get_mut(self.position) {
+            *scroll = y.max(0.0);
+        }
+    }
+
+    /// The history, the current entry and each entry's scroll, to keep for a reopened tab.
+    pub fn history_state(&self) -> (Vec<String>, usize, Vec<f32>) {
+        (self.history.clone(), self.position, self.scrolls.clone())
+    }
+
+    /// Puts back a history kept by [`Tab::history_state`]; the tab then loads its current entry.
+    pub(crate) fn restore_history(&mut self, history: Vec<String>, position: usize, scrolls: Vec<f32>) {
+        if history.is_empty() {
+            return;
+        }
+        self.position = position.min(history.len() - 1);
+        self.scrolls = if scrolls.len() == history.len() { scrolls } else { vec![0.0; history.len()] };
+        self.history = history;
+    }
+
+    /// The scroll the current entry's page was left at; 0 when it was never scrolled.
+    pub fn saved_scroll(&self) -> f32 {
+        self.scrolls.get(self.position).copied().unwrap_or(0.0)
+    }
+
     /// The page moved to `url` without loading: a new history entry, or
     /// with `replace` the current one rewritten.
     pub(crate) fn change_url(&mut self, url: &str, replace: bool) {
         if !replace {
-            self.history.truncate(self.position + 1);
-            self.history.push(url.to_string());
-            self.position = self.history.len() - 1;
+            self.push_entry(url);
         }
         self.commit(url);
     }
@@ -305,6 +341,7 @@ impl Tab {
         self.has_view = false;
         self.generation = generation;
         self.history = vec![self.url.clone()];
+        self.scrolls = vec![0.0];
         self.position = 0;
         if !is_internal(&self.url) {
             self.state = LoadState::Unloaded;

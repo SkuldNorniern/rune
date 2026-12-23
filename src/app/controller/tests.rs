@@ -755,3 +755,54 @@ fn a_site_keeps_its_zoom_and_a_new_visit_starts_at_it() {
     assert!(c.dispatch(Command::PageZoom { factor: 1.0 }));
     assert!(!c.site_zooms().contains_key("zoomed.example"), "back to 100% forgets the site's zoom");
 }
+
+#[test]
+fn going_back_and_forward_returns_to_the_scroll_a_page_was_left_at() {
+    let (mut c, log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "a.example");
+    let first = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab, generation: first });
+    go(&mut c, "b.example");
+    let second = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab, generation: second });
+    c.dispatch(Command::RememberScroll { tab, y: 420.0 });
+    assert!(c.dispatch(Command::Back(tab)));
+    let back = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab, generation: back });
+    assert!(!log.take().iter().any(|c| matches!(c, EngineCommand::PageScroll { .. })), "the first page was never scrolled");
+    assert!(c.dispatch(Command::Forward(tab)));
+    let forward = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab, generation: forward });
+    let restored = log.take().iter().find_map(|c| match c {
+        EngineCommand::PageScroll { tab: t, dy } if *t == tab => Some(*dy),
+        _ => None,
+    });
+    assert_eq!(restored, Some(420.0), "forward returns to where the page was left");
+}
+
+#[test]
+fn a_reopened_tab_keeps_its_history_place_and_scroll() {
+    let (mut c, log) = controller();
+    let first = selected(&c);
+    go(&mut c, "a.example");
+    let g1 = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab: first, generation: g1 });
+    go(&mut c, "b.example");
+    let g2 = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab: first, generation: g2 });
+    c.dispatch(Command::RememberScroll { tab: first, y: 300.0 });
+    assert!(c.dispatch(Command::CloseTab(first)));
+    assert!(c.dispatch(Command::ReopenClosedTab));
+    let reopened = selected(&c);
+    let url = c.snapshot().selected_tab().map(|t| t.url.clone());
+    assert!(url.is_some_and(|u| u.contains("b.example")), "the reopened tab shows the page it closed on");
+    let g3 = generation_of(&log);
+    c.handle_event(EngineEvent::NavigationFinished { tab: reopened, generation: g3 });
+    let restored = log.take().iter().find_map(|c| match c {
+        EngineCommand::PageScroll { tab: t, dy } if *t == reopened => Some(*dy),
+        _ => None,
+    });
+    assert_eq!(restored, Some(300.0), "the page comes back at the scroll it was closed at");
+    assert!(c.dispatch(Command::Back(reopened)), "the reopened tab still has its earlier page to go back to");
+}

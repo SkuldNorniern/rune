@@ -211,6 +211,12 @@ impl Shell {
                     self.downloads.finished(url, path, success);
                     true
                 }
+                EngineEvent::FrameReady { tab } => {
+                    // The page's scroll is kept for its history entry, so going back returns to it.
+                    let y = self.scroll_of(tab);
+                    self.controller.dispatch(Command::RememberScroll { tab, y });
+                    self.controller.handle_event(event)
+                }
                 EngineEvent::PageCopied { text, .. } => {
                     let _ = aurea::window::clipboard::set_text(&text);
                     false
