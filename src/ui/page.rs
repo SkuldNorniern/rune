@@ -73,7 +73,7 @@ pub fn content_height(list: &DisplayList) -> f32 {
             | DisplayItem::Mask { y, height, .. }
             | DisplayItem::Background { y, height, .. }
             | DisplayItem::Vector { y, height, .. } => *y + *height,
-            DisplayItem::Clip { .. } | DisplayItem::ClipRound { .. } | DisplayItem::Shadow { .. } | DisplayItem::Unclip | DisplayItem::PushTransform { .. } | DisplayItem::PopTransform => 0.0,
+            DisplayItem::Clip { .. } | DisplayItem::ClipRound { .. } | DisplayItem::ClipPath { .. } | DisplayItem::Shadow { .. } | DisplayItem::Unclip | DisplayItem::PushTransform { .. } | DisplayItem::PopTransform => 0.0,
         };
         max.max(bottom)
     })
@@ -363,6 +363,10 @@ fn item_paint(
             }
             let (r, g, b, a) = c.rgba();
             let font = crate::engine::celeris::page_font(style, family);
+            if style.tracking != 0.0 {
+                let at = Point::new(*x, *y + font.size * 0.8);
+                return ctx.draw_text_tracked(content, at, &font, &draw::fill_paint(Color::rgba(r, g, b, a)), None, style.tracking);
+            }
             draw::text(ctx, content, *x, *y, &font, Color::rgba(r, g, b, a))
         }
         DisplayItem::Image {
@@ -469,6 +473,16 @@ fn item_paint(
         } => {
             ctx.save()?;
             ctx.clip_rect(aurea::render::Rect::new(*x, *y, *width, *height))
+        }
+        DisplayItem::ClipPath { points } => {
+            let mut path = Path::new();
+            for (i, (x, y)) in points.iter().enumerate() {
+                let at = Point::new(*x, *y);
+                path.commands.push(if i == 0 { PathCommand::MoveTo(at) } else { PathCommand::LineTo(at) });
+            }
+            path.commands.push(PathCommand::Close);
+            ctx.save()?;
+            ctx.clip_path(&path)
         }
         DisplayItem::ClipRound { x, y, width, height, radii } => {
             ctx.save()?;
