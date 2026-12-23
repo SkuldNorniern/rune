@@ -579,6 +579,13 @@ impl Engine for CelerisEngine {
                     view.prefers_dark(dark);
                 }
             }
+            EngineCommand::ForgetCached { tab, url } => {
+                let network = match self.profiles.get(&tab).copied().flatten() {
+                    Some(profile) => profile_network(profile),
+                    None => self.private.clone(),
+                };
+                self.runtime.spawn(async move { network.forget(&url).await });
+            }
             EngineCommand::PageZoom { tab, factor } => {
                 let factor = if factor.is_finite() { factor.clamp(0.25, 5.0) } else { 1.0 };
                 self.surfaces.lock().zooms.insert(tab, factor);

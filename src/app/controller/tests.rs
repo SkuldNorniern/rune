@@ -724,3 +724,16 @@ fn closing_a_page_opened_tab_goes_back_to_its_opener_first() {
     c.dispatch(Command::CloseTab(child));
     assert_eq!(selected(&c), first, "the opener comes back before the neighbour");
 }
+
+#[test]
+fn reload_without_cache_forgets_the_page_before_loading_it() {
+    let (mut c, log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "fresh.com");
+    log.take();
+    assert!(c.dispatch(Command::ReloadFresh(tab)));
+    let sent = log.take();
+    let forget = sent.iter().position(|c| matches!(c, EngineCommand::ForgetCached { tab: t, url } if *t == tab && url.contains("fresh.com")));
+    let navigate = sent.iter().position(|c| matches!(c, EngineCommand::Navigate { tab: t, .. } if *t == tab));
+    assert!(forget.is_some() && navigate.is_some() && forget < navigate, "the copy is dropped, then the page loads: {sent:?}");
+}

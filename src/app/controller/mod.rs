@@ -28,6 +28,8 @@ pub enum Command {
     Back(TabId),
     Forward(TabId),
     Reload(TabId),
+    /// Reload, first dropping the engine's copy of the page.
+    ReloadFresh(TabId),
     Stop(TabId),
     ReopenClosedTab,
     /// Moves a tab within its workspace; `index` counts that workspace's tabs.
@@ -448,6 +450,13 @@ impl AppController {
             Command::Forward(tab) => self.step(tab, true),
             Command::Reload(tab) => match self.tab(tab).map(|t| t.url().to_string()) {
                 Some(url) => self.navigate(tab, &url, false),
+                None => false,
+            },
+            Command::ReloadFresh(tab) => match self.tab(tab).map(|t| t.url().to_string()) {
+                Some(url) => {
+                    self.engine.handle(EngineCommand::ForgetCached { tab, url: url.clone() });
+                    self.navigate(tab, &url, false)
+                }
                 None => false,
             },
             Command::Stop(tab) => self.stop(tab),

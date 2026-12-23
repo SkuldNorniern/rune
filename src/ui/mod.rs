@@ -1602,6 +1602,7 @@ impl Shell {
             Shortcut::NextTab => self.cycle_tab(true),
             Shortcut::PreviousTab => self.cycle_tab(false),
             Shortcut::Reload => tab.is_some_and(|t| self.command(Command::Reload(t))),
+            Shortcut::ReloadFresh => tab.is_some_and(|t| self.command(Command::ReloadFresh(t))),
             Shortcut::Back => tab.is_some_and(|t| self.command(Command::Back(t))),
             Shortcut::Forward => tab.is_some_and(|t| self.command(Command::Forward(t))),
             Shortcut::SelectTab(n) => {
@@ -2886,6 +2887,21 @@ mod interaction_tests {
         let (x, y) = menu.item_center(shell.size, 0);
         shell.event(&pointer(MouseButton::Left, true, (x, y)));
         assert_eq!(shell.controller.snapshot().workspace, first);
+    }
+
+    #[test]
+    fn escape_stops_a_load_that_is_running() {
+        let session = Session {
+            workspaces: vec![WorkspaceRecord { name: String::new(), profile: Some(DEFAULT_PROFILE), tabs: vec![TabRecord { url: "https://slow.example/".into(), title: "Slow".into(), pinned: false }], selected: Some(0) }],
+            current: 0,
+        };
+        let (mut shell, log) = Shell::for_test(session, Lang::En);
+        shell.size = WINDOW;
+        let tab = shell.controller.snapshot().tabs[0].id;
+        shell.controller.dispatch(Command::Reload(tab));
+        log.take();
+        shell.event(&key(KeyCode::Escape, false, false));
+        assert!(log.take().iter().any(|c| matches!(c, crate::engine::EngineCommand::Stop { tab: t, .. } if *t == tab)), "Escape asks the engine to stop");
     }
 
     fn move_to(at: (f32, f32)) -> WindowEvent {

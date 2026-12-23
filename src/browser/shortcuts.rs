@@ -14,6 +14,8 @@ pub enum Shortcut {
     NextTab,
     PreviousTab,
     Reload,
+    /// Reloads without the copies of the page the engine kept.
+    ReloadFresh,
     Back,
     Forward,
     NextWorkspace,
@@ -133,6 +135,7 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::Tab, true, false, false) => Some(Shortcut::NextTab),
         (Key::Tab, true, true, false) => Some(Shortcut::PreviousTab),
         (Key::R, true, false, false) | (Key::F5, false, false, false) => Some(Shortcut::Reload),
+        (Key::R, true, true, false) => Some(Shortcut::ReloadFresh),
         (Key::Left, false, false, true) => Some(Shortcut::Back),
         (Key::Right, false, false, true) => Some(Shortcut::Forward),
         (Key::Left, true, false, true) => Some(Shortcut::PreviousWorkspace),
@@ -161,7 +164,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 35);
+        assert_eq!(all.len(), 36);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 

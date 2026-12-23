@@ -37,6 +37,11 @@ pub enum EngineCommand {
         generation: u64,
         url: String,
     },
+    /// Drops the engine's stored copy of `url` for this tab's profile, so the next load fetches it again.
+    ForgetCached {
+        tab: TabId,
+        url: String,
+    },
     /// Abandon the running load. Later events for this tab, such as
     /// navigations the page starts itself, belong to `generation`.
     Stop {
