@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use aurea::elements::{Orientation, Stack};
+use aurea::elements::{Axis, Stack};
 use aurea::render::{Canvas, RendererBackend, request_canvas_redraw};
 use aurea::{AureaResult, Container, Window, WindowEvent};
 
@@ -149,10 +149,10 @@ impl App {
     /// Opens a browser window; `open` goes in a new tab.
     pub fn open_window(&self, kind: WindowKind, open: Option<String>) -> AureaResult<Rc<Window>> {
         let mut window = Window::new(&self.title(kind), (WIDTH as u32, HEIGHT as u32))?;
-        let canvas = Canvas::new(WIDTH, HEIGHT, RendererBackend::Cpu)?;
+        let canvas = Canvas::new((WIDTH as u32, HEIGHT as u32), RendererBackend::Cpu)?;
         canvas.set_background_color(draw::color::PAGE);
         let id = canvas.id();
-        let mut layout = Stack::new(Orientation::Vertical)?;
+        let mut layout = Stack::new(Axis::Column)?;
         layout.add(canvas.clone())?;
         window.set_content(layout)?;
         claim_shortcuts(&window);
@@ -199,7 +199,7 @@ impl App {
             cursor: aurea::CursorIcon::Default,
             anim: {
                 let mut anim = aurea::animation::Tweens::new();
-                anim.set_instant(aurea::reduced_motion());
+                anim.set_instant(aurea::platform::reduced_motion());
                 anim
             },
             console: HashMap::new(),

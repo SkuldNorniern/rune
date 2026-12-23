@@ -331,7 +331,7 @@ mod tests {
     /// A PNG of `height` pixels of `frame` from `top` down, drawn through the page painter.
     fn render_part(frame: &celeris::rendering::DisplayList, images: &crate::engine::celeris::PageImages, top: f32, height: u32) -> Vec<u8> {
         use aurea::render::{CpuRasterizer, Renderer};
-        let mut raster = CpuRasterizer::new(SHOT_WIDTH, height);
+        let mut raster = CpuRasterizer::with_size((SHOT_WIDTH, height));
         {
             let mut ctx = raster.begin_frame().unwrap();
             super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), frame, Some(images), top, "Segoe UI").unwrap();
@@ -421,7 +421,7 @@ mod tests {
             let mut browser = celeris::Browser::new(celeris::BrowserConfig { headless: true, debug: false, enable_javascript: true }).unwrap();
             browser.set_viewport_size(400, 300);
             let (list, _) = browser.load_html(TRANSFORM_PAGE, "https://example.test/").await.unwrap();
-            let mut raster = CpuRasterizer::new(400, 300);
+            let mut raster = CpuRasterizer::with_size((400, 300));
             {
                 let mut ctx = raster.begin_frame().unwrap();
                 super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 400.0, 300.0), &list, None, 0.0, "Segoe UI").unwrap();
@@ -564,7 +564,7 @@ mod tests {
         std::fs::write(output.join("summary.txt"), format!("url={url}\ntitle={}\nheight={height}\nitems={}\n", browser.title().unwrap_or(""), frame.items().len())).unwrap();
         std::fs::write(output.join("console.txt"), rx.try_iter().map(|(level, message)| format!("{level}: {message}\n")).collect::<String>()).unwrap();
         for (name, scroll) in [("top", 0.0), ("middle", (height * 0.5 - 400.0).max(0.0)), ("bottom", (height - 800.0).max(0.0))] {
-            let mut raster = CpuRasterizer::new(1280, 800);
+            let mut raster = CpuRasterizer::with_size((1280, 800));
             {
                 let mut ctx = raster.begin_frame().unwrap();
                 super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, 800.0), &frame, Some(&images), scroll, "Segoe UI").unwrap();
@@ -621,7 +621,7 @@ mod tests {
             DisplayItem::Text { style, .. } => Some(style), _ => None,
         }).unwrap();
         assert_eq!(crate::engine::celeris::page_font(style, family).weight.number(), 500);
-        let mut raster = CpuRasterizer::new(400, 200);
+        let mut raster = CpuRasterizer::with_size((400, 200));
         for (width, frame) in [
             (200.0, first),
             (300.0, {

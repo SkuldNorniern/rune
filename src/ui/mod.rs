@@ -156,13 +156,13 @@ impl Shell {
                     true
                 }
                 EngineEvent::PageCopied { text, .. } => {
-                    let _ = aurea::set_clipboard_text(&text);
+                    let _ = aurea::window::clipboard::set_text(&text);
                     false
                 }
                 EngineEvent::SelectPopup { tab, options, selected, rect, .. } => {
                     self.open_select_popup(tab, options, selected, rect)
                 }
-                EngineEvent::PasteRequested { .. } => match aurea::clipboard_text().ok().flatten() {
+                EngineEvent::PasteRequested { .. } => match aurea::window::clipboard::text().ok().flatten() {
                     Some(text) => self.command(Command::PageText(text)),
                     None => false,
                 },
@@ -752,7 +752,7 @@ impl Shell {
                         self.download_action(id, action);
                     }
                     Some(MenuAction::Copy(text)) => {
-                        let _ = aurea::set_clipboard_text(&text);
+                        let _ = aurea::window::clipboard::set_text(&text);
                     }
                     None => {}
                 }
@@ -946,8 +946,8 @@ impl Shell {
             DownloadAction::Remove => return self.downloads.remove(id),
             DownloadAction::Open if download.state != DownloadState::Done => return false,
             _ if path.as_os_str().is_empty() => return false,
-            DownloadAction::Open => aurea::open_path(&path),
-            DownloadAction::Reveal => aurea::reveal_path(&path),
+            DownloadAction::Open => aurea::files::open_path(&path),
+            DownloadAction::Reveal => aurea::files::reveal_path(&path),
         };
         if let Err(e) = result {
             log::warn!(target: "ui", "could not open {}: {e:?}", path.display());
@@ -1623,7 +1623,7 @@ mod pointer_tests {
             x: f64::from(x),
             y: f64::from(y),
             click_count: 1,
-            pointer: aurea::PointerKind::Mouse,
+            pointer: aurea::window::PointerKind::Mouse,
             time: std::time::Duration::ZERO,
         }
     }

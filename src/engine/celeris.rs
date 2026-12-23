@@ -305,7 +305,7 @@ pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Fon
         .find_map(|requested| installed_family(requested, fallback))
         .unwrap_or(fallback);
     let font = Font::new(family, style.size).weight(FontWeight::from_number(style.weight));
-    if style.italic { font.with_style(FontStyle::Italic) } else { font }
+    if style.italic { font.style(FontStyle::Italic) } else { font }
 }
 
 /// A family name the platform's fonts can serve, for a CSS family name.
@@ -646,7 +646,7 @@ mod logo_svg_tests {
         let data = include_bytes!("../../tests/fixtures/wiki-wordmark.svg");
         let image = super::PageImage::decode(data, 1 << 20).expect("decodes");
         let super::PageImage::Vector(vector) = image else { panic!("not vector") };
-        let mut raster = CpuRasterizer::new(200, 60);
+        let mut raster = CpuRasterizer::with_size((200, 60));
         {
             let mut ctx = raster.begin_frame().unwrap();
             vector.draw(ctx.as_mut(), Rect::new(10.0, 10.0, 140.0, 22.0), Color::rgb(0, 0, 0)).unwrap();

@@ -87,13 +87,13 @@ impl TextInput {
                     }
                     KeyCode::C if command => {
                         if self.edit.has_selection() {
-                            let _ = aurea::set_clipboard_text(self.edit.selected(&self.text));
+                            let _ = aurea::window::clipboard::set_text(self.edit.selected(&self.text));
                         }
                         Some(Edit::Quiet)
                     }
                     KeyCode::X if command => {
                         if self.edit.has_selection()
-                            && aurea::set_clipboard_text(self.edit.selected(&self.text)).is_ok()
+                            && aurea::window::clipboard::set_text(self.edit.selected(&self.text)).is_ok()
                         {
                             self.edit.cut(&mut self.text);
                             Some(Edit::Changed)
@@ -102,7 +102,7 @@ impl TextInput {
                         }
                     }
                     KeyCode::V if command => {
-                        let pasted = aurea::clipboard_text().ok().flatten().unwrap_or_default();
+                        let pasted = aurea::window::clipboard::text().ok().flatten().unwrap_or_default();
                         Self::changed(self.edit.insert(&mut self.text, &pasted, Rules::default()))
                     }
                     KeyCode::Z if command && modifiers.shift => {
