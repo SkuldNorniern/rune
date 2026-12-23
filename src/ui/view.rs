@@ -74,6 +74,8 @@ pub enum Hit {
     NewWorkspace,
     Profile,
     Download(u64),
+    /// The button that collapses the sidebar.
+    Sidebar,
 }
 
 pub struct Layout {
@@ -169,8 +171,22 @@ pub fn max_tab_scroll(height: f32, downloads: &[Download], count: usize, sb: f32
     (content - tab_list(height, downloads, sb).h).max(0.0)
 }
 
+/// Whether the sidebar only shows its icons.
+pub fn is_collapsed(sb: f32) -> bool {
+    sb <= COLLAPSED + 0.5
+}
+
+/// The button that collapses and opens the sidebar: top right, or centred when collapsed.
+pub fn sidebar_toggle(sb: f32) -> Area {
+    if is_collapsed(sb) {
+        Area::new((sb - 24.0) / 2.0, 8.0, 24.0, 24.0)
+    } else {
+        Area::new(sb - 32.0, 8.0, 24.0, 24.0)
+    }
+}
+
 fn profile_area(sb: f32) -> Area {
-    Area::new(8.0, 4.0, sb - 16.0, 32.0)
+    Area::new(8.0, 4.0, (sb - 44.0).max(0.0), 32.0)
 }
 
 fn chip(index: usize) -> Area {
@@ -227,20 +243,24 @@ impl Hits {
             (l.reload, Hit::Reload),
             (l.omnibox, Hit::Omnibox),
             (l.new_tab, Hit::NewTab),
-            (profile_area(sb), Hit::Profile),
+            (sidebar_toggle(sb), Hit::Sidebar),
         ];
+        let collapsed = is_collapsed(sb);
+        if !collapsed {
+            regions.push((profile_area(sb), Hit::Profile));
+        }
         for (i, workspace) in snapshot.workspaces.iter().enumerate() {
             let area = chip(i);
-            if area.right() > l.sidebar.right() {
+            if collapsed || area.right() > l.sidebar.right() {
                 break;
             }
             regions.push((area, Hit::Workspace(workspace.id)));
         }
         let add = chip(snapshot.workspaces.len());
-        if add.right() <= l.sidebar.right() {
+        if !collapsed && add.right() <= l.sidebar.right() {
             regions.push((add, Hit::NewWorkspace));
         }
-        for (area, download) in download_rows(size.1, downloads, sb) {
+        for (area, download) in download_rows(size.1, downloads, sb).filter(|_| !collapsed) {
             regions.push((area, Hit::Download(download.id)));
         }
         if zoom != 1.0 {
@@ -254,7 +274,9 @@ impl Hits {
             if visible.h <= 0.0 {
                 continue;
             }
-            regions.push((close_button(full).clipped(list), Hit::CloseTab(tab.id)));
+            if !collapsed {
+                regions.push((close_button(full).clipped(list), Hit::CloseTab(tab.id)));
+            }
             regions.push((visible, Hit::Tab(tab.id)));
         }
         Self { regions }
@@ -442,6 +464,7 @@ fn tip_of(hit: Hit, loading: bool) -> Option<(Text, &'static str)> {
         Hit::NewTab => (Text::TipNewTab, "Ctrl+T"),
         Hit::NewWorkspace => (Text::TipNewWorkspace, ""),
         Hit::Profile => (Text::TipProfile, ""),
+        Hit::Sidebar => (Text::TipSidebar, "Ctrl+B"),
         _ => return None,
     })
 }
@@ -486,6 +509,7 @@ fn tooltip(
         Hit::Reload => l.reload,
         Hit::NewTab => l.new_tab,
         Hit::NewWorkspace => chip(snapshot.workspaces.len()),
+        Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
         _ => profile_area(sb),
     };
     let label = shell.lang.text(text);
@@ -648,62 +672,75 @@ fn sidebar(
     theme: &Theme,
 ) -> AureaResult<()> {
     let sb = shell.sidebar_w();
-    let profile = profile_area(sb);
-    let t = hover(shell, Hit::Profile, hovered);
-    highlight(ctx, profile, theme.surface, t, theme)?;
-    // Profile and workspace dots show only when there is more than one profile to tell apart.
-    let several = shell.registry.borrow().profiles().len() > 1;
-    let dot = Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0);
-    if several {
-        draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
-    }
-    let name = shell.profile_label();
-    // With one profile its dot is gone, so the name starts on the icons column.
-    let lead = if several { 24.0 } else { 16.0 };
-    let label = Area::new(profile.x + lead, profile.y, profile.w - lead - 24.0, profile.h);
-    draw::label(ctx, &name, label, ui, theme.text)?;
-    let caret = Area::new(profile.right() - 24.0, profile.y, 16.0, profile.h);
-    icons::draw(ctx, caret, Icon::ChevronDown, theme.dim)?;
+    let collapsed = is_collapsed(sb);
+    let toggle = sidebar_toggle(sb);
+    let t = hover(shell, Hit::Sidebar, hovered);
+    highlight(ctx, toggle, theme.surface, t, theme)?;
+    icons::draw(ctx, toggle, Icon::Sidebar, theme.dim)?;
 
-    for (i, workspace) in snapshot.workspaces.iter().enumerate() {
-        let c = chip(i);
-        if c.right() > l.sidebar.right() {
-            break;
-        }
-        let current = workspace.id == snapshot.workspace;
-        let t = hover(shell, Hit::Workspace(workspace.id), hovered);
-        if current {
-            draw::round(ctx, c, RADIUS, theme.raised)?;
-        } else {
-            highlight(ctx, c, theme.surface, t, theme)?;
-        }
-        let tint = if current { theme.text } else { theme.dim };
-        draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
-        // Whose profile the workspace browses with.
-        let dot = Area::new(c.right() - 7.0, c.bottom() - 7.0, 5.0, 5.0);
+    if !collapsed {
+        let profile = profile_area(sb);
+        let t = hover(shell, Hit::Profile, hovered);
+        highlight(ctx, profile, theme.surface, t, theme)?;
+        // Profile and workspace dots show only when there is more than one profile to tell apart.
+        let several = shell.registry.borrow().profiles().len() > 1;
+        let dot = Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0);
         if several {
-            draw::round(ctx, dot, 2.5, draw::profile_color(theme, workspace.profile))?;
+            draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
         }
-    }
-    let add = chip(snapshot.workspaces.len());
-    if add.right() <= l.sidebar.right() {
-        let t = hover(shell, Hit::NewWorkspace, hovered);
-        highlight(ctx, add, theme.surface, t, theme)?;
-        icons::draw(ctx, add, Icon::Plus, theme.dim)?;
+        let name = shell.profile_label();
+        // With one profile its dot is gone, so the name starts on the icons column.
+        let lead = if several { 24.0 } else { 16.0 };
+        let label = Area::new(profile.x + lead, profile.y, profile.w - lead - 24.0, profile.h);
+        draw::label(ctx, &name, label, ui, theme.text)?;
+        let caret = Area::new(profile.right() - 24.0, profile.y, 16.0, profile.h);
+        icons::draw(ctx, caret, Icon::ChevronDown, theme.dim)?;
+
+        for (i, workspace) in snapshot.workspaces.iter().enumerate() {
+            let c = chip(i);
+            if c.right() > l.sidebar.right() {
+                break;
+            }
+            let current = workspace.id == snapshot.workspace;
+            let t = hover(shell, Hit::Workspace(workspace.id), hovered);
+            if current {
+                draw::round(ctx, c, RADIUS, theme.raised)?;
+            } else {
+                highlight(ctx, c, theme.surface, t, theme)?;
+            }
+            let tint = if current { theme.text } else { theme.dim };
+            draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
+            // Whose profile the workspace browses with.
+            let dot = Area::new(c.right() - 7.0, c.bottom() - 7.0, 5.0, 5.0);
+            if several {
+                draw::round(ctx, dot, 2.5, draw::profile_color(theme, workspace.profile))?;
+            }
+        }
+        let add = chip(snapshot.workspaces.len());
+        if add.right() <= l.sidebar.right() {
+            let t = hover(shell, Hit::NewWorkspace, hovered);
+            highlight(ctx, add, theme.surface, t, theme)?;
+            icons::draw(ctx, add, Icon::Plus, theme.dim)?;
+        }
     }
 
     let t = hover(shell, Hit::NewTab, hovered);
     highlight(ctx, l.new_tab, theme.surface, t, theme)?;
-    let plus = Area::new(l.new_tab.x + 8.0, l.new_tab.y, icons::SIZE, l.new_tab.h);
     let quiet = draw::mix(theme.dim, theme.text, t);
-    icons::draw(ctx, plus, Icon::Plus, quiet)?;
-    let text = Area::new(
-        l.new_tab.x + TEXT_LEFT,
-        l.new_tab.y,
-        l.new_tab.w - TEXT_LEFT - 8.0,
-        l.new_tab.h,
-    );
-    draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, quiet)?;
+    if collapsed {
+        let plus = Area::new(l.new_tab.x + (l.new_tab.w - icons::SIZE) / 2.0, l.new_tab.y, icons::SIZE, l.new_tab.h);
+        icons::draw(ctx, plus, Icon::Plus, quiet)?;
+    } else {
+        let plus = Area::new(l.new_tab.x + 8.0, l.new_tab.y, icons::SIZE, l.new_tab.h);
+        icons::draw(ctx, plus, Icon::Plus, quiet)?;
+        let text = Area::new(
+            l.new_tab.x + TEXT_LEFT,
+            l.new_tab.y,
+            l.new_tab.w - TEXT_LEFT - 8.0,
+            l.new_tab.h,
+        );
+        draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, quiet)?;
+    }
 
     let list = tab_list(l.sidebar.h, shell.downloads.items(), sb);
     ctx.save()?;
@@ -713,7 +750,11 @@ fn sidebar(
     result?;
     restored?;
     tab_scroll_thumb(ctx, list, snapshot.tabs.len(), shell, theme)?;
-    downloads(sb, ctx, l.sidebar.h, shell, hovered, ui, theme)
+    if collapsed {
+        Ok(())
+    } else {
+        downloads(sb, ctx, l.sidebar.h, shell, hovered, ui, theme)
+    }
 }
 
 /// The tab rows that fall inside `list`; the caller clips to it.
@@ -727,6 +768,7 @@ fn tab_rows(
     theme: &Theme,
 ) -> AureaResult<()> {
     let sb = shell.sidebar_w();
+    let collapsed = is_collapsed(sb);
     for (i, tab) in snapshot.tabs.iter().enumerate() {
         let full = row(i, shell.tab_scroll, sb);
         if full.clipped(*list).h <= 0.0 {
@@ -743,6 +785,12 @@ fn tab_rows(
         }
         let show_icons = shell.registry.borrow().settings().show_icons;
         let text_left = if show_icons { TEXT_LEFT } else { TEXT_LEFT_NO_ICON };
+        if collapsed {
+            // Only the icon: centred in the narrow strip, no title and no close button.
+            let icon = Area::new(full.x + (full.w - icons::SIZE) / 2.0, full.y + (full.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+            site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
+            continue;
+        }
         if show_icons {
             let icon = Area::new(full.x + 8.0, full.y + (full.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
             site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;

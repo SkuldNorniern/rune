@@ -147,6 +147,8 @@ pub struct Shell {
     icons: IconStore,
     /// The icon button the pointer rests on, and since when: its tooltip waits a moment.
     tip: Option<(Hit, std::time::Instant)>,
+    /// The sidebar edge is being dragged to a new width.
+    resizing: bool,
     /// Whether an error page shows its technical detail.
     details_open: bool,
     /// The native window, for moving, maximising and closing it. Tests have none.
@@ -482,6 +484,9 @@ impl Shell {
     /// The window cursor for the pointer: the page's CSS cursor where the
     /// page shows one, a hand over links, otherwise the arrow.
     fn cursor_under_pointer(&self) -> aurea::CursorIcon {
+        if self.at_sidebar_edge() {
+            return aurea::CursorIcon::ResizeHorizontal;
+        }
         if !self.page.contains(self.mouse) {
             return aurea::CursorIcon::Default;
         }
@@ -629,9 +634,21 @@ impl Shell {
             WindowEvent::MouseMove { x, y, .. } => {
                 let before = self.hits.at(self.mouse);
                 self.mouse = (*x as f32, *y as f32);
+                if self.resizing {
+                    self.drag_sidebar(self.mouse.0);
+                    return true;
+                }
                 self.cursor = self.cursor_under_pointer();
                 self.send_pointer_move();
                 before != self.hits.at(self.mouse)
+            }
+            WindowEvent::MouseButton {
+                button: MouseButton::Left,
+                pressed: false,
+                ..
+            } if self.resizing => {
+                self.resizing = false;
+                true
             }
             WindowEvent::MouseButton {
                 button,
@@ -643,6 +660,10 @@ impl Shell {
                 ..
             } => {
                 self.mouse = (*x as f32, *y as f32);
+                if *button == MouseButton::Left && self.at_sidebar_edge() {
+                    self.resizing = true;
+                    return true;
+                }
                 self.click(*button, *modifiers, u32::from(*click_count).max(1))
             }
             WindowEvent::MouseButton {
@@ -1182,6 +1203,7 @@ impl Shell {
                 self.command(Command::PagePointerDown { x, y, button: 1, clicks: 1 }) || was_editing
             }
             (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
+            (MouseButton::Left, Some(Hit::Sidebar)) => self.toggle_sidebar(),
             (MouseButton::Right, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The page answers with a ContextMenu event; the menu opens then, unless it drew its own.
                 self.page_press = Some(2);
@@ -1453,6 +1475,18 @@ impl Shell {
         self.command(Command::MoveTab { tab, index: to })
     }
 
+    /// Whether the pointer is on the sidebar\'s right edge, where it can be dragged.
+    fn at_sidebar_edge(&self) -> bool {
+        let sb = self.sidebar_w();
+        !view::is_collapsed(sb) && (self.mouse.0 - sb).abs() <= 4.0 && self.mouse.1 >= 0.0
+    }
+
+    /// Sets the sidebar to the pointer\'s x, within its range, and saves it.
+    fn drag_sidebar(&mut self, x: f32) {
+        let width = x.round().clamp(crate::storage::settings::SIDEBAR_MIN as f32, crate::storage::settings::SIDEBAR_MAX as f32) as u32;
+        self.registry.borrow_mut().change_settings(|s| s.sidebar_width = width);
+    }
+
     /// The sidebar's width now: its saved width, or the icon strip when collapsed.
     pub fn sidebar_w(&self) -> f32 {
         let settings = self.registry.borrow().settings();
@@ -1645,6 +1679,7 @@ impl Shell {
             writer: None,
             saved_revision: None,
             tip: None,
+            resizing: false,
             details_open: false,
             window: None,
             history: HistoryStore::new(false),
