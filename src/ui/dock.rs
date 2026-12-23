@@ -27,7 +27,7 @@ pub fn address_min(bar_w: f32) -> f32 {
 }
 /// A floating part's margin from the window edge: sites 12 px, the bar 16 px.
 pub const SITES_MARGIN: f32 = 12.0;
-pub const BAR_MARGIN: f32 = 16.0;
+pub const BAR_MARGIN: f32 = 12.0;
 /// Gap between two floating islands, and between an island and the window buttons.
 const FLOAT_GAP: f32 = 8.0;
 const CAPTION_GAP: f32 = 8.0;
@@ -102,31 +102,52 @@ fn take(rest: &mut Area, edge: Edge, thick: f32, gap: f32) -> Area {
     strip
 }
 
-/// A floating island at `edge` inside `rest`, `margin` from the edge. Along the edge it is
-/// the natural length capped by the room and `FLOAT_MAX`, placed at the start, middle or
-/// end of the room. The window buttons' island `caption` is kept clear.
-fn float(rest: &mut Area, edge: Edge, natural: f32, place: Place, margin: f32, caption: Area) -> Area {
+/// A floating island at `edge` inside `rest`, `margin` from the window's edges. Along the edge
+/// it is the natural length capped by the room, placed at the start, middle or end of the room.
+/// The room runs from the neighbouring island (or the window's edge) to the other one, and clear
+/// of the window buttons' island `caption`. A sites island with `cells` ends after its last
+/// whole cell and its plus, never short of them.
+fn float(rest: &mut Area, window: Area, edge: Edge, natural: f32, place: Place, margin: f32, caption: Area, cells: bool) -> Area {
     let thick = thickness(edge);
     let strip = match edge {
         Edge::Left | Edge::Right => {
-            let top = if edge == Edge::Right && caption.w > 0.0 { caption.bottom() + CAPTION_GAP } else { rest.y + margin };
-            let room = (rest.bottom() - margin - top).max(0.0);
-            let len = natural.min(FLOAT_MAX).min(room);
+            let top = if edge == Edge::Right && caption.w > 0.0 {
+                caption.bottom() + CAPTION_GAP
+            } else {
+                rest.y + if rest.y > 0.5 { 0.0 } else { margin }
+            };
+            let bottom = rest.bottom() - if rest.bottom() < window.bottom() - 0.5 { 0.0 } else { margin };
+            let room = (bottom - top).max(0.0);
+            let len = fit(natural.min(FLOAT_MAX).min(room), cells);
             let offset = along_offset(room, len, place);
             let x = if edge == Edge::Left { rest.x + margin } else { rest.right() - margin - thick };
             Area::new(x, top + offset, thick, len)
         }
         Edge::Top | Edge::Bottom => {
-            let right = if edge == Edge::Top && caption.w > 0.0 { caption.x - CAPTION_GAP } else { rest.right() - margin };
-            let room = (right - (rest.x + margin)).max(0.0);
-            let len = natural.min(FLOAT_MAX).min(room);
+            let start = rest.x + if rest.x > 0.5 { 0.0 } else { margin };
+            let end = if edge == Edge::Top && caption.w > 0.0 {
+                caption.x - CAPTION_GAP
+            } else {
+                rest.right() - if rest.right() < window.right() - 0.5 { 0.0 } else { margin }
+            };
+            let room = (end - start).max(0.0);
+            let len = fit(natural.min(FLOAT_MAX).min(room), cells);
             let offset = along_offset(room, len, place);
             let y = if edge == Edge::Top { rest.y + margin } else { rest.bottom() - margin - thick };
-            Area::new(rest.x + margin + offset, y, len, thick)
+            Area::new(start + offset, y, len, thick)
         }
     };
     take(rest, edge, thick, margin + FLOAT_GAP);
     strip
+}
+
+/// `len` as it is, or for a sites island cut down to the plus and the whole cells above it.
+fn fit(len: f32, cells: bool) -> f32 {
+    if cells {
+        2.0 * PAD + CELL + whole_cells((len - 2.0 * PAD - CELL).max(0.0))
+    } else {
+        len
+    }
 }
 
 fn along_offset(room: f32, len: f32, place: Place) -> f32 {
@@ -166,12 +187,14 @@ pub fn frame(size: (f32, f32), settings: &Settings, sites: usize, captions: f32)
     let mut bar_strip = window;
     if floating {
         if fused {
-            let strip = float(&mut rest, settings.bar_edge, FLOAT_MAX, settings.bar_place, BAR_MARGIN, caption);
+            let strip = float(&mut rest, window, settings.bar_edge, FLOAT_MAX, settings.bar_place, BAR_MARGIN, caption, false);
             return Frame { sites: strip, bar: strip, page: window, fused, caption };
         }
         for (edge, is_sites) in order {
             let (natural, margin) = if is_sites { (sites_natural(sites), SITES_MARGIN) } else { (FLOAT_MAX, BAR_MARGIN) };
-            let strip = float(&mut rest, edge, natural, settings.bar_place, margin, caption);
+            // The place applies to the bar only; the sites island always starts at its edge.
+            let place = if is_sites { Place::Start } else { settings.bar_place };
+            let strip = float(&mut rest, window, edge, natural, place, margin, caption, is_sites);
             if is_sites {
                 sites_strip = strip;
             } else {
@@ -805,6 +828,29 @@ mod tests {
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0], SiteGroup { host: "rust-lang.org".into(), tabs: vec![a, c] });
         assert_eq!(groups[1].host, "github.com");
+    }
+
+    #[test]
+    fn floating_islands_share_a_12_px_margin_and_their_tops_line_up() {
+        let s = settings(Edge::Left, Edge::Top, BarStyle::Floating, Place::Start);
+        let f = frame((1280.0, 820.0), &s, 3, 138.0);
+        assert_eq!(BAR_MARGIN, SITES_MARGIN);
+        assert_eq!(f.sites.y, SITES_MARGIN);
+        assert_eq!(f.bar.y, BAR_MARGIN);
+        assert!(f.bar.x >= f.sites.right() + FLOAT_GAP - 0.01, "the bar clears the sites island");
+    }
+
+    #[test]
+    fn a_capped_sites_island_ends_just_after_its_plus() {
+        let s = settings(Edge::Left, Edge::Bottom, BarStyle::Floating, Place::Middle);
+        for height in (300..=900).step_by(7) {
+            let f = frame((1280.0, height as f32), &s, 30, 0.0);
+            let controls = sites_controls(f.sites, true, 30);
+            let plus = controls.iter().find(|(c, _)| *c == Control::Plus).map(|(_, a)| *a).expect("the plus");
+            let region = controls.iter().find(|(c, _)| *c == Control::Sites).map(|(_, a)| *a).expect("the sites");
+            assert!((f.sites.bottom() - plus.bottom() - PAD).abs() < 0.01, "gap under the plus at height {height}");
+            assert!((region.y - f.sites.y - PAD).abs() < 0.01, "gap above the first cell at height {height}");
+        }
     }
 
     #[test]
