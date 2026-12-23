@@ -359,12 +359,14 @@ impl Shell {
             self.lang.text(Text::NewPrivateWindow).to_string(),
             MenuAction::Window(Request::NewPrivateWindow),
         ));
-        // Last: a tool for working on Rune's own engine.
+        // Last: a tool for working on Rune's own engine, in debug builds only.
         #[cfg(feature = "celeris")]
-        items.push((
-            self.lang.text(Text::CelerisTestWindow).to_string(),
-            MenuAction::Window(Request::NewCelerisWindow),
-        ));
+        if cfg!(debug_assertions) {
+            items.push((
+                self.lang.text(Text::CelerisTestWindow).to_string(),
+                MenuAction::Window(Request::NewCelerisWindow),
+            ));
+        }
         self.menu = menu::Menu::new(self.mouse, items);
         self.anim.set(view::Anim::Menu, 0.0);
         true
