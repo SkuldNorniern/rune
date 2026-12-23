@@ -749,8 +749,8 @@ mod tests {
             browser.load_images().await;
             phase("images");
             // How long the finished page takes to lay out again, as after a key press.
-            for turn in 0..std::env::var("RUNE_SHOT_RELAYOUTS").ok().and_then(|n| n.parse().ok()).unwrap_or(0u32) {
-                browser.set_viewport_size(1280, 801 - (turn & 1));
+            for _ in 0..std::env::var("RUNE_SHOT_RELAYOUTS").ok().and_then(|n| n.parse().ok()).unwrap_or(0u32) {
+                browser.set_zoom(1.0);
                 let began = std::time::Instant::now();
                 let _ = browser.reflow();
                 eprintln!("relayout {:.1} ms", began.elapsed().as_secs_f32() * 1000.0);
