@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 
-use aurea::render::{CpuRasterizer, Renderer};
+use aurea::render::{CpuRasterizer, Renderer, SurfaceInfo};
 
 use crate::storage::settings::ThemeChoice;
 use super::find::{Find, Match};
@@ -484,6 +484,70 @@ fn dock_page_cards_pictures() {
             shell.open_site = Some("rust-lang.org".to_string());
             let rgba = render(&mut shell, size);
             write_png(&dir, &format!("{prefix}cards-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+        }
+    }
+}
+
+/// Like `render`, at `scale` device pixels per logical pixel: the picture is `size` times `scale`.
+#[cfg(feature = "celeris")]
+fn render_scaled(shell: &mut Shell, size: (u32, u32), scale: f32) -> Vec<u8> {
+    let mut raster = CpuRasterizer::with_size(size);
+    raster.configure(SurfaceInfo::new(size.0, size.1, scale)).expect("the surface takes its scale");
+    {
+        let mut ctx = raster.begin_frame().expect("a frame");
+        view::draw(ctx.as_mut(), shell).expect("the window draws");
+    }
+    raster.end_frame().expect("the frame ends");
+    raster
+        .pixels()
+        .iter()
+        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
+        .collect()
+}
+
+/// The floating bar and the site's page cards over the sample page, at 100% and 150% scale,
+/// light and dark, English and Korean.
+#[cfg(feature = "celeris")]
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn sample_dock_pictures() {
+    use crate::storage::settings::{BarStyle, Edge, TabLayout};
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui15".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    let size = WINDOW;
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            for scale in [1.0f32, 1.5] {
+                let suffix = if scale == 1.0 { String::new() } else { "-scale150".to_string() };
+                let physical = ((size.0 as f32 * scale).round() as u32, (size.1 as f32 * scale).round() as u32);
+                // The floating bar over the sample page.
+                let (mut shell, _log) = sample(lang, appearance);
+                shell.registry.borrow_mut().change_settings(|s| {
+                    s.tabs = TabLayout::Dock;
+                    s.sites_edge = Edge::Bottom;
+                    s.bar_edge = Edge::Bottom;
+                    s.bar_style = BarStyle::Floating;
+                });
+                let sb = shell.sidebar_w();
+                let (_engine, _events) = load_sample_page(&mut shell, size, sb);
+                let rgba = render_scaled(&mut shell, size, scale);
+                write_png(&dir, &format!("{prefix}sample-float-{theme}-{tag}{suffix}-{}x{}.png", physical.0, physical.1), physical, rgba);
+                // The cards of the site open over the sample page.
+                let (mut shell, _log) = sample(lang, appearance);
+                shell.registry.borrow_mut().change_settings(|s| {
+                    s.tabs = TabLayout::Dock;
+                    s.bar_style = BarStyle::Floating;
+                });
+                let sb = shell.sidebar_w();
+                let loaded = shell.controller.snapshot().tabs[0].id;
+                shell.command(Command::OpenTab { input: Some("https://www.rust-lang.org/book".to_string()) });
+                shell.command(Command::SelectTab(loaded));
+                let (_engine, _events) = load_sample_page(&mut shell, size, sb);
+                shell.open_site = Some("rust-lang.org".to_string());
+                let rgba = render_scaled(&mut shell, size, scale);
+                write_png(&dir, &format!("{prefix}sample-cards-{theme}-{tag}{suffix}-{}x{}.png", physical.0, physical.1), physical, rgba);
+            }
         }
     }
 }
