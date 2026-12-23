@@ -1,8 +1,8 @@
 //! Paints a Celeris display list into the page area.
 
 use aurea::AureaResult;
-use aurea::render::{Color, DrawingContext, Font};
-use celeris::rendering::{DisplayItem, DisplayList};
+use aurea::render::{Color, DrawingContext, FillRule, Font, GradientStop, Paint, Path, PathCommand, Point, RadialGradient, Rect};
+use celeris::rendering::{BackgroundFill, DisplayItem, DisplayList, GradientShape};
 
 use super::draw::{self, Area, RADIUS, Theme};
 
@@ -63,8 +63,9 @@ pub fn content_height(list: &DisplayList) -> f32 {
             | DisplayItem::Control { y, height, .. }
             | DisplayItem::RoundedBox { y, height, .. }
             | DisplayItem::Mask { y, height, .. }
+            | DisplayItem::Background { y, height, .. }
             | DisplayItem::Vector { y, height, .. } => *y + *height,
-            DisplayItem::Clip { .. } | DisplayItem::Unclip | DisplayItem::PushTransform { .. } | DisplayItem::PopTransform => 0.0,
+            DisplayItem::Clip { .. } | DisplayItem::ClipRound { .. } | DisplayItem::Shadow { .. } | DisplayItem::Unclip | DisplayItem::PushTransform { .. } | DisplayItem::PopTransform => 0.0,
         };
         max.max(bottom)
     })
@@ -104,6 +105,193 @@ pub fn paint(
     }
     ctx.restore()?;
     result
+}
+
+/// A CSS colour as an Aurea one.
+fn color(c: celeris::rendering::Color) -> Color {
+    let (r, g, b, a) = c.rgba();
+    Color::rgba(r, g, b, a)
+}
+
+/// Adds `rect` with its own radius at each corner: top left, top right, bottom right, bottom left.
+fn push_round(path: &mut Path, rect: Rect, [tl, tr, br, bl]: [f32; 4]) {
+    // How far a cubic's control point sits from the corner's end, for a quarter circle.
+    const PULL: f32 = 1.0 - 0.552_284_8;
+    let (l, t, r, b) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    let at = Point::new;
+    path.commands.extend([
+        PathCommand::MoveTo(at(l + tl, t)),
+        PathCommand::LineTo(at(r - tr, t)),
+        PathCommand::CubicTo(at(r - tr * PULL, t), at(r, t + tr * PULL), at(r, t + tr)),
+        PathCommand::LineTo(at(r, b - br)),
+        PathCommand::CubicTo(at(r, b - br * PULL), at(r - br * PULL, b), at(r - br, b)),
+        PathCommand::LineTo(at(l + bl, b)),
+        PathCommand::CubicTo(at(l + bl * PULL, b), at(l, b - bl * PULL), at(l, b - bl)),
+        PathCommand::LineTo(at(l, t + tl)),
+        PathCommand::CubicTo(at(l, t + tl * PULL), at(l + tl * PULL, t), at(l + tl, t)),
+        PathCommand::Close,
+    ]);
+}
+
+fn round_path(rect: Rect, radii: [f32; 4]) -> Path {
+    let mut path = Path::new();
+    push_round(&mut path, rect, radii);
+    path
+}
+
+fn fill_round(ctx: &mut dyn DrawingContext, rect: Rect, radii: [f32; 4], paint: &Paint) -> AureaResult<()> {
+    if radii.iter().all(|r| *r == radii[0]) {
+        return ctx.draw_round_rect(rect, radii[0], paint);
+    }
+    ctx.draw_path(&round_path(rect, radii), paint)
+}
+
+/// A box shadow. The outer kind never shows under the box itself, which may be see-through.
+fn shadow(
+    ctx: &mut dyn DrawingContext,
+    rect: Rect,
+    radii: [f32; 4],
+    offset: (f32, f32),
+    (blur, spread): (f32, f32),
+    color: Color,
+    inset: bool,
+) -> AureaResult<()> {
+    let grow = if inset { -spread } else { spread };
+    let shape = Rect::new(rect.x - grow, rect.y - grow, (rect.width + 2.0 * grow).max(0.0), (rect.height + 2.0 * grow).max(0.0));
+    let shape_radii = radii.map(|r| if r > 0.0 { (r + grow).max(0.0) } else { 0.0 });
+    let reach = 2.0 * blur + spread.abs() + offset.0.abs().max(offset.1.abs()) + 2.0;
+    let around = Rect::new(rect.x - reach, rect.y - reach, rect.width + 2.0 * reach, rect.height + 2.0 * reach);
+    let ring = |hole: Rect, radii: [f32; 4]| {
+        let mut path = Path::rounded_rect(around, 0.0);
+        push_round(&mut path, hole, radii);
+        path.fill_rule = FillRule::EvenOdd;
+        path
+    };
+    ctx.save()?;
+    let clip = if inset { round_path(rect, radii) } else { ring(rect, radii) };
+    let painted = ctx.clip_path(&clip).and_then(|()| {
+        // CSS gives twice the sigma of the blur.
+        if inset {
+            ctx.draw_shadow_path(&ring(shape, shape_radii), Point::new(offset.0, offset.1), blur / 2.0, color)
+        } else if shape.width <= 0.0 || shape.height <= 0.0 {
+            Ok(())
+        } else {
+            ctx.draw_shadow_path(&round_path(shape, shape_radii), Point::new(offset.0, offset.1), blur / 2.0, color)
+        }
+    });
+    ctx.restore()?;
+    painted
+}
+
+/// Below this many pixels a side, a repeated picture is joined into a larger one first.
+const SMALL_TILE: f32 = 32.0;
+
+/// Paints one background layer: its tile, repeated over `area` where that is in view.
+#[allow(clippy::too_many_arguments)]
+fn background(
+    ctx: &mut dyn DrawingContext,
+    area: Rect,
+    radii: [f32; 4],
+    [tx, ty, mut tw, mut th]: [f32; 4],
+    repeat: [bool; 2],
+    fill: &BackgroundFill,
+    images: Option<&crate::engine::celeris::PageImages>,
+    (top, bottom): (f32, f32),
+) -> AureaResult<()> {
+    use crate::engine::celeris::PageImage;
+    let mut joined = None;
+    let picture = match fill {
+        BackgroundFill::Image { url, .. } => match images.and_then(|i| i.get(url)) {
+            Some(picture) => Some(picture),
+            None => return Ok(()),
+        },
+        BackgroundFill::Gradient(_) => None,
+    };
+    if let Some(PageImage::Raster(image)) = picture {
+        let copies = |repeat: bool, size: f32| if repeat && size < SMALL_TILE { (SMALL_TILE / size.max(0.5)).ceil() as u32 } else { 1 };
+        let (nx, ny) = (copies(repeat[0], tw), copies(repeat[1], th));
+        if nx * ny > 1 {
+            joined = Some(join_tiles(image, nx, ny));
+            tw *= nx as f32;
+            th *= ny as f32;
+        }
+    }
+    let first = |repeat: bool, at: f32, size: f32, from: f32| if repeat { at - ((at - from) / size).ceil() * size } else { at };
+    let (from, to) = (area.y.max(top), (area.y + area.height).min(bottom));
+    let (x0, y0) = (first(repeat[0], area.x + tx, tw, area.x), first(repeat[1], area.y + ty, th, from));
+    let covered = x0 <= area.x && y0 <= from && x0 + tw >= area.x + area.width && y0 + th >= to;
+    let exact = !repeat[1] && !repeat[0] && tx == 0.0 && ty == 0.0 && tw == area.width && th == area.height;
+    let gradient = picture.is_none();
+    ctx.save()?;
+    let clipped = if radii != [0.0; 4] {
+        ctx.clip_path(&round_path(area, radii))
+    } else if exact {
+        Ok(())
+    } else {
+        ctx.clip_rect(area)
+    };
+    let mut result = clipped.and_then(|()| match fill {
+        BackgroundFill::Image { opacity, .. } if *opacity < 1.0 => ctx.set_alpha(*opacity),
+        _ => Ok(()),
+    });
+    let mut y = y0;
+    while result.is_ok() && y < to {
+        let mut x = x0;
+        while result.is_ok() && x < area.x + area.width {
+            let dest = Rect::new(x, y, tw, th);
+            result = match (picture, fill) {
+                (Some(PageImage::Raster(image)), _) => ctx.draw_image_rect(joined.as_ref().unwrap_or(image), dest),
+                (Some(PageImage::Vector(vector)), _) => vector.draw(ctx, dest, Color::rgb(0, 0, 0)),
+                (None, BackgroundFill::Gradient(g)) => paint_gradient(ctx, g, dest),
+                _ => Ok(()),
+            };
+            if !repeat[0] || (covered && gradient) {
+                break;
+            }
+            x += tw;
+        }
+        if !repeat[1] {
+            break;
+        }
+        y += th;
+    }
+    ctx.restore()?;
+    result
+}
+
+/// `image` repeated `nx` by `ny` times, as one image.
+fn join_tiles(image: &aurea::render::Image, nx: u32, ny: u32) -> aurea::render::Image {
+    let row = image.width as usize * 4;
+    let mut data = Vec::with_capacity(image.data.len() * (nx * ny) as usize);
+    for _ in 0..ny {
+        for line in image.data.chunks_exact(row.max(1)) {
+            for _ in 0..nx {
+                data.extend_from_slice(line);
+            }
+        }
+    }
+    aurea::render::Image::new(image.width * nx, image.height * ny, data)
+}
+
+fn paint_gradient(ctx: &mut dyn DrawingContext, gradient: &celeris::rendering::Gradient, dest: Rect) -> AureaResult<()> {
+    let stops: Vec<GradientStop> = gradient.stops.iter().map(|(at, c)| GradientStop::new(*at, color(*c))).collect();
+    let at = |(x, y): (f32, f32)| Point::new(dest.x + x, dest.y + y);
+    match gradient.shape {
+        GradientShape::Linear { start, end } => ctx.fill_linear_gradient_stops(at(start), at(end), &stops, dest),
+        GradientShape::Radial { center, radius: (rx, ry) } => {
+            let c = at(center);
+            let squash = ry / rx;
+            ctx.save()?;
+            // An ellipse is a circle under a scale about its centre.
+            let area = Rect::new(dest.x - c.x, (dest.y - c.y) / squash, dest.width, dest.height / squash);
+            let painted = ctx
+                .translate(c.x, c.y)
+                .and_then(|()| ctx.scale(1.0, squash))
+                .and_then(|()| ctx.fill_radial_gradient(&RadialGradient::new(Point::new(0.0, 0.0), rx).with_stops(&stops), area));
+            ctx.restore()?;
+            painted
+        }
+    }
 }
 
 /// The thin scroll thumb at the card's right edge, when the page is taller than the card.
@@ -202,7 +390,7 @@ fn item_paint(
             y,
             width,
             height,
-            radius,
+            radii,
             fill,
             border,
             border_color,
@@ -213,7 +401,7 @@ fn item_paint(
             let rect = aurea::render::Rect::new(*x, *y, *width, *height);
             if let Some(fill) = fill {
                 let (r, g, b, a) = fill.rgba();
-                ctx.draw_round_rect(rect, *radius, &draw::fill_paint(Color::rgba(r, g, b, a)))?;
+                fill_round(ctx, rect, *radii, &draw::fill_paint(Color::rgba(r, g, b, a)))?;
             }
             if *border > 0.0 {
                 let (r, g, b, a) = border_color.rgba();
@@ -222,7 +410,7 @@ fn item_paint(
                     .color(Color::rgba(r, g, b, a))
                     .style(aurea::render::PaintStyle::Stroke)
                     .stroke_width(*border);
-                ctx.draw_round_rect(inset, (radius - border / 2.0).max(0.0), &paint)?;
+                fill_round(ctx, inset, radii.map(|r| (r - border / 2.0).max(0.0)), &paint)?;
             }
             Ok(())
         }
@@ -273,6 +461,24 @@ fn item_paint(
         } => {
             ctx.save()?;
             ctx.clip_rect(aurea::render::Rect::new(*x, *y, *width, *height))
+        }
+        DisplayItem::ClipRound { x, y, width, height, radii } => {
+            ctx.save()?;
+            ctx.clip_path(&round_path(Rect::new(*x, *y, *width, *height), *radii))
+        }
+        DisplayItem::Background { x, y, width, height, radii, tile, repeat, fill } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            let area = Rect::new(*x, *y, *width, *height);
+            background(ctx, area, *radii, *tile, *repeat, fill, images, (top, bottom))
+        }
+        DisplayItem::Shadow { x, y, width, height, radii, offset, blur, spread, color: c, inset } => {
+            let reach = blur + spread.abs() + offset.1.abs();
+            if !visible(y - reach, height + 2.0 * reach) {
+                return Ok(());
+            }
+            shadow(ctx, Rect::new(*x, *y, *width, *height), *radii, *offset, (*blur, *spread), color(*c), *inset)
         }
         DisplayItem::Unclip => ctx.restore(),
         DisplayItem::PushTransform { matrix: [a, b, c, d, e, f] } => {
@@ -494,19 +700,7 @@ mod tests {
             phase("images");
             let frame = browser.reflow().unwrap_or(frame);
             phase("layout");
-            let mut images = crate::engine::celeris::PageImages::new();
-            for item in frame.items() {
-                if let DisplayItem::Image { url, data: Some(data), .. } = item
-                    && let Some(decoded) = crate::engine::celeris::PageImage::decode(data, 64 << 20)
-                {
-                    images.insert(url.clone(), decoded);
-                }
-                if let DisplayItem::Mask { url, data: Some(data), .. } = item
-                    && let Some(decoded) = crate::engine::celeris::PageImage::decode_mask(data, 64 << 20)
-                {
-                    images.insert(crate::engine::celeris::mask_key(url), decoded);
-                }
-            }
+            let images = crate::engine::celeris::decode_images(&frame);
             let height = super::content_height(&frame);
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
             let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
@@ -560,20 +754,8 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
         std::fs::write(output.join("followed.txt"), followed).unwrap();
-        let mut images = crate::engine::celeris::PageImages::new();
         let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
-        for item in frame.items() {
-            if let DisplayItem::Image { url, data: Some(data), .. } = item
-                && let Some(decoded) = crate::engine::celeris::PageImage::decode(data, 64 << 20)
-            {
-                images.insert(url.clone(), decoded);
-            }
-            if let DisplayItem::Mask { url, data: Some(data), .. } = item
-                && let Some(decoded) = crate::engine::celeris::PageImage::decode_mask(data, 64 << 20)
-            {
-                images.insert(crate::engine::celeris::mask_key(url), decoded);
-            }
-        }
+        let images = crate::engine::celeris::decode_images(&frame);
         std::fs::write(output.join("content.txt"), content).unwrap();
         std::fs::write(output.join("dom.html"), browser.document_html().unwrap_or_default()).unwrap();
         let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");

@@ -16,6 +16,8 @@ mod input_tests;
 mod leak_tests;
 mod icon;
 mod session;
+#[cfg(test)]
+pub(crate) use session::decode_images;
 
 const DEFAULT_VIEWPORT: (u32, u32) = (1024, 768);
 /// Page scripts parse and run recursively; minified code nests deeply.
@@ -102,11 +104,16 @@ impl PageImage {
 
 /// SVG text that aurea can draw. Aurea paints the contents of `<defs>` and
 /// `<clipPath>` as if they were drawn, so those blocks are removed (they are
-/// never painted directly), and paint servers it cannot draw (`url(#id)`
-/// gradients and patterns) become black.
+/// never painted directly). It cannot draw paint servers either: a `url(#id)`
+/// gradient becomes the average of its colours, and a pattern black.
 pub fn svg_for_aurea(svg: &str) -> String {
     const NEVER_PAINTED: [&str; 9] = ["defs", "clipPath", "mask", "symbol", "pattern", "linearGradient", "radialGradient", "filter", "marker"];
     let mut out = svg.to_string();
+    let averages = gradient_averages(svg);
+    let paint = |reference: &str| {
+        let id = reference.trim_matches(|c: char| matches!(c, ')' | '"' | '\'' | '#' | ' '));
+        averages.get(id).cloned().unwrap_or_else(|| "#000".to_string())
+    };
     for name in NEVER_PAINTED {
         let open = format!("<{name}");
         let close = format!("</{name}>");
@@ -138,7 +145,8 @@ pub fn svg_for_aurea(svg: &str) -> String {
                     break;
                 };
                 let end = at + pattern.len() + close + 1;
-                out.replace_range(at..end, &format!("{prefix}{quote}#000{quote}"));
+                let color = paint(&out[at + pattern.len()..end - 1]);
+                out.replace_range(at..end, &format!("{prefix}{quote}{color}{quote}"));
             }
         }
         // The same paint in a style attribute: `style="fill:url(#g)"` becomes `style="fill:#000"`.
@@ -153,7 +161,43 @@ pub fn svg_for_aurea(svg: &str) -> String {
             let Some(paren) = value.find(')') else {
                 break;
             };
-            out.replace_range(value_start..value_end, &format!("fill:#000{}", &value[paren + 1..]));
+            out.replace_range(value_start..value_end, &format!("fill:{}{}", paint(&value["fill:url(".len()..paren]), &value[paren + 1..]));
+        }
+    }
+    out
+}
+
+/// The average stop colour of each gradient in an SVG file, by id.
+fn gradient_averages(svg: &str) -> HashMap<String, String> {
+    let attribute = |tag: &str, name: &str| -> Option<String> {
+        let at = tag.find(&format!("{name}="))? + name.len() + 1;
+        let quote = tag[at..].chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let rest = &tag[at + 1..];
+        Some(rest[..rest.find(quote)?].to_string())
+    };
+    let stop_color = |tag: &str| {
+        attribute(tag, "stop-color").or_else(|| {
+            let style = attribute(tag, "style")?;
+            let value = &style[style.find("stop-color:")? + "stop-color:".len()..];
+            Some(value.split(';').next()?.trim().to_string())
+        })
+    };
+    let mut out = HashMap::new();
+    let mut open: Option<(String, Vec<[u32; 3]>)> = None;
+    for tag in svg.split('<').skip(1) {
+        let name = tag.split(|c: char| c.is_whitespace() || c == '>' || c == '/').next().unwrap_or("");
+        if name.ends_with("Gradient") && !name.is_empty() {
+            open = attribute(tag, " id").map(|id| (id, Vec::new()));
+        } else if name == "stop"
+            && let Some((_, colors)) = &mut open
+            && let Some((r, g, b, _)) = stop_color(tag).and_then(|c| celeris::css_color(&c))
+        {
+            colors.push([r.into(), g.into(), b.into()]);
+        } else if tag.starts_with("/linearGradient") || tag.starts_with("/radialGradient") {
+            if let Some((id, colors)) = open.take().filter(|(_, colors)| !colors.is_empty()) {
+                let mean = |i: usize| colors.iter().map(|c| c[i]).sum::<u32>() / colors.len() as u32;
+                out.insert(id, format!("#{:02x}{:02x}{:02x}", mean(0), mean(1), mean(2)));
+            }
         }
     }
     out
@@ -317,41 +361,29 @@ pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Fon
     if style.italic { font.style(FontStyle::Italic) } else { font }
 }
 
-/// A family name the platform's fonts can serve, for a CSS family name.
+/// A family name the platform's fonts can serve, for a CSS family name. The generic names
+/// map to what other browsers use on the platform, so text takes the room pages expect.
 fn installed_family<'f>(requested: &'f str, fallback: &'f str) -> Option<&'f str> {
-    let lower = requested.trim().to_ascii_lowercase();
-    let generic = match lower.as_str() {
-        "sans-serif" | "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" | "segoe ui" | "helvetica neue" | "helvetica" | "arial" | "roboto" | "google sans" | "google sans text" | "noto sans" | "open sans" => {
-            if lower == "arial" || lower == "helvetica" || lower == "helvetica neue" {
-                return Some(if cfg!(target_os = "windows") { "Arial" } else { fallback });
-            }
-            return Some(fallback);
-        }
-        "serif" | "ui-serif" | "times" | "times new roman" | "georgia" => {
-            if lower == "georgia" && cfg!(target_os = "windows") {
-                return Some("Georgia");
-            }
-            if cfg!(target_os = "windows") {
-                "Times New Roman"
-            } else if cfg!(target_os = "macos") {
-                "Times"
-            } else {
-                "Noto Serif"
-            }
-        }
-        "monospace" | "ui-monospace" | "consolas" | "courier" | "courier new" | "menlo" | "monaco" | "sfmono-regular" | "roboto mono" | "source code pro" => {
-            if cfg!(target_os = "windows") {
-                "Consolas"
-            } else if cfg!(target_os = "macos") {
-                "Menlo"
-            } else {
-                "DejaVu Sans Mono"
-            }
-        }
-        "verdana" | "tahoma" | "calibri" | "trebuchet ms" | "malgun gothic" | "segoe ui emoji" if cfg!(target_os = "windows") => return Some(requested.trim()),
-        _ => return None,
+    let requested = requested.trim();
+    let windows = cfg!(target_os = "windows");
+    let choose = |on_windows: &'static str, mac: &'static str, other: &'static str| {
+        Some(if windows { on_windows } else if cfg!(target_os = "macos") { mac } else { other })
     };
-    Some(generic)
+    match requested.to_ascii_lowercase().as_str() {
+        "system-ui" | "-apple-system" | "blinkmacsystemfont" | "ui-sans-serif" | "segoe ui" => Some(fallback),
+        "sans-serif" | "arial" | "helvetica" | "helvetica neue" => choose("Arial", "Helvetica", "Noto Sans"),
+        "serif" | "ui-serif" | "times" | "times new roman" => choose("Times New Roman", "Times", "Noto Serif"),
+        "monospace" | "ui-monospace" => choose("Consolas", "Menlo", "DejaVu Sans Mono"),
+        "courier" | "courier new" => choose("Courier New", "Courier New", "DejaVu Sans Mono"),
+        "georgia" | "consolas" | "verdana" | "tahoma" | "calibri" | "cambria" | "candara" | "trebuchet ms" | "comic sans ms" | "impact" | "malgun gothic" | "segoe ui emoji"
+        | "segoe ui symbol" | "lucida console"
+            if windows =>
+        {
+            Some(requested)
+        }
+        "menlo" | "monaco" | "georgia" | "verdana" if cfg!(target_os = "macos") => Some(requested),
+        _ => None,
+    }
 }
 
 impl TextMeasure for AureaMeasure {

@@ -790,7 +790,7 @@ async fn load_images(
 }
 
 /// The frame's images, each decoded once, on the engine's worker threads.
-fn decode_images(frame: &celeris::rendering::DisplayList) -> super::PageImages {
+pub(crate) fn decode_images(frame: &celeris::rendering::DisplayList) -> super::PageImages {
     let mut seen = std::collections::HashSet::new();
     // Images and masks share the map; a mask's key is kept apart from its URL.
     let pending: Vec<(String, &[u8], bool)> = frame
@@ -798,6 +798,7 @@ fn decode_images(frame: &celeris::rendering::DisplayList) -> super::PageImages {
         .iter()
         .filter_map(|item| match item {
             celeris::rendering::DisplayItem::Image { url, data: Some(data), .. } => Some((url.clone(), &data[..], false)),
+            celeris::rendering::DisplayItem::Background { fill: celeris::rendering::BackgroundFill::Image { url, data: Some(data), .. }, .. } => Some((url.clone(), &data[..], false)),
             celeris::rendering::DisplayItem::Mask { url, data: Some(data), .. } => Some((super::mask_key(url), &data[..], true)),
             _ => None,
         })
