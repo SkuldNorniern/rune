@@ -600,11 +600,15 @@ fn suggestions(
 ) -> AureaResult<()> {
     let rows = shell.suggestion_rows();
     if rows.is_empty() {
+        shell.anim.set(Anim::Popup, 0.0);
         return Ok(());
     }
-    let area = suggestion_area(suggestion_anchor(l, snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)), rows.len());
+    // The popup fades in and drops into place, like the menus.
+    let shown = shell.anim.to(Anim::Popup, 1.0);
+    let rest = suggestion_area(suggestion_anchor(l, snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)), rows.len());
+    let area = Area::new(rest.x, rest.y - (1.0 - shown) * 6.0, rest.w, rest.h);
     draw::shadow(ctx, area, POPUP_RADIUS, theme.shadow)?;
-    draw::round(ctx, area, POPUP_RADIUS, theme.raised)?;
+    draw::round(ctx, area, POPUP_RADIUS, draw::mix(theme.surface, theme.raised, shown))?;
     draw::round_outline(ctx, area, POPUP_RADIUS, 1.0, theme.border)?;
     let query = shell.omnibox.text.trim().to_string();
     let bold = Font::new(shell.lang.font_family(), 13.0).weight(FontWeight::Bold);
