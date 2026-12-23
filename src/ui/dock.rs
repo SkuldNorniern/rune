@@ -39,7 +39,7 @@ pub const CAPTION_BAND: f32 = 44.0;
 pub const FLOAT_MAX: f32 = 980.0;
 /// The memory notice card: its height and its widest.
 pub const NOTICE_H: f32 = 40.0;
-pub const NOTICE_MAX_W: f32 = 420.0;
+pub const NOTICE_MAX_W: f32 = 520.0;
 /// The console panel's most height; it takes at most half the room above the bar.
 pub const CONSOLE_H: f32 = 200.0;
 /// The margin of a card from the window's edge, and the title row of the console.

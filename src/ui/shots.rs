@@ -681,6 +681,8 @@ fn notice_console_pictures() {
         ("float-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Floating),
         ("fixed-top", Edge::Top, Edge::Top, BarStyle::Fixed),
         ("fixed-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Fixed),
+        ("float-right-top", Edge::Right, Edge::Top, BarStyle::Floating),
+        ("fixed-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Fixed),
     ];
     let size = WINDOW;
     for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
