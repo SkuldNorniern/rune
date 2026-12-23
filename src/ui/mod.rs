@@ -180,6 +180,8 @@ pub struct Shell {
     focus: Option<Hit>,
     /// A tab pressed with the pointer: a drag reorders it once the pointer moves.
     tab_press: Option<TabPress>,
+    /// A press on a dock site, until it is a click or a drag to another site.
+    site_press: Option<SitePress>,
     /// A press on the top band, where the pointer drags the window once it moves `DRAG_START` pixels.
     window_press: Option<(f32, f32)>,
     /// Whether an error page shows its technical detail.
@@ -742,6 +744,7 @@ impl Shell {
             self.resizing = false;
             self.edge_press = None;
             self.tab_press = None;
+            self.site_press = None;
             self.window_press = None;
             self.button_press = None;
             if let Some(button) = self.page_press.take() {
@@ -856,6 +859,13 @@ impl Shell {
                     self.drag_sidebar(self.mouse.0);
                     return true;
                 }
+                if let Some(press) = self.site_press.as_mut() {
+                    let (dx, dy) = (self.mouse.0 - press.origin.0, self.mouse.1 - press.origin.1);
+                    if !press.active && (dx * dx + dy * dy).sqrt() >= DRAG_START {
+                        press.active = true;
+                    }
+                    return press.active;
+                }
                 if let Some(press) = self.tab_press.as_mut() {
                     let (dx, dy) = (self.mouse.0 - press.origin.0, self.mouse.1 - press.origin.1);
                     if !press.active && (dx * dx + dy * dy).sqrt() >= DRAG_START {
@@ -906,6 +916,22 @@ impl Shell {
                 if self.resizing {
                     self.resizing = false;
                     return true;
+                }
+                if let Some(press) = self.site_press.take() {
+                    if !press.active {
+                        let snapshot = self.controller.snapshot();
+                        return self.select_site(&snapshot, press.site);
+                    }
+                    // Dropped on another site: its first page moves to the place of that site's first page.
+                    let snapshot = self.controller.snapshot();
+                    let groups = dock_view::groups(&snapshot);
+                    let target = match self.hits.at(self.mouse) {
+                        Some(Hit::Site(j)) if j != press.site => j,
+                        _ => return true,
+                    };
+                    let (Some(from), Some(to)) = (groups.get(press.site), groups.get(target)) else { return true };
+                    let Some(index) = snapshot.tabs.iter().position(|t| Some(t.id) == to.tabs.first().copied()) else { return true };
+                    return self.command(Command::MoveTab { tab: from.tabs[0], index });
                 }
                 let press = self.tab_press.take();
                 match press {
@@ -1710,7 +1736,10 @@ impl Shell {
                 self.focus_omnibox();
                 true
             }
-            (MouseButton::Left, Some(Hit::Site(index))) => self.select_site(&snapshot, index) || was_editing,
+            (MouseButton::Left, Some(Hit::Site(index))) => {
+                self.site_press = Some(SitePress { site: index, origin: self.mouse, active: false });
+                was_editing
+            }
             (MouseButton::Left, Some(Hit::SitePage(id))) => {
                 self.open_site = None;
                 self.command(Command::SelectTab(id))
@@ -2449,6 +2478,7 @@ impl Shell {
             edge_press: None,
             focus: None,
             tab_press: None,
+            site_press: None,
             window_press: None,
             details_open: false,
             settings_open: false,
@@ -3083,6 +3113,14 @@ pub(super) const DRAG_START: f32 = 4.0;
 #[derive(Clone, Copy, Debug)]
 struct TabPress {
     tab: TabId,
+    origin: (f32, f32),
+    active: bool,
+}
+
+/// A press on a dock site: a click selects it, a drag moves it to another site's place.
+#[derive(Clone, Copy)]
+struct SitePress {
+    site: usize,
     origin: (f32, f32),
     active: bool,
 }

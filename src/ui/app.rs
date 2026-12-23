@@ -251,6 +251,7 @@ impl App {
             edge_press: None,
             focus: None,
             tab_press: None,
+            site_press: None,
             window_press: None,
             details_open: false,
             settings_open: false,
