@@ -3928,6 +3928,18 @@ mod input_path_tests {
     }
 
     #[test]
+    fn a_click_on_the_page_takes_focus_from_the_address() {
+        let (mut shell, _log) = floating(&["https://a.example/"]);
+        shell.focus_omnibox();
+        assert!(shell.editing);
+        move_to(&mut shell, PAGE);
+        press(&mut shell, PAGE, true);
+        press(&mut shell, PAGE, false);
+        assert!(!shell.editing, "the page takes the click and the address lets go");
+        assert!(shell.page_focus, "the keyboard goes to the page");
+    }
+
+    #[test]
     fn escape_restores_the_address_it_was_editing() {
         let (mut shell, _log) = floating(&["https://a.example/"]);
         shell.focus_omnibox();
