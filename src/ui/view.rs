@@ -3,7 +3,7 @@
 use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, Font, FontWeight, Rect};
 
-use super::draw::{self, Area, CARD_GAP, FOCUS_RING, POPUP_RADIUS, RADIUS, Theme};
+use super::draw::{self, Area, CARD_GAP, FOCUS_RING, PAGE_RADIUS, POPUP_RADIUS, RADIUS, Theme};
 use super::icons::{self, Icon};
 use super::lang::Text;
 use super::text_input::TextInput;
@@ -14,7 +14,7 @@ use crate::browser::downloads::{Download, DownloadState};
 use crate::browser::{LoadState, ProfileId, TabId, WorkspaceId};
 
 /// Width of the sidebar when it only shows its icons.
-pub const COLLAPSED: f32 = 48.0;
+pub const COLLAPSED: f32 = 56.0;
 /// How fast hover highlights fade in and out, per second.
 /// How fast the context menu settles in.
 
@@ -53,14 +53,14 @@ fn highlight(
     draw::round(ctx, area, RADIUS, draw::mix(under, theme.hover, t))
 }
 
-pub const TOOLBAR: f32 = 46.0;
+pub const TOOLBAR: f32 = 44.0;
 const BUTTON: f32 = 32.0;
 /// Pitch of the tab rows; each row is two pixels shorter.
-pub const ROW: f32 = 34.0;
+pub const ROW: f32 = 36.0;
 const WORKSPACES_TOP: f32 = 40.0;
 const CHIP: f32 = 28.0;
-const NEW_TAB_TOP: f32 = 76.0;
-const ROWS_TOP: f32 = 116.0;
+const NEW_TAB_TOP: f32 = 48.0;
+const ROWS_TOP: f32 = 84.0;
 const CLOSE: f32 = 24.0;
 /// Where a row's text starts, after its icon.
 const TEXT_LEFT: f32 = 32.0;
@@ -123,14 +123,14 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
     let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
     let omnibox_x = content_x + 8.0 + 3.0 * (BUTTON + 4.0) + 6.0;
     let page = Area::new(
-        content_x + CARD_GAP,
+        content_x,
         TOOLBAR,
-        (w - content_x - 2.0 * CARD_GAP).max(0.0),
-        (h - TOOLBAR - console_h - CARD_GAP).max(0.0),
+        (w - content_x).max(0.0),
+        (h - TOOLBAR - console_h).max(0.0),
     );
     Layout {
         sidebar: Area::new(0.0, 0.0, sb, h),
-        new_tab: Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 2.0),
+        new_tab: Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 4.0),
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
@@ -149,7 +149,7 @@ pub fn row(index: usize, scroll: f32, sb: f32) -> Area {
         8.0,
         ROWS_TOP + index as f32 * ROW - scroll,
         sb - 16.0,
-        ROW - 2.0,
+        ROW - 4.0,
     )
 }
 
@@ -162,7 +162,7 @@ fn download_rows(height: f32, downloads: &[Download], sb: f32) -> impl Iterator<
     let shown = downloads.len().min(DOWNLOAD_ROWS);
     downloads.iter().take(shown).enumerate().map(move |(i, d)| {
         let y = height - 8.0 - (shown - i) as f32 * ROW;
-        (Area::new(8.0, y, sb - 16.0, ROW - 2.0), d)
+        (Area::new(8.0, y, sb - 16.0, ROW - 4.0), d)
     })
 }
 
@@ -186,7 +186,7 @@ pub fn tab_list(height: f32, downloads: &[Download], sb: f32) -> Area {
 
 /// How far the tab list can scroll for `count` tabs in a window `height` tall.
 pub fn max_tab_scroll(height: f32, downloads: &[Download], count: usize, sb: f32) -> f32 {
-    let content = count as f32 * ROW - 2.0;
+    let content = count as f32 * ROW - 4.0;
     (content - tab_list(height, downloads, sb).h).max(0.0)
 }
 
@@ -198,14 +198,14 @@ pub fn is_collapsed(sb: f32) -> bool {
 /// The button that collapses and opens the sidebar: top right, or centred when collapsed.
 pub fn sidebar_toggle(sb: f32) -> Area {
     if is_collapsed(sb) {
-        Area::new((sb - 24.0) / 2.0, 8.0, 24.0, 24.0)
+        Area::new((sb - 24.0) / 2.0, (TOOLBAR - 24.0) / 2.0, 24.0, 24.0)
     } else {
-        Area::new(sb - 32.0, 8.0, 24.0, 24.0)
+        Area::new(sb - 32.0, (TOOLBAR - 24.0) / 2.0, 24.0, 24.0)
     }
 }
 
 pub fn profile_area(sb: f32) -> Area {
-    Area::new(8.0, 4.0, (sb - 44.0).max(0.0), 32.0)
+    Area::new(8.0, (TOOLBAR - 32.0) / 2.0, (sb - 44.0).max(0.0), 32.0)
 }
 
 pub fn chip(index: usize) -> Area {
@@ -227,15 +227,6 @@ pub fn workspace_label(shell: &Shell, workspace: &WorkspaceSnapshot, index: usiz
     } else {
         workspace.name.clone()
     }
-}
-
-/// What fits on a workspace's chip: its initial, or its number.
-fn chip_text(workspace: &WorkspaceSnapshot, index: usize) -> String {
-    workspace
-        .name
-        .chars()
-        .next()
-        .map_or_else(|| (index + 1).to_string(), |c| c.to_uppercase().collect())
 }
 
 fn close_button(row: Area) -> Area {
@@ -268,17 +259,6 @@ impl Hits {
         let collapsed = is_collapsed(sb);
         if !collapsed {
             regions.push((profile_area(sb), Hit::Profile));
-        }
-        for (i, workspace) in snapshot.workspaces.iter().enumerate() {
-            let area = chip(i);
-            if collapsed || area.right() > l.sidebar.right() {
-                break;
-            }
-            regions.push((area, Hit::Workspace(workspace.id)));
-        }
-        let add = chip(snapshot.workspaces.len());
-        if !collapsed && add.right() <= l.sidebar.right() {
-            regions.push((add, Hit::NewWorkspace));
         }
         for (area, download) in download_rows(size.1, downloads, sb).filter(|_| !collapsed) {
             regions.push((area, Hit::Download(download.id)));
@@ -340,7 +320,7 @@ fn reveal(shell: &mut Shell, snapshot: &Snapshot, list: Area) {
         return;
     };
     let top = index as f32 * ROW;
-    let bottom = top + ROW - 2.0;
+    let bottom = top + ROW - 4.0;
     if top < shell.tab_scroll {
         shell.tab_scroll = top;
     } else if bottom > shell.tab_scroll + list.h {
@@ -729,33 +709,6 @@ fn sidebar(
         draw::label(ctx, &name, label, ui, theme.text)?;
         let caret = Area::new(profile.right() - 24.0, profile.y, 16.0, profile.h);
         icons::draw(ctx, caret, Icon::ChevronDown, theme.dim)?;
-
-        for (i, workspace) in snapshot.workspaces.iter().enumerate() {
-            let c = chip(i);
-            if c.right() > l.sidebar.right() {
-                break;
-            }
-            let current = workspace.id == snapshot.workspace;
-            let t = hover(shell, Hit::Workspace(workspace.id), hovered);
-            if current {
-                draw::round(ctx, c, RADIUS, theme.raised)?;
-            } else {
-                highlight(ctx, c, theme.surface, t, theme)?;
-            }
-            let tint = if current { theme.text } else { theme.dim };
-            draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
-            // Whose profile the workspace browses with.
-            let dot = Area::new(c.right() - 7.0, c.bottom() - 7.0, 5.0, 5.0);
-            if several {
-                draw::round(ctx, dot, 2.5, draw::profile_color(theme, workspace.profile))?;
-            }
-        }
-        let add = chip(snapshot.workspaces.len());
-        if add.right() <= l.sidebar.right() {
-            let t = hover(shell, Hit::NewWorkspace, hovered);
-            highlight(ctx, add, theme.surface, t, theme)?;
-            icons::draw(ctx, add, Icon::Plus, theme.dim)?;
-        }
     }
 
     let t = hover(shell, Hit::NewTab, hovered);
@@ -838,7 +791,7 @@ fn ghost_rows(
         if alpha <= 0.01 {
             continue;
         }
-        let area = Area::new(8.0, ROWS_TOP + row as f32 * ROW - scroll, sb - 16.0, ROW - 2.0);
+        let area = Area::new(8.0, ROWS_TOP + row as f32 * ROW - scroll, sb - 16.0, ROW - 4.0);
         let label = Area::new(area.x + TEXT_LEFT, area.y, area.w - TEXT_LEFT - 8.0, area.h);
         draw::label(ctx, &title, label, ui, draw::mix(theme.surface, theme.text, alpha))?;
         kept.push((key, row, title));
@@ -912,7 +865,7 @@ fn tab_scroll_thumb(
     shell: &Shell,
     theme: &Theme,
 ) -> AureaResult<()> {
-    let content = count as f32 * ROW - 2.0;
+    let content = count as f32 * ROW - 4.0;
     if content <= list.h || !list.contains(shell.mouse) {
         return Ok(());
     }
@@ -1386,7 +1339,7 @@ fn find_bar(
 pub fn rename_area(target: RenameTarget, sb: f32) -> Area {
     match target {
         RenameTarget::Profile(_) => profile_area(sb),
-        RenameTarget::Workspace(_) => Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 2.0),
+        RenameTarget::Workspace(_) => Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 4.0),
     }
 }
 
@@ -1436,10 +1389,16 @@ fn page(
     shell: &Shell,
     theme: &Theme,
 ) -> AureaResult<()> {
-    draw::shadow(ctx, a, RADIUS, theme.shadow)?;
+    // The page is flush with the window's right and bottom edges. Only its top
+    // left corner is rounded: the card runs past the window on the other sides,
+    // so the canvas clips those corners away.
+    let card = Area::new(a.x, a.y, a.w + 2.0 * PAGE_RADIUS, a.h + 2.0 * PAGE_RADIUS);
+    draw::round(ctx, card, PAGE_RADIUS, theme.page)?;
+    ctx.save()?;
+    draw::clip_round(ctx, card, PAGE_RADIUS)?;
     let shown = page_content(ctx, a, snapshot, shell, theme);
-    draw::round_outline(ctx, a, RADIUS, 1.0, theme.border)?;
-    shown
+    let restored = ctx.restore();
+    shown.and(restored)
 }
 
 fn page_content(
@@ -1726,31 +1685,6 @@ mod tests {
         let (mut shell, _) = Shell::for_test(session, Lang::En);
         shell.size = WINDOW;
         shell
-    }
-
-    #[test]
-    fn workspace_hits_only_cover_visible_chips() {
-        let snapshot = Snapshot {
-            profile: None,
-            workspace: WorkspaceId::new(1),
-            tabs: Vec::new(),
-            selected: None,
-            workspaces: (1..=100)
-                .map(|id| WorkspaceSnapshot {
-                    id: WorkspaceId::new(id),
-                    profile: None,
-                    name: String::new(),
-                    tab_count: 0,
-                })
-                .collect(),
-        };
-        let hits = Hits::new((1280.0, 820.0), &snapshot, &[], 1.0, 0.0, SB);
-        assert_eq!(
-            hits.at((20.0, 50.0)),
-            Some(Hit::Workspace(WorkspaceId::new(1)))
-        );
-        assert_eq!(hits.at((260.0, 50.0)), None);
-        assert!(hits.regions.len() < 15);
     }
 
     #[test]

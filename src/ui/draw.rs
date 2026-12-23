@@ -5,6 +5,8 @@ use aurea::render::{Color, DrawingContext, Font, Paint, PaintStyle, Path, Point,
 
 /// Corner radius of rows, fields, buttons and chips, and of the page card.
 pub const RADIUS: f32 = 8.0;
+/// Corner radius of the page, at its top left only.
+pub const PAGE_RADIUS: f32 = 12.0;
 /// Corner radius of menus, popups, tooltips and the find bar.
 pub const POPUP_RADIUS: f32 = 10.0;
 /// Space between the page card and the window's edges.
@@ -51,20 +53,20 @@ pub struct Theme {
 
 impl Theme {
     pub const LIGHT: Self = Self {
-        surface: Color::rgb(240, 241, 244),
+        surface: Color::rgb(246, 247, 249),
         page: Color::rgb(255, 255, 255),
         raised: Color::rgb(255, 255, 255),
-        field: Color::rgb(255, 255, 255),
-        hover: Color::rgb(226, 229, 234),
-        pressed: Color::rgb(212, 216, 222),
-        border: Color::rgb(206, 210, 217),
-        text: Color::rgb(28, 31, 36),
-        dim: Color::rgb(84, 90, 100),
-        faint: Color::rgb(104, 110, 120),
-        accent: Color::rgb(40, 92, 200),
+        field: Color::rgb(236, 238, 242),
+        hover: Color::rgb(225, 228, 234),
+        pressed: Color::rgb(212, 216, 224),
+        border: Color::rgb(208, 212, 220),
+        text: Color::rgb(24, 27, 33),
+        dim: Color::rgb(92, 99, 112),
+        faint: Color::rgb(111, 118, 130),
+        accent: Color::rgb(56, 92, 230),
         on_accent: Color::rgb(255, 255, 255),
-        error: Color::rgb(180, 36, 32),
-        warn: Color::rgb(146, 84, 0),
+        error: Color::rgb(176, 46, 38),
+        warn: Color::rgb(138, 85, 0),
         private: Color::rgb(116, 60, 180),
         shadow: Color::rgba(20, 24, 32, 46),
         scrim: Color::rgba(0, 0, 0, 70),
@@ -72,20 +74,20 @@ impl Theme {
     };
 
     pub const DARK: Self = Self {
-        surface: Color::rgb(30, 32, 36),
-        page: Color::rgb(24, 26, 30),
-        raised: Color::rgb(52, 55, 61),
-        field: Color::rgb(18, 20, 23),
-        hover: Color::rgb(46, 49, 55),
-        pressed: Color::rgb(60, 64, 71),
-        border: Color::rgb(66, 70, 78),
-        text: Color::rgb(232, 234, 238),
-        dim: Color::rgb(164, 170, 180),
-        faint: Color::rgb(140, 146, 156),
-        accent: Color::rgb(120, 170, 255),
-        on_accent: Color::rgb(12, 20, 36),
-        error: Color::rgb(255, 128, 118),
-        warn: Color::rgb(250, 184, 90),
+        surface: Color::rgb(15, 17, 21),
+        page: Color::rgb(24, 27, 33),
+        raised: Color::rgb(34, 38, 46),
+        field: Color::rgb(34, 38, 46),
+        hover: Color::rgb(46, 51, 61),
+        pressed: Color::rgb(56, 62, 74),
+        border: Color::rgb(52, 57, 68),
+        text: Color::rgb(226, 230, 236),
+        dim: Color::rgb(134, 141, 153),
+        faint: Color::rgb(143, 150, 162),
+        accent: Color::rgb(118, 146, 255),
+        on_accent: Color::rgb(15, 17, 21),
+        error: Color::rgb(238, 112, 104),
+        warn: Color::rgb(240, 190, 90),
         private: Color::rgb(190, 150, 255),
         shadow: Color::rgba(0, 0, 0, 120),
         scrim: Color::rgba(255, 255, 255, 90),
