@@ -1421,7 +1421,7 @@ impl Shell {
         // A pointer press moves keyboard focus off the controls.
         self.focus = None;
         if let Some(rename) = &self.rename {
-            if view::rename_area(rename.target, self.sidebar_w()).contains(self.mouse) {
+            if view::rename_area(rename.target, self.sidebar_w(), self.size.1).contains(self.mouse) {
                 return false;
             }
             self.rename = None;
@@ -2923,7 +2923,7 @@ mod interaction_tests {
         // The button names the current workspace once there are several.
         assert_eq!(shell.workspace_name(&snapshot), "Second");
         lay_out(&mut shell);
-        let button = view::profile_area(shell.sidebar_w());
+        let button = view::profile_area(shell.sidebar_w(), 820.0);
         shell.event(&pointer(MouseButton::Left, true, (button.x + button.w / 2.0, button.y + button.h / 2.0)));
         let menu = shell.menu.as_ref().expect("the workspace menu opens");
         assert_eq!(menu.labels()[..2], ["Workspace 1".to_string(), "\u{2713} Second".to_string()]);

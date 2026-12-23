@@ -261,7 +261,7 @@ fn draw_tab(
         draw::round(ctx, area, RADIUS, theme.raised)?;
         draw::round_outline(ctx, area, RADIUS, 1.0, theme.border)?;
     } else if t > 0.0 {
-        draw::round(ctx, area, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
+        super::view::highlight_in(ctx, area, theme.surface, t, super::view::tab_hover(theme))?;
     }
     let icon = Area::new(area.x + 10.0, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
     if shell.registry.borrow().settings().show_icons || area.w < TITLE_MIN {
@@ -335,12 +335,13 @@ fn address(
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
-    if shell.editing {
-        return Ok(());
-    }
     let x = tab_area.x + 34.0;
     let width = tab_area.w - 34.0 - 32.0;
     let area = Area::new(x, tab_area.y, width.max(0.0), tab_area.h);
+    if shell.editing {
+        // The panel is open over the strip: the tab keeps its title until it closes.
+        return draw::label(ctx, &super::view::tab_label(shell, tab), area, ui, theme.text);
+    }
     if tab.state == LoadState::Internal {
         let hint = shell.lang.text(super::lang::Text::OmniboxPlaceholder);
         return draw::label(ctx, hint, area, ui, theme.faint);

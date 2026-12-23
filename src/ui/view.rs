@@ -52,10 +52,27 @@ fn highlight(
     t: f32,
     theme: &Theme,
 ) -> AureaResult<()> {
+    highlight_in(ctx, area, under, t, theme.hover)
+}
+
+/// The hover fill of a tab row. In the dark theme it sits below the selected
+/// tab's raised fill, so the selected tab stays the brighter of the two.
+pub(super) fn tab_hover(theme: &Theme) -> Color {
+    if theme.is_dark { draw::mix(theme.surface, theme.raised, 0.55) } else { theme.hover }
+}
+
+/// Fills `area` with `hover` faded in by `t`, over `under`.
+pub(super) fn highlight_in(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    under: Color,
+    t: f32,
+    hover: Color,
+) -> AureaResult<()> {
     if t <= 0.0 {
         return Ok(());
     }
-    draw::round(ctx, area, RADIUS, draw::mix(under, theme.hover, t))
+    draw::round(ctx, area, RADIUS, draw::mix(under, hover, t))
 }
 
 pub const TOOLBAR: f32 = 44.0;
@@ -190,6 +207,10 @@ fn downloads_top(height: f32, downloads: &[Download]) -> f32 {
 
 /// The area the tab rows are clipped to and scroll within.
 pub fn tab_list(height: f32, downloads: &[Download], sb: f32) -> Area {
+    if is_collapsed(sb) {
+        // The rail's foot cells are not part of the list.
+        return Area::new(0.0, ROWS_TOP, sb, (height - 2.0 * RAIL_CELL - ROWS_TOP).max(0.0));
+    }
     let end = if downloads.is_empty() {
         height
     } else {
@@ -218,10 +239,22 @@ pub fn sidebar_toggle(sb: f32) -> Area {
     }
 }
 
-/// The workspace and profile button at the top of the sidebar. In the rail it is a tile.
-pub fn profile_area(sb: f32) -> Area {
-    let w = if is_collapsed(sb) { (sb - 16.0).max(0.0) } else { (sb - 44.0).max(0.0) };
-    Area::new(8.0, (TOOLBAR - 32.0) / 2.0, w, 32.0)
+/// The rail's foot: one 40 px cell for the workspace, one for the downloads, at the bottom.
+const RAIL_CELL: f32 = 40.0;
+
+/// The workspace and profile button: at the top of the sidebar, or in the rail's
+/// foot cell (`height` is the window's height).
+pub fn profile_area(sb: f32, height: f32) -> Area {
+    if is_collapsed(sb) {
+        Area::new(8.0, height - 2.0 * RAIL_CELL + 4.0, (sb - 16.0).max(0.0), 32.0)
+    } else {
+        Area::new(8.0, (TOOLBAR - 32.0) / 2.0, (sb - 44.0).max(0.0), 32.0)
+    }
+}
+
+/// The rail's downloads button, in the foot cell under the workspace.
+pub fn rail_downloads(sb: f32, height: f32) -> Area {
+    Area::new(8.0, height - RAIL_CELL + 4.0, (sb - 16.0).max(0.0), 32.0)
 }
 
 /// What a workspace is called: its name, or "Workspace n".
@@ -274,7 +307,10 @@ impl Hits {
             (sidebar_toggle(sb), Hit::Sidebar),
         ];
         let collapsed = is_collapsed(sb);
-        regions.push((profile_area(sb), Hit::Profile));
+        regions.push((profile_area(sb, size.1), Hit::Profile));
+        if collapsed && !downloads.is_empty() {
+            regions.push((rail_downloads(sb, size.1), Hit::Downloads));
+        }
         if stopped {
             regions.push((memory_reload_area(l.page), Hit::MemoryReload));
         }
@@ -560,7 +596,7 @@ fn tooltip(
         Hit::MemoryReload => memory_reload_area(l.page),
         Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
         Hit::Menu => l.menu,
-        _ => profile_area(sb),
+        _ => profile_area(sb, size.1),
     };
     let label = shell.lang.text(text);
     let label_w = ctx.measure_text(label, ui)?.width;
@@ -655,10 +691,12 @@ fn suggestions(
 
     let mut caret = None;
     if !new_tab {
+        // The field has no frame of its own: a search icon, the text, and a hairline under it.
         let field = Area::new(area.x + PANEL_PAD, area.y + PANEL_PAD, area.w - 2.0 * PANEL_PAD, PANEL_FIELD);
-        draw::round(ctx, field, RADIUS, theme.field)?;
-        draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
-        let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
+        let glyph = Area::new(field.x + 8.0, field.y + (field.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        icons::draw(ctx, glyph, Icon::Search, theme.dim)?;
+        draw::fill(ctx, Area::new(field.x, field.bottom(), field.w, 1.0), theme.border)?;
+        let inner = Area::new(field.x + 32.0, field.y, field.w - 40.0, field.h);
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
         caret = Some(text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme)?);
     }
@@ -765,7 +803,7 @@ fn sidebar(
     highlight(ctx, toggle, theme.surface, t, theme)?;
     icons::draw(ctx, toggle, Icon::Sidebar, theme.dim)?;
 
-    let profile = profile_area(sb);
+    let profile = profile_area(sb, l.sidebar.h);
     let t = hover(shell, Hit::Profile, hovered);
     highlight(ctx, profile, theme.surface, t, theme)?;
     let workspaces = snapshot.workspaces.len();
@@ -846,7 +884,7 @@ fn sidebar(
         draw::label(ctx, &tab_label(shell, tab), label, ui, theme.text)?;
     }
     if collapsed {
-        Ok(())
+        rail_foot_downloads(ctx, l.sidebar.h, shell, hovered, theme)
     } else {
         downloads(sb, ctx, l.sidebar.h, shell, hovered, ui, theme)
     }
@@ -923,7 +961,7 @@ fn tab_rows(
         if selected {
             draw::round(ctx, full, RADIUS, theme.raised)?;
         } else {
-            highlight(ctx, full, theme.surface, t, theme)?;
+            highlight_in(ctx, full, theme.surface, t, tab_hover(theme))?;
         }
         let show_icons = shell.registry.borrow().settings().show_icons;
         let text_left = if show_icons { TEXT_LEFT } else { TEXT_LEFT_NO_ICON };
@@ -976,7 +1014,26 @@ fn tab_scroll_thumb(
     let fraction = (shell.tab_scroll / (content - list.h)).clamp(0.0, 1.0);
     let y = list.y + INSET + fraction * (track - thumb_h);
     let thumb = Area::new(list.right() - WIDTH - 2.0, y, WIDTH, thumb_h);
-    draw::round(ctx, thumb, WIDTH / 2.0, theme.scrim)
+    draw::round(ctx, thumb, WIDTH / 2.0, draw::mix(theme.surface, theme.dim, 0.5))
+}
+
+/// The rail's downloads button: an icon in its foot cell, accented while a download runs.
+fn rail_foot_downloads(
+    ctx: &mut dyn DrawingContext,
+    height: f32,
+    shell: &mut Shell,
+    hovered: Option<Hit>,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let any = !shell.downloads.items().is_empty();
+    let active = shell.downloads.items().iter().any(|d| d.state == DownloadState::Active);
+    let sb = shell.sidebar_w();
+    let area = rail_downloads(sb, height);
+    let t = hover(shell, Hit::Downloads, if any { hovered } else { None });
+    highlight(ctx, area, theme.surface, t, theme)?;
+    let icon = Area::new(area.x + (area.w - icons::SIZE) / 2.0, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+    let ink = if active { theme.accent } else if any { theme.dim } else { theme.faint };
+    icons::draw(ctx, icon, Icon::Download, ink)
 }
 
 /// The latest downloads at the foot of the sidebar.
@@ -1350,8 +1407,9 @@ fn find_bar(
         if area.y < page.y || area.bottom() > page.bottom() {
             continue;
         }
-        let c = if index == find.current { theme.accent } else { theme.faint };
-        draw::outline(ctx, area, 2.0, c)?;
+        // Matches carry a soft tint of the accent; the current one is stronger.
+        let alpha = if index == find.current { 150 } else { 60 };
+        draw::round(ctx, area, 3.0, draw::tint(theme.accent, alpha))?;
     }
     let bar = Area::new(page.right() - 304.0, page.y + 8.0, 296.0, 32.0);
     draw::shadow(ctx, bar, POPUP_RADIUS, theme.shadow)?;
@@ -1375,9 +1433,9 @@ fn find_bar(
 
 /// Where a rename field goes: over the profile label, or over the new-tab
 /// row just under the workspace strip.
-pub fn rename_area(target: RenameTarget, sb: f32) -> Area {
+pub fn rename_area(target: RenameTarget, sb: f32, height: f32) -> Area {
     match target {
-        RenameTarget::Profile(_) => profile_area(sb),
+        RenameTarget::Profile(_) => profile_area(sb, height),
         RenameTarget::Workspace(_) => Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 4.0),
     }
 }
@@ -1393,7 +1451,7 @@ fn rename_field(
     let Some(rename) = &mut shell.rename else {
         return Ok(None);
     };
-    let field = rename_area(rename.target, sb);
+    let field = rename_area(rename.target, sb, shell.size.1);
     draw::round(ctx, field, RADIUS, theme.field)?;
     draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
     let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
@@ -1806,14 +1864,16 @@ pub fn draw_icon(
     image: &aurea::render::Image,
     theme: &Theme,
 ) -> AureaResult<()> {
-    let plate = Area::new(a.x - 2.0, a.y - 2.0, a.w + 4.0, a.h + 4.0);
+    // A plate sits inside the icon's own square, so every site icon has the same outer size.
     if theme.is_dark && icon.is_dark() {
-        draw::round(ctx, plate, 5.0, Color::rgba(255, 255, 255, 30))?;
+        draw::round(ctx, a, 4.0, Color::rgba(255, 255, 255, 30))?;
     } else if !theme.is_dark && icon.is_light() {
         // A light icon on the light surface gets a dark tile behind it, so it stays visible.
-        draw::round(ctx, plate, 5.0, Color::rgb(52, 58, 70))?;
+        draw::round(ctx, a, 4.0, Color::rgb(52, 58, 70))?;
     }
-    ctx.draw_image_rect(image, a.rect())
+    let plated = (theme.is_dark && icon.is_dark()) || (!theme.is_dark && icon.is_light());
+    let inset = if plated { 2.0 } else { 0.0 };
+    ctx.draw_image_rect(image, Area::new(a.x + inset, a.y + inset, a.w - 2.0 * inset, a.h - 2.0 * inset).rect())
 }
 
 /// Where a tab dragged to height `y` would land among `count` tabs, scrolled by `scroll`.
@@ -1844,7 +1904,8 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         Hit::Downloads => super::line::downloads_area(size),
         Hit::MemoryReload => memory_reload_area(l.page),
         Hit::Sidebar => sidebar_toggle(sb),
-        Hit::Profile => profile_area(sb),
+        Hit::Profile => profile_area(sb, size.1),
+        Hit::Downloads if is_collapsed(sb) => rail_downloads(sb, size.1),
         Hit::Tab(id) => {
             let i = index_of(id)?;
             let full = row(i, tab_scroll, sb);

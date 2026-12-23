@@ -114,6 +114,11 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::rgb(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
 }
 
+/// `c` with its alpha set to `alpha`: a translucent tint over whatever lies under it.
+pub fn tint(c: Color, alpha: u8) -> Color {
+    Color::rgba(c.r, c.g, c.b, alpha)
+}
+
 /// A profile's colour, the same wherever it is shown; private uses the theme's.
 pub fn profile_color(theme: &Theme, profile: Option<crate::browser::ProfileId>) -> Color {
     const PALETTE: [Color; 6] = [
