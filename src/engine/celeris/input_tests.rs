@@ -593,3 +593,129 @@ fn lag_probe() {
         }
     }
 }
+
+/// The colour of the text run `text`, as the last frame drew it.
+fn text_color(rig: &Rig, text: &str) -> Option<(u8, u8, u8, u8)> {
+    let frame = rig.engine.surfaces().frame(rig.tab)?;
+    frame.items().iter().find_map(|item| match item {
+        celeris::rendering::DisplayItem::Text { content, color, .. } if content == text => Some(color.rgba()),
+        _ => None,
+    })
+}
+
+/// The vertical position of the text run `text` in the last frame.
+fn text_y(rig: &Rig, text: &str) -> Option<f32> {
+    let frame = rig.engine.surfaces().frame(rig.tab)?;
+    frame.items().iter().find_map(|item| match item {
+        celeris::rendering::DisplayItem::Text { content, y, .. } if content == text => Some(*y),
+        _ => None,
+    })
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn hover_and_active_restyle_a_link_until_the_pointer_leaves() {
+    let html = tall_page("<style>a{color:rgb(0,0,255)} a:hover{color:rgb(255,0,0)} a:active{color:rgb(255,255,0)}</style><a id='l' href='/h' style='display:block;height:40px;width:200px'>link</a>");
+    let mut rig = Rig::new(&html);
+    assert_eq!(text_color(&rig, "link"), Some((0, 0, 255, 255)), "the link starts blue");
+    let tab = rig.tab;
+    rig.send(EngineCommand::PagePointerMove { tab, x: 10.0, y: 10.0 });
+    assert_eq!(text_color(&rig, "link"), Some((255, 0, 0, 255)), "the pointer over it makes it red");
+    rig.send(EngineCommand::PagePointerDown { tab, x: 10.0, y: 10.0, button: 0, clicks: 1 });
+    assert_eq!(text_color(&rig, "link"), Some((255, 255, 0, 255)), "a press makes it yellow");
+    rig.send(EngineCommand::PagePointerMove { tab, x: 500.0, y: 300.0 });
+    rig.send(EngineCommand::PagePointerUp { tab, x: 500.0, y: 300.0, button: 0 });
+    assert_eq!(text_color(&rig, "link"), Some((0, 0, 255, 255)), "away from it, it is blue again");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn focus_styles_a_field_while_it_has_the_focus() {
+    let html = tall_page("<style>div:focus{background:rgb(0,255,0)}</style><div id='f' tabindex='0' style='height:30px;width:200px'>focus me</div>");
+    let mut rig = Rig::new(&html);
+    let green = |rig: &Rig| {
+        rig.engine.surfaces().frame(rig.tab).is_some_and(|frame| {
+            frame.items().iter().any(|item| matches!(item, celeris::rendering::DisplayItem::Rectangle { color, .. } if color.rgba() == (0, 255, 0, 255)))
+        })
+    };
+    assert!(!green(&rig), "an unfocused field is not green");
+    rig.click(20.0, 10.0);
+    assert!(green(&rig), "the focused field takes its :focus style");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn links_around_blocks_images_and_spans_all_follow() {
+    let mut rig = Rig::new(&tall_page("<a href='/blk'><div style='height:40px;width:200px'>block</div></a>"));
+    assert!(navigations(&rig.click(10.0, 10.0)).iter().any(|u| u.ends_with("/blk")), "a link around a block follows");
+    let mut rig = Rig::new(&tall_page("<a href='/img'><img src='/pic.png' width='40' height='40' style='display:block'></a>"));
+    assert!(navigations(&rig.click(10.0, 10.0)).iter().any(|u| u.ends_with("/img")), "a link around an image follows");
+    let mut rig = Rig::new(&tall_page("<p style='margin:0'><a href='/sp'><span>span text</span></a></p>"));
+    assert!(navigations(&rig.click(5.0, 8.0)).iter().any(|u| u.ends_with("/sp")), "a link around a span follows");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_wheel_over_a_nested_scroll_area_moves_that_area_not_the_page() {
+    let html = tall_page("<div id='box' style='height:100px;width:200px;overflow:auto'><div style='height:1000px'><p style='margin:0'>inner</p></div></div>");
+    let mut rig = Rig::new(&html);
+    let before = text_y(&rig, "inner").expect("the inner text is drawn");
+    let tab = rig.tab;
+    rig.send(EngineCommand::PageWheel { tab, x: 50.0, y: 50.0, dy: 60.0 });
+    assert_eq!(rig.scroll(), 0.0, "the page itself does not move");
+    let after = text_y(&rig, "inner").expect("the inner text is still drawn");
+    assert!(after < before, "the inner area scrolled: {before} -> {after}");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn match_media_follows_the_dark_pages_flag_live() {
+    let html = controls_page("<button id='b' onclick=\"report(matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')\">x</button>");
+    let mut rig = Rig::new(&html);
+    let tab = rig.tab;
+    rig.send(EngineCommand::PagePrefersDark { dark: true });
+    assert_eq!(titles(&rig.click(10.0, 10.0)).last().map(String::as_str), Some("dark"), "a dark page matches the dark query");
+    rig.send(EngineCommand::PagePrefersDark { dark: false });
+    assert_eq!(titles(&rig.click(10.0, 10.0)).last().map(String::as_str), Some("light"), "a light page does not");
+    let _ = tab;
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn enter_while_composing_ends_the_composition_without_submitting() {
+    use crate::engine::Composition;
+    let mut rig = Rig::new(&field_page("ab"));
+    rig.click(280.0, 15.0);
+    rig.type_text("c");
+    let tab = rig.tab;
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Start });
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Update("한".into()) });
+    let first = rig.enter();
+    assert!(submitted(&first).is_none(), "Enter in a composition does not submit");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("abc한"), "the committed text is kept and a later Enter submits");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn backspace_and_arrows_edit_a_page_field_after_composition() {
+    let mut rig = Rig::new(&field_page("abc"));
+    rig.click(280.0, 15.0);
+    rig.key("Backspace", "Backspace", false);
+    rig.key("ArrowLeft", "ArrowLeft", false);
+    rig.type_text("X");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("aXb"), "Backspace drops the last character, ArrowLeft moves the caret before it");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn blur_while_composing_commits_the_text() {
+    use crate::engine::Composition;
+    let mut rig = Rig::new(&field_page("abc"));
+    rig.click(280.0, 15.0);
+    let tab = rig.tab;
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Start });
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Update("가".into()) });
+    rig.click(280.0, 400.0);
+    rig.click(280.0, 15.0);
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("abc가"), "leaving the field commits what was composing");
+}

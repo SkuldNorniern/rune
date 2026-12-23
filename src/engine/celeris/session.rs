@@ -484,6 +484,8 @@ async fn run(
                         context.sink.send(EngineEvent::MiddlePressed { tab, x, y, prevented: outcome.prevented });
                     }
                 }
+                // A press can change :active and :focus styles.
+                reflow(context, tab, &mut page, viewport);
             }
             Command::PointerUp { x, y, button } => {
                 if let Some(document) = page.as_mut() {
