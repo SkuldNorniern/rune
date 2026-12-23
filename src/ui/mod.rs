@@ -2916,6 +2916,31 @@ mod interaction_tests {
         assert!(log.take().iter().any(|c| matches!(c, crate::engine::EngineCommand::Stop { tab: t, .. } if *t == tab)), "Escape asks the engine to stop");
     }
 
+    #[test]
+    fn find_steps_through_the_matches_and_wraps_and_escape_closes_it() {
+        let session = Session {
+            workspaces: vec![WorkspaceRecord { name: String::new(), profile: Some(DEFAULT_PROFILE), tabs: vec![TabRecord { url: "https://find.example/".into(), title: "Find".into(), pinned: false }], selected: Some(0) }],
+            current: 0,
+        };
+        let (mut shell, log) = Shell::for_test(session, Lang::En);
+        shell.size = WINDOW;
+        let matches = [900.0, 1500.0, 2100.0].map(|y| find::Match { x: 10.0, y, width: 40.0, height: 18.0 }).to_vec();
+        shell.find = Some(find::Find { input: TextInput::at_end("rust"), current: 0, matches });
+        let shift_enter = WindowEvent::KeyInput { key: KeyCode::Enter, pressed: true, modifiers: aurea::Modifiers { shift: true, ..Default::default() } };
+        log.take();
+        shell.event(&key(KeyCode::Enter, false, false));
+        assert_eq!(shell.find.as_ref().map(|f| f.current), Some(1), "Enter moves to the next match");
+        assert!(log.take().iter().any(|c| matches!(c, crate::engine::EngineCommand::PageScroll { .. })), "the match is scrolled to");
+        shell.event(&shift_enter);
+        assert_eq!(shell.find.as_ref().map(|f| f.current), Some(0), "Shift+Enter moves back");
+        shell.event(&shift_enter);
+        assert_eq!(shell.find.as_ref().map(|f| f.current), Some(2), "back from the first match wraps to the last");
+        shell.event(&key(KeyCode::Enter, false, false));
+        assert_eq!(shell.find.as_ref().map(|f| f.current), Some(0), "forward from the last wraps to the first");
+        shell.event(&key(KeyCode::Escape, false, false));
+        assert!(shell.find.is_none(), "Escape closes the find bar");
+    }
+
     fn move_to(at: (f32, f32)) -> WindowEvent {
         WindowEvent::MouseMove { x: at.0 as _, y: at.1 as _, buttons: Default::default(), modifiers: Default::default(), pointer: aurea::window::PointerKind::Mouse, time: std::time::Duration::ZERO }
     }
