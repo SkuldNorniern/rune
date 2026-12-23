@@ -719,3 +719,19 @@ fn blur_while_composing_commits_the_text() {
     rig.click(280.0, 15.0);
     assert_eq!(submitted(&rig.enter()).as_deref(), Some("abc가"), "leaving the field commits what was composing");
 }
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn ctrl_z_and_redo_step_back_through_page_field_edits() {
+    let mut rig = Rig::new(&field_page("abc"));
+    rig.click(280.0, 15.0);
+    rig.type_text("d");
+    rig.chord("z", "KeyZ", false);
+    rig.chord("z", "KeyZ", true);
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("abcd"), "undo then redo brings the typed text back");
+    let mut rig = Rig::new(&field_page("abc"));
+    rig.click(280.0, 15.0);
+    rig.type_text("d");
+    rig.chord("z", "KeyZ", false);
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("abc"), "undo takes the typed run back");
+}
