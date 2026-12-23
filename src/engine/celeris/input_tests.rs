@@ -437,6 +437,21 @@ fn ctrl_a_then_typing_replaces_the_field() {
 }
 
 
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn korean_composition_commits_into_a_page_field() {
+    use crate::engine::Composition;
+    let mut rig = Rig::new(&field_page(""));
+    rig.click(280.0, 15.0);
+    let tab = rig.tab;
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Start });
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Update("하".into()) });
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::Update("한".into()) });
+    rig.send(EngineCommand::PageComposition { tab, composition: Composition::End("한".into()) });
+    rig.type_text("국");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("한국"), "the committed syllable and the next typed one both stay");
+}
+
 /// The text the page copied, from its copy event.
 fn copied(events: &[EngineEvent]) -> Option<String> {
     events.iter().find_map(|e| match e {
