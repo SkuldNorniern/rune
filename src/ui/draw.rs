@@ -1,7 +1,7 @@
 //! Drawing helpers. Everything is in logical canvas pixels.
 
 use aurea::AureaResult;
-use aurea::render::{Color, DrawingContext, Font, Paint, PaintStyle, Path, Point, Rect};
+use aurea::render::{Color, DrawingContext, Font, Paint, PaintStyle, Path, PathCommand, Point, Rect};
 
 /// Corner radius of rows, fields, buttons and chips, and of the page card.
 pub const RADIUS: f32 = 8.0;
@@ -102,6 +102,17 @@ impl Theme {
     /// The light or the dark theme.
     pub const fn of(dark: bool) -> Self {
         if dark { Self::DARK } else { Self::LIGHT }
+    }
+}
+
+/// `mark` if it reads at 3:1 or more on `ground`, else black or white, whichever does.
+pub fn mark_on(mark: Color, ground: Color) -> Color {
+    let (m, g) = ((mark.r, mark.g, mark.b), (ground.r, ground.g, ground.b));
+    if super::dock::contrast(m, g) >= 3.0 {
+        mark
+    } else {
+        let (r, g, b) = super::dock::ink_for(g);
+        Color::rgb(r, g, b)
     }
 }
 
@@ -223,6 +234,46 @@ pub fn shadow(ctx: &mut dyn DrawingContext, area: Area, radius: f32, c: Color) -
 }
 
 /// Clips what follows to `area` with rounded corners. Pair with `ctx.save()` and `ctx.restore()`.
+/// The outline of `area` with each corner rounded only where its flag is set, in the order
+/// top left, top right, bottom right, bottom left. A square corner is a plain right angle.
+fn corner_path(area: Area, radius: f32, corners: [bool; 4]) -> Path {
+    let r = radius.min(area.w / 2.0).min(area.h / 2.0).max(0.0);
+    let [tl, tr, br, bl] = corners.map(|c| if c { r } else { 0.0 });
+    let k = |r: f32| r * 0.552_284_8;
+    let (x0, y0, x1, y1) = (area.x, area.y, area.x + area.w, area.y + area.h);
+    let p = Point::new;
+    let mut path = Path::new();
+    path.commands.push(PathCommand::MoveTo(p(x0 + tl, y0)));
+    path.commands.push(PathCommand::LineTo(p(x1 - tr, y0)));
+    if tr > 0.0 {
+        path.commands.push(PathCommand::CubicTo(p(x1 - tr + k(tr), y0), p(x1, y0 + tr - k(tr)), p(x1, y0 + tr)));
+    }
+    path.commands.push(PathCommand::LineTo(p(x1, y1 - br)));
+    if br > 0.0 {
+        path.commands.push(PathCommand::CubicTo(p(x1, y1 - br + k(br)), p(x1 - br + k(br), y1), p(x1 - br, y1)));
+    }
+    path.commands.push(PathCommand::LineTo(p(x0 + bl, y1)));
+    if bl > 0.0 {
+        path.commands.push(PathCommand::CubicTo(p(x0 + bl - k(bl), y1), p(x0, y1 - bl + k(bl)), p(x0, y1 - bl)));
+    }
+    path.commands.push(PathCommand::LineTo(p(x0, y0 + tl)));
+    if tl > 0.0 {
+        path.commands.push(PathCommand::CubicTo(p(x0, y0 + tl - k(tl)), p(x0 + tl - k(tl), y0), p(x0 + tl, y0)));
+    }
+    path.commands.push(PathCommand::Close);
+    path
+}
+
+/// Fills `area` with `c`, rounding only the corners flagged in `corners` (see `corner_path`).
+pub fn round_corners(ctx: &mut dyn DrawingContext, area: Area, radius: f32, corners: [bool; 4], c: Color) -> AureaResult<()> {
+    ctx.draw_path(&corner_path(area, radius, corners), &fill_paint(c))
+}
+
+/// Clips to `area` with only the flagged corners rounded (see `corner_path`).
+pub fn clip_corners(ctx: &mut dyn DrawingContext, area: Area, radius: f32, corners: [bool; 4]) -> AureaResult<()> {
+    ctx.clip_path(&corner_path(area, radius, corners))
+}
+
 pub fn clip_round(ctx: &mut dyn DrawingContext, area: Area, radius: f32) -> AureaResult<()> {
     ctx.clip_path(&Path::rounded_rect(area.rect(), radius))
 }
@@ -404,5 +455,23 @@ mod palette_tests {
         // Light: white on #c2410c; dark: #1c1b19 on #fb8b4b.
         assert!(contrast((255, 255, 255), (194, 65, 12)) >= 4.5);
         assert!(contrast((28, 27, 25), (251, 139, 75)) >= 4.5);
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::{Color, mark_on};
+    use crate::ui::dock::contrast;
+
+    #[test]
+    fn a_mark_reads_at_three_to_one_on_every_ground_it_is_drawn_on() {
+        let grounds = [(43, 90, 140), (255, 255, 255), (25, 24, 23), (30, 28, 26), (120, 120, 120), (248, 247, 244)];
+        for accent in [(194, 65, 12), (251, 139, 75)] {
+            for ground in grounds {
+                let mark = mark_on(Color::rgb(accent.0, accent.1, accent.2), Color::rgb(ground.0, ground.1, ground.2));
+                let m = (mark.r, mark.g, mark.b);
+                assert!(contrast(m, ground) >= 3.0, "{m:?} on {ground:?} reads below 3:1");
+            }
+        }
     }
 }

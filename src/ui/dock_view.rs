@@ -119,7 +119,9 @@ pub(super) fn blend_theme(theme: &Theme, colour: (u8, u8, u8)) -> Theme {
     let (r, g, b) = colour;
     let ink = dock::ink_for(colour);
     let ink = aurea::render::Color::rgb(ink.0, ink.1, ink.2);
-    Theme { surface: aurea::render::Color::rgb(r, g, b), text: ink, dim: ink, faint: ink, ..*theme }
+    let surface = aurea::render::Color::rgb(r, g, b);
+    // The accent mark keeps its colour only where it reads on the blend; else it turns to ink.
+    Theme { surface, text: ink, dim: ink, faint: ink, accent: draw::mark_on(theme.accent, surface), ..*theme }
 }
 
 /// The tab a site's icon shows: the selected one when it is on the site, else its first.

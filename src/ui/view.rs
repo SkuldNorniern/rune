@@ -1307,7 +1307,9 @@ fn loading_bar(
     if right > left {
         ctx.save()?;
         draw::clip_round(ctx, page, RADIUS)?;
-        let result = draw::fill(ctx, Area::new(left, track.y, right - left, track.h), theme.accent);
+        // The line sits on the page's top edge: its colour must read on the page colour behind it.
+        let ground = super::dock_view::blended(shell, shell.size).map_or(theme.page, |(r, g, b)| aurea::render::Color::rgb(r, g, b));
+        let result = draw::fill(ctx, Area::new(left, track.y, right - left, track.h), draw::mark_on(theme.accent, ground));
         let restored = ctx.restore();
         result?;
         restored?;
@@ -1619,13 +1621,16 @@ fn page(
     shell: &Shell,
     theme: &Theme,
 ) -> AureaResult<()> {
-    // The page is flush with the window's right and bottom edges. Only its top
-    // left corner is rounded: the card runs past the window on the other sides,
-    // so the canvas clips those corners away.
-    let card = Area::new(a.x, a.y, a.w + 2.0 * PAGE_RADIUS, a.h + 2.0 * PAGE_RADIUS);
-    draw::round(ctx, card, PAGE_RADIUS, theme.page)?;
+    // A corner is rounded only where chrome touches both of its sides; a corner on the
+    // window's edge stays square, so no notch shows against the window.
+    const EDGE: f32 = 0.5;
+    let (w, h) = shell.size;
+    let (left, top) = (a.x > EDGE, a.y > EDGE);
+    let (right, bottom) = (a.right() < w - EDGE, a.bottom() < h - EDGE);
+    let corners = [left && top, right && top, right && bottom, left && bottom];
+    draw::round_corners(ctx, a, PAGE_RADIUS, corners, theme.page)?;
     ctx.save()?;
-    draw::clip_round(ctx, card, PAGE_RADIUS)?;
+    draw::clip_corners(ctx, a, PAGE_RADIUS, corners)?;
     let shown = page_content(ctx, a, snapshot, shell, theme);
     let restored = ctx.restore();
     shown.and(restored)
