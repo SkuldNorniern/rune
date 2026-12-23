@@ -353,21 +353,12 @@ async fn next_command(
     }
 }
 
+/// Publishes the page's frame. The engine reuses its last layout unless the page changed.
 fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
-    frame(context, tab, page, viewport, true);
-}
-
-/// A frame for a scroll or a selection: the page's last layout is reused unless it changed.
-fn repaint(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
-    frame(context, tab, page, viewport, false);
-}
-
-fn frame(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32), laid_out: bool) {
     let Some(page) = page else { return };
     page.repaint_due = false;
     page.browser.set_viewport_size(viewport.0, viewport.1);
-    let drawn = if laid_out { page.browser.reflow() } else { page.browser.repaint() };
-    let Some(frame) = drawn else {
+    let Some(frame) = page.browser.reflow() else {
         return;
     };
     let decoded = context.surfaces.lock().images.get(&tab).cloned().unwrap_or_default();
@@ -520,11 +511,9 @@ async fn run(
                 let generation = document.generation;
                 page_requests(context, tab, generation, &mut document.browser);
                 // A change of element can change `:hover` and a drag the selection; other moves repaint nothing.
-                if under != document.hovered {
+                if under != document.hovered || document.browser.is_dragging() {
                     document.hovered = under;
                     reflow(context, tab, &mut page, viewport);
-                } else if document.browser.is_dragging() {
-                    repaint(context, tab, &mut page, viewport);
                 }
             }
             Command::Wheel { mut x, mut y, mut dy } => {
@@ -545,7 +534,7 @@ async fn run(
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
                     if scrolled {
-                        repaint(context, tab, &mut page, viewport);
+                        reflow(context, tab, &mut page, viewport);
                     }
                 }
             }
@@ -575,7 +564,7 @@ async fn run(
                     let (x, y) = document.browser.scroll_offset();
                     document.browser.scroll_to(x, y + dy);
                 }
-                repaint(context, tab, &mut page, viewport);
+                reflow(context, tab, &mut page, viewport);
             }
             Command::Key { key, code, modifiers, pressed } => {
                 if let Some(document) = page.as_mut() {
@@ -599,13 +588,7 @@ async fn run(
                     page_requests(context, tab, generation, &mut document.browser);
                     clipboard_requests(context, tab, &mut document.browser);
                 }
-                // A key that only scrolls the page keeps the layout; any other key may change the page.
-                let scroll_key = matches!(key.as_str(), "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End" | " ");
-                if pressed && scroll_key {
-                    repaint(context, tab, &mut page, viewport);
-                } else {
-                    reflow(context, tab, &mut page, viewport);
-                }
+                reflow(context, tab, &mut page, viewport);
             }
             Command::Text(text) => {
                 if let Some(document) = page.as_mut() {
@@ -721,13 +704,14 @@ async fn run(
                                 frame = updated;
                             }
                         }
+                        let images = decode_images(&frame, &super::PageImages::new());
                         let mut state = context.surfaces.lock();
                         if state.wanted.get(&tab) != Some(&generation) {
                             continue;
                         }
                         state.publish(tab, frame, browser.scroll_offset().1, browser.caret_rect());
                         state.committed.insert(tab, generation);
-                        state.images.remove(&tab);
+                        state.images.insert(tab, Arc::new(images));
                         drop(state);
                         let title = browser.title().map(str::to_string);
                         page = Some(Document {

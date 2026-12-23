@@ -664,7 +664,7 @@ fn report_page_images(url: &str) {
     let end = Instant::now() + Duration::from_secs(60);
     let mut decoded = None;
     while decoded.is_none() && Instant::now() < end {
-        decoded = engine.surfaces().images(TAB);
+        decoded = engine.surfaces().images(TAB).filter(|images| !images.is_empty());
         std::thread::sleep(Duration::from_millis(100));
     }
     let decoded = decoded.unwrap_or_default();
@@ -708,7 +708,7 @@ fn a_webp_image_on_the_page_is_decoded_for_painting() {
     let mut decoded = None;
     let end = Instant::now() + Duration::from_secs(10);
     while decoded.is_none() && Instant::now() < end {
-        decoded = engine.surfaces().images(TAB);
+        decoded = engine.surfaces().images(TAB).filter(|images| !images.is_empty());
         std::thread::sleep(Duration::from_millis(50));
     }
     let decoded = decoded.expect("the page's images are decoded");
@@ -729,7 +729,7 @@ fn a_lossy_webp_image_on_the_page_is_decoded_for_painting() {
     let mut decoded = None;
     let end = Instant::now() + Duration::from_secs(10);
     while decoded.is_none() && Instant::now() < end {
-        decoded = engine.surfaces().images(TAB);
+        decoded = engine.surfaces().images(TAB).filter(|images| !images.is_empty());
         std::thread::sleep(Duration::from_millis(50));
     }
     let decoded = decoded.expect("the page's images are decoded");
@@ -763,7 +763,7 @@ fn live_gstatic_webp_gallery_images() {
     let end = Instant::now() + Duration::from_secs(60);
     let mut decoded = None;
     while decoded.is_none() && Instant::now() < end {
-        decoded = engine.surfaces().images(TAB);
+        decoded = engine.surfaces().images(TAB).filter(|images| !images.is_empty());
         std::thread::sleep(Duration::from_millis(100));
     }
     let decoded = decoded.unwrap_or_default();
