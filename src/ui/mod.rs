@@ -2,6 +2,8 @@
 //! controller snapshots; input becomes controller commands.
 
 mod app;
+#[allow(dead_code)]
+mod dock;
 mod draw;
 mod find;
 mod icons;

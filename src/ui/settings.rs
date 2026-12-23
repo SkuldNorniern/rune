@@ -299,6 +299,8 @@ fn thumb(ctx: &mut dyn DrawingContext, a: Area, kind: Kind, theme: &Theme) -> Au
         Kind::Tabs(TabLayout::Sidebar) => {
             fill_window(ctx, inner, theme, true)?;
         }
+        // The dock picture comes with the Layout section.
+        Kind::Tabs(TabLayout::Dock) => fill_window(ctx, inner, theme, false)?,
         Kind::Tabs(TabLayout::OneLine) => {
             draw::fill(ctx, inner, theme.page)?;
             draw::fill(ctx, Area::new(inner.x, inner.y, inner.w, 12.0), theme.surface)?;

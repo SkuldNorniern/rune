@@ -4,7 +4,8 @@ use std::collections::BTreeMap;
 
 use rusqlite::{Connection, params};
 
-/// Which tab layout the window uses: the sidebar, or one line under the toolbar.
+/// Which tab layout the window uses: the sidebar, one line under the toolbar,
+/// or the site dock with the address bar.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TabLayout {
     /// Tabs in a sidebar, open or as a rail of icons.
@@ -12,6 +13,8 @@ pub enum TabLayout {
     Sidebar,
     /// Tabs in the top line; the selected one holds the address.
     OneLine,
+    /// Sites and the address bar on window edges; pages open from each site.
+    Dock,
 }
 
 impl TabLayout {
@@ -19,6 +22,7 @@ impl TabLayout {
         match self {
             Self::Sidebar => "sidebar",
             Self::OneLine => "one_line",
+            Self::Dock => "dock",
         }
     }
 
@@ -26,6 +30,92 @@ impl TabLayout {
         match text {
             "sidebar" => Some(Self::Sidebar),
             "one_line" => Some(Self::OneLine),
+            "dock" => Some(Self::Dock),
+            _ => None,
+        }
+    }
+}
+
+/// A window edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Edge {
+    Left,
+    Top,
+    Right,
+    Bottom,
+}
+
+impl Edge {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Top => "top",
+            Self::Right => "right",
+            Self::Bottom => "bottom",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "left" => Some(Self::Left),
+            "top" => Some(Self::Top),
+            "right" => Some(Self::Right),
+            "bottom" => Some(Self::Bottom),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the bar takes its own space at the edge or floats over the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BarStyle {
+    /// The page gets the rest of the window.
+    #[default]
+    Fixed,
+    /// The bar floats over the page, away from the edges.
+    Floating,
+}
+
+impl BarStyle {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::Floating => "floating",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "fixed" => Some(Self::Fixed),
+            "floating" => Some(Self::Floating),
+            _ => None,
+        }
+    }
+}
+
+/// Where a floating bar sits along its edge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Place {
+    Start,
+    #[default]
+    Middle,
+    End,
+}
+
+impl Place {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Middle => "middle",
+            Self::End => "end",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "start" => Some(Self::Start),
+            "middle" => Some(Self::Middle),
+            "end" => Some(Self::End),
             _ => None,
         }
     }
@@ -107,6 +197,19 @@ pub struct Settings {
     pub language: LanguageChoice,
     /// Whether pages are told to prefer a dark colour scheme while Rune is dark.
     pub dark_pages: bool,
+    /// The edge the site icons sit on, in the dock layout.
+    pub sites_edge: Edge,
+    /// The edge the address bar sits on, in the dock layout.
+    pub bar_edge: Edge,
+    pub bar_style: BarStyle,
+    /// Where a floating bar sits along its edge.
+    pub bar_place: Place,
+    /// Whether the dock hides while the page scrolls down.
+    pub hide_on_scroll: bool,
+    /// Whether a joined bar takes the colour of the page.
+    pub blend: bool,
+    /// Whether the page cards show a small picture of each page.
+    pub page_pictures: bool,
 }
 
 impl Default for Settings {
@@ -119,6 +222,13 @@ impl Default for Settings {
             tabs: TabLayout::Sidebar,
             language: LanguageChoice::System,
             dark_pages: true,
+            sites_edge: Edge::Bottom,
+            bar_edge: Edge::Bottom,
+            bar_style: BarStyle::Fixed,
+            bar_place: Place::Middle,
+            hide_on_scroll: false,
+            blend: true,
+            page_pictures: true,
         }
     }
 }
@@ -143,6 +253,13 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
             "tabs" => settings.tabs = TabLayout::parse(&value).unwrap_or_default(),
             "language" => settings.language = LanguageChoice::parse(&value).unwrap_or_default(),
             "dark_pages" => settings.dark_pages = value != "0",
+            "sites_edge" => settings.sites_edge = Edge::parse(&value).unwrap_or(settings.sites_edge),
+            "bar_edge" => settings.bar_edge = Edge::parse(&value).unwrap_or(settings.bar_edge),
+            "bar_style" => settings.bar_style = BarStyle::parse(&value).unwrap_or_default(),
+            "bar_place" => settings.bar_place = Place::parse(&value).unwrap_or_default(),
+            "hide_on_scroll" => settings.hide_on_scroll = value == "1",
+            "blend" => settings.blend = value != "0",
+            "page_pictures" => settings.page_pictures = value != "0",
             _ => {}
         }
     }
@@ -185,6 +302,13 @@ pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> 
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tabs', ?1)", params![settings.tabs.as_str()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('language', ?1)", params![settings.language.as_str()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('dark_pages', ?1)", params![if settings.dark_pages { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sites_edge', ?1)", params![settings.sites_edge.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('bar_edge', ?1)", params![settings.bar_edge.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('bar_style', ?1)", params![settings.bar_style.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('bar_place', ?1)", params![settings.bar_place.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('hide_on_scroll', ?1)", params![if settings.hide_on_scroll { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('blend', ?1)", params![if settings.blend { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('page_pictures', ?1)", params![if settings.page_pictures { "1" } else { "0" }])?;
     tx.commit()
 }
 
@@ -205,6 +329,13 @@ mod tests {
             tabs: TabLayout::OneLine,
             language: LanguageChoice::Korean,
             dark_pages: false,
+            sites_edge: Edge::Left,
+            bar_edge: Edge::Top,
+            bar_style: BarStyle::Floating,
+            bar_place: Place::End,
+            hide_on_scroll: true,
+            blend: false,
+            page_pictures: false,
         };
         save(&mut conn, &changed).expect("save");
         assert_eq!(load(&conn).expect("load"), changed);
@@ -214,6 +345,18 @@ mod tests {
     fn unknown_theme_names_fall_back_to_system() {
         assert_eq!(ThemeChoice::parse("neon"), None);
         assert_eq!(ThemeChoice::parse("light"), Some(ThemeChoice::Light));
+    }
+
+    #[test]
+    fn saved_files_without_layout_keys_load_with_layout_defaults() {
+        let conn = Connection::open_in_memory().expect("memory db");
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO settings VALUES ('tabs', 'one_line'); INSERT INTO settings VALUES ('bar_edge', 'sideways');").expect("schema");
+        let loaded = load(&conn).expect("load");
+        assert_eq!(loaded.tabs, TabLayout::OneLine);
+        assert_eq!(loaded.bar_edge, Edge::Bottom);
+        assert_eq!(loaded.sites_edge, Edge::Bottom);
+        assert!(loaded.blend);
+        assert_eq!(loaded.bar_style, BarStyle::Fixed);
     }
 }
 
