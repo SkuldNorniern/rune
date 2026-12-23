@@ -875,6 +875,13 @@ impl Shell {
                     Some(MenuAction::SetTheme(choice)) => {
                         self.registry.borrow_mut().change_settings(|s| s.theme = choice);
                     }
+                    Some(MenuAction::Run(shortcut)) => {
+                        self.perform(shortcut);
+                    }
+                    Some(MenuAction::Open(url)) => {
+                        self.omnibox = TextInput::start(&url);
+                        self.submit_omnibox();
+                    }
                     Some(MenuAction::ToggleSiteIcons) => {
                         self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
                     }
@@ -1227,6 +1234,7 @@ impl Shell {
             }
             (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
             (MouseButton::Left, Some(Hit::Sidebar)) => self.toggle_sidebar(),
+            (MouseButton::Left, Some(Hit::Menu)) => self.open_main_menu(),
             (MouseButton::Right, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The page answers with a ContextMenu event; the menu opens then, unless it drew its own.
                 self.page_press = Some(2);
@@ -1509,6 +1517,62 @@ impl Shell {
     fn drag_sidebar(&mut self, x: f32) {
         let width = x.round().clamp(crate::storage::settings::SIDEBAR_MIN as f32, crate::storage::settings::SIDEBAR_MAX as f32) as u32;
         self.registry.borrow_mut().change_settings(|s| s.sidebar_width = width);
+    }
+
+    /// The main menu, under the toolbar's menu button: tabs, history, downloads,
+    /// find, zoom, theme, icons and the console.
+    fn open_main_menu(&mut self) -> bool {
+        let settings = self.registry.borrow().settings();
+        let snapshot = self.controller.snapshot();
+        let zoom = self.zoom_of(snapshot.selected);
+        let lang = self.lang;
+        let check = |on: bool| if on { menu::CHECK } else { "" };
+        let separator = || (String::new(), MenuAction::Separator);
+        let mut items = vec![
+            (format!("{}\tCtrl+T", lang.text(Text::NewTab)), MenuAction::Run(Shortcut::NewTab)),
+            (format!("{}\tCtrl+Shift+T", lang.text(Text::MenuReopen)), MenuAction::Run(Shortcut::ReopenClosedTab)),
+            separator(),
+            (lang.text(Text::MenuHistory).to_string(), MenuAction::SelectGroup),
+        ];
+        let visits = self.history.most_visited(snapshot.profile, 6);
+        if visits.is_empty() {
+            items.push((lang.text(Text::MenuNoHistory).to_string(), MenuAction::SelectDisabled));
+        }
+        for visit in visits {
+            let title = if visit.title.is_empty() { visit.url.clone() } else { visit.title.clone() };
+            items.push((title, MenuAction::Open(visit.url.clone())));
+        }
+        items.push(separator());
+        let downloads: Vec<(u64, String)> = self.downloads.items().iter().take(4).map(|d| (d.id, d.name())).collect();
+        if !downloads.is_empty() {
+            items.push((lang.text(Text::MenuDownloads).to_string(), MenuAction::SelectGroup));
+            for (id, name) in downloads {
+                items.push((name, MenuAction::Download(id, DownloadAction::Open)));
+            }
+            items.push(separator());
+        }
+        items.push((format!("{}\tCtrl+F", lang.text(Text::FindPlaceholder)), MenuAction::Run(Shortcut::Find)));
+        items.push(separator());
+        items.push((format!("{} {:.0}%", lang.text(Text::MenuZoom), zoom * 100.0), MenuAction::SelectGroup));
+        items.push((format!("{}\tCtrl++", lang.text(Text::MenuZoomIn)), MenuAction::Run(Shortcut::ZoomIn)));
+        items.push((format!("{}\tCtrl+-", lang.text(Text::MenuZoomOut)), MenuAction::Run(Shortcut::ZoomOut)));
+        items.push((format!("{}\tCtrl+0", lang.text(Text::ZoomReset)), MenuAction::Run(Shortcut::ZoomReset)));
+        items.push(separator());
+        items.push((lang.text(Text::ThemeGroup).to_string(), MenuAction::SelectGroup));
+        for (choice, text) in [
+            (ThemeChoice::System, Text::ThemeSystem),
+            (ThemeChoice::Light, Text::ThemeLight),
+            (ThemeChoice::Dark, Text::ThemeDark),
+        ] {
+            items.push((format!("{}{}", check(settings.theme == choice), lang.text(text)), MenuAction::SetTheme(choice)));
+        }
+        items.push((format!("{}{}", check(settings.show_icons), lang.text(Text::ShowSiteIcons)), MenuAction::ToggleSiteIcons));
+        items.push(separator());
+        items.push((format!("{}\tF12", lang.text(Text::MenuConsole)), MenuAction::Run(Shortcut::DevTools)));
+        let button = view::layout(self.size, self.console_open, self.sidebar_w()).menu;
+        self.menu = menu::Menu::anchored((button.right() - 216.0, button.bottom() + 6.0), items);
+        self.anim.set(view::Anim::Menu, 0.0);
+        true
     }
 
     /// The sidebar's width now: its saved width, or the icon strip when collapsed.

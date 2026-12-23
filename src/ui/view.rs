@@ -74,6 +74,8 @@ pub enum Hit {
     NewWorkspace,
     Profile,
     Download(u64),
+    /// The main menu button.
+    Menu,
     /// The button that collapses the sidebar.
     Sidebar,
 }
@@ -85,6 +87,8 @@ pub struct Layout {
     pub forward: Area,
     pub reload: Area,
     pub omnibox: Area,
+    /// The main menu button, at the right end of the toolbar.
+    pub menu: Area,
     /// The page as a card: inset from the sidebar and the window's edges.
     pub page: Area,
     /// The console panel under the page, when open.
@@ -116,7 +120,8 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
-        omnibox: Area::new(omnibox_x, top, (w - CARD_GAP - CAPTIONS - omnibox_x).max(0.0), BUTTON),
+        omnibox: Area::new(omnibox_x, top, (w - CARD_GAP - CAPTIONS - BUTTON - 6.0 - omnibox_x).max(0.0), BUTTON),
+        menu: Area::new(w - CARD_GAP - CAPTIONS - BUTTON, top, BUTTON, BUTTON),
         page,
         console: console_open.then(|| {
             Area::new(page.x, h - console_h, page.w, (console_h - CARD_GAP).max(0.0))
@@ -242,6 +247,7 @@ impl Hits {
             (l.forward, Hit::Forward),
             (l.reload, Hit::Reload),
             (l.omnibox, Hit::Omnibox),
+            (l.menu, Hit::Menu),
             (l.new_tab, Hit::NewTab),
             (sidebar_toggle(sb), Hit::Sidebar),
         ];
@@ -465,6 +471,7 @@ fn tip_of(hit: Hit, loading: bool) -> Option<(Text, &'static str)> {
         Hit::NewWorkspace => (Text::TipNewWorkspace, ""),
         Hit::Profile => (Text::TipProfile, ""),
         Hit::Sidebar => (Text::TipSidebar, "Ctrl+B"),
+        Hit::Menu => (Text::TipMenu, ""),
         _ => return None,
     })
 }
@@ -510,6 +517,7 @@ fn tooltip(
         Hit::NewTab => l.new_tab,
         Hit::NewWorkspace => chip(snapshot.workspaces.len()),
         Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
+        Hit::Menu => l.menu,
         _ => profile_area(sb),
     };
     let label = shell.lang.text(text);
@@ -1024,6 +1032,8 @@ fn toolbar(
     let can_reload = tab.is_some_and(|t| t.state != LoadState::Internal);
     let t = hover(shell, Hit::Reload, hovered);
     button(ctx, l.reload, reload, can_reload, t, theme)?;
+    let t = hover(shell, Hit::Menu, hovered);
+    button(ctx, l.menu, Icon::Menu, true, t, theme)?;
 
     // At rest the field is a plain filled shape; only focus draws a ring.
     let field = l.omnibox;

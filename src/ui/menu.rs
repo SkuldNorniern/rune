@@ -34,6 +34,10 @@ pub enum MenuAction {
     Copy(String),
     /// Use this colour theme.
     SetTheme(crate::storage::settings::ThemeChoice),
+    /// Does a keyboard shortcut's action, as if its key were pressed.
+    Run(crate::browser::shortcuts::Shortcut),
+    /// Opens a remembered page in the selected tab.
+    Open(String),
     /// Show or hide site icons in tabs.
     ToggleSiteIcons,
     /// Choose option `index` of the page's open `<select>`.
