@@ -221,6 +221,7 @@ impl App {
             writer,
             saved_revision: None,
             tip: None,
+            details_open: false,
             icons: IconStore::new(kind == WindowKind::Normal),
         }));
 

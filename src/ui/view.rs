@@ -1097,9 +1097,9 @@ fn page_content(
     match &tab.state {
         LoadState::Internal => new_tab_page(ctx, a, shell, theme),
         LoadState::Failed(message) => {
-            message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell, theme)
+            message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell.details_open, shell, theme)
         }
-        LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell, theme),
+        LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell.details_open, shell, theme),
         LoadState::Loading | LoadState::Ready | LoadState::Unloaded => {
             if shell.paint_frame(ctx, a, tab.id, family, theme)? {
                 return Ok(());
@@ -1134,11 +1134,34 @@ fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell, theme: &Th
     )
 }
 
+/// Where an error page's controls sit inside the page card `a`.
+pub struct ErrorControls {
+    pub reload: Area,
+    pub back: Area,
+    pub details: Area,
+    /// The technical detail, shown under the link once it is opened.
+    pub detail_box: Area,
+}
+
+pub fn error_controls(a: Area) -> ErrorControls {
+    let x = a.x + 48.0;
+    let y = a.y + a.h * 0.3;
+    ErrorControls {
+        reload: Area::new(x, y + 92.0, 104.0, 32.0),
+        back: Area::new(x + 112.0, y + 92.0, 104.0, 32.0),
+        details: Area::new(x, y + 140.0, 96.0, 24.0),
+        detail_box: Area::new(x, y + 172.0, (a.w - 96.0).min(640.0), 88.0),
+    }
+}
+
+/// An error page: a plain sentence, Reload and Go back, and the technical
+/// detail behind a "Details" link.
 fn message_page(
     ctx: &mut dyn DrawingContext,
     a: Area,
     headline: &str,
     detail: &str,
+    details_open: bool,
     shell: &Shell,
     theme: &Theme,
 ) -> AureaResult<()> {
@@ -1146,20 +1169,38 @@ fn message_page(
     let family = shell.lang.font_family();
     let big = Font::new(family, 20.0).weight(FontWeight::Bold);
     let small = Font::new(family, 13.0);
+    let c = error_controls(a);
     let x = a.x + 48.0;
     let y = a.y + a.h * 0.3;
     draw::text(ctx, headline, x, y, &big, theme.text)?;
-    if !detail.is_empty() {
+    draw::text(ctx, shell.lang.text(Text::ErrorAdvice), x, y + 40.0, &small, theme.dim)?;
+
+    for (area, text, primary) in [
+        (c.reload, Text::ButtonReload, true),
+        (c.back, Text::ButtonBack, false),
+    ] {
+        let (fill, ink) = if primary { (theme.accent, theme.on_accent) } else { (theme.raised, theme.text) };
+        draw::round(ctx, area, RADIUS, fill)?;
+        if !primary {
+            draw::round_outline(ctx, area, RADIUS, 1.0, theme.border)?;
+        }
+        draw::centred(ctx, shell.lang.text(text), area, &small, ink)?;
+    }
+
+    let arrow = if details_open { "\u{2212} " } else { "+ " };
+    let link = format!("{arrow}{}", shell.lang.text(Text::ButtonDetails));
+    draw::label(ctx, &link, c.details, &small, theme.dim)?;
+    if details_open && !detail.is_empty() {
+        draw::round(ctx, c.detail_box, RADIUS, theme.field)?;
         draw::label(
             ctx,
             detail,
-            Area::new(x, y + 36.0, a.w - 96.0, 20.0),
+            Area::new(c.detail_box.x + 12.0, c.detail_box.y + 10.0, c.detail_box.w - 24.0, 20.0),
             &small,
             theme.error,
         )?;
     }
-    let hint = shell.lang.text(Text::ReloadHint);
-    draw::text(ctx, hint, x, y + 64.0, &small, theme.dim)
+    Ok(())
 }
 
 /// Messages from the selected page's scripts, newest at the bottom.

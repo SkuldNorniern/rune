@@ -143,6 +143,8 @@ pub struct Shell {
     icons: IconStore,
     /// The icon button the pointer rests on, and since when: its tooltip waits a moment.
     tip: Option<(Hit, std::time::Instant)>,
+    /// Whether an error page shows its technical detail.
+    details_open: bool,
 }
 
 impl Shell {
@@ -1091,6 +1093,23 @@ impl Shell {
         {
             return self.command(Command::OpenBackgroundTab { url }) || was_editing;
         }
+        // An error page's own controls.
+        if button == MouseButton::Left
+            && let Some(id) = tab
+            && snapshot.selected_tab().is_some_and(|t| matches!(t.state, crate::browser::LoadState::Failed(_) | crate::browser::LoadState::Crashed))
+        {
+            let controls = view::error_controls(view::layout(self.size, self.console_open).page);
+            if controls.reload.contains(self.mouse) {
+                return self.command(Command::Reload(id));
+            }
+            if controls.back.contains(self.mouse) {
+                return self.command(Command::Back(id));
+            }
+            if controls.details.contains(self.mouse) {
+                self.details_open = !self.details_open;
+                return true;
+            }
+        }
         match (button, hit) {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
                 // The engine hit-tests the page, runs its scripts, and follows links.
@@ -1453,6 +1472,7 @@ impl Shell {
             writer: None,
             saved_revision: None,
             tip: None,
+            details_open: false,
             icons: IconStore::new(false),
         };
         (shell, log)
