@@ -375,10 +375,10 @@ impl AppController {
     }
 
     /// The profile a tab's workspace uses (`None` is private) and the tab's URL.
-    pub fn tab_site(&self, tab: TabId) -> Option<(Option<ProfileId>, String)> {
+    pub fn tab_site(&self, tab: TabId) -> Option<(Option<ProfileId>, String, String)> {
         let tab = self.tabs.iter().find(|t| t.id() == tab)?;
         let profile = self.workspaces.iter().find(|w| w.id == tab.workspace())?.profile;
-        Some((profile, tab.url().to_string()))
+        Some((profile, tab.url().to_string(), tab.title().to_string()))
     }
 
     pub fn snapshot(&self) -> Snapshot {

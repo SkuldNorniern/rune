@@ -1,6 +1,7 @@
 //! Saving browser state off the UI thread.
 
 pub mod database;
+pub mod history;
 pub mod icons;
 pub mod registry;
 pub mod settings;
@@ -76,5 +77,65 @@ impl SessionWriter {
 impl Drop for SessionWriter {
     fn drop(&mut self) {
         self.finish();
+    }
+}
+
+/// Applies writes to per-profile databases on its own thread. Each write names its
+/// database file; files are opened on first use and kept open until shutdown.
+pub struct DbWriter<T: Send + 'static> {
+    tx: Option<Sender<(PathBuf, T)>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl<T: Send + 'static> DbWriter<T> {
+    pub fn spawn(
+        name: &str,
+        open: fn(&std::path::Path) -> rusqlite::Result<rusqlite::Connection>,
+        apply: fn(&mut rusqlite::Connection, T) -> rusqlite::Result<()>,
+    ) -> Option<Self> {
+        let (tx, rx) = channel::<(PathBuf, T)>();
+        let thread = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || {
+                let mut conns: std::collections::HashMap<PathBuf, rusqlite::Connection> = Default::default();
+                while let Ok((path, value)) = rx.recv() {
+                    if !conns.contains_key(&path) {
+                        if let Some(dir) = path.parent() {
+                            let _ = std::fs::create_dir_all(dir);
+                        }
+                        match open(&path) {
+                            Ok(conn) => {
+                                conns.insert(path.clone(), conn);
+                            }
+                            Err(e) => {
+                                log::warn!(target: "storage", "database unavailable: {e}");
+                                continue;
+                            }
+                        }
+                    }
+                    if let Some(conn) = conns.get_mut(&path)
+                        && let Err(e) = apply(conn, value)
+                    {
+                        log::warn!(target: "storage", "saving to {} failed: {e}", path.display());
+                    }
+                }
+            })
+            .ok()?;
+        Some(Self { tx: Some(tx), thread: Some(thread) })
+    }
+
+    pub fn send(&self, path: PathBuf, value: T) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send((path, value));
+        }
+    }
+}
+
+impl<T: Send + 'static> Drop for DbWriter<T> {
+    fn drop(&mut self) {
+        self.tx = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
     }
 }

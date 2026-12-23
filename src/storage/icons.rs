@@ -2,14 +2,13 @@
 //! loads. Private windows keep them in memory only and never write to disk.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
-use std::thread::JoinHandle;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, params};
 
 use crate::browser::{Favicon, ProfileId, origin};
+use super::DbWriter;
 
 /// Most sites kept on disk per profile; the least recently seen go first.
 pub const MAX_SITES: i64 = 500;
@@ -73,67 +72,11 @@ pub fn save(conn: &mut Connection, site: &str, icon: &Favicon, used: i64) -> rus
     tx.commit()
 }
 
-struct Write {
-    path: PathBuf,
-    site: String,
-    icon: Favicon,
-}
+/// One icon to store: the site, its icon, and when it was seen.
+type IconWrite = (String, Favicon, i64);
 
-/// Writes icons on its own thread, one database per profile, opened on first use.
-struct IconWriter {
-    tx: Option<Sender<Write>>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl IconWriter {
-    fn spawn() -> Option<Self> {
-        let (tx, rx) = channel::<Write>();
-        let thread = std::thread::Builder::new()
-            .name("rune-icons".into())
-            .spawn(move || {
-                let mut open_dbs: HashMap<PathBuf, Connection> = HashMap::new();
-                while let Ok(write) = rx.recv() {
-                    if !open_dbs.contains_key(&write.path) {
-                        if let Some(dir) = write.path.parent() {
-                            let _ = std::fs::create_dir_all(dir);
-                        }
-                        match open(&write.path) {
-                            Ok(conn) => {
-                                open_dbs.insert(write.path.clone(), conn);
-                            }
-                            Err(e) => {
-                                log::warn!(target: "storage", "icon database unavailable: {e}");
-                                continue;
-                            }
-                        }
-                    }
-                    let Some(conn) = open_dbs.get_mut(&write.path) else { continue };
-                    if let Err(e) = save(conn, &write.site, &write.icon, now()) {
-                        log::warn!(target: "storage", "saving a site icon failed: {e}");
-                    }
-                }
-            })
-            .ok()?;
-        Some(Self {
-            tx: Some(tx),
-            thread: Some(thread),
-        })
-    }
-
-    fn save(&self, write: Write) {
-        if let Some(tx) = &self.tx {
-            let _ = tx.send(write);
-        }
-    }
-}
-
-impl Drop for IconWriter {
-    fn drop(&mut self) {
-        self.tx = None;
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
+fn apply_write(conn: &mut Connection, (site, icon, used): IconWrite) -> rusqlite::Result<()> {
+    save(conn, &site, &icon, used)
 }
 
 fn now() -> i64 {
@@ -147,7 +90,7 @@ pub struct IconStore {
     persist: bool,
     sites: HashMap<(Option<ProfileId>, String), Favicon>,
     loaded: HashSet<ProfileId>,
-    writer: Option<IconWriter>,
+    writer: Option<DbWriter<IconWrite>>,
 }
 
 impl IconStore {
@@ -156,7 +99,7 @@ impl IconStore {
             persist,
             sites: HashMap::new(),
             loaded: HashSet::new(),
-            writer: if persist { IconWriter::spawn() } else { None },
+            writer: if persist { DbWriter::spawn("rune-icons", open, apply_write) } else { None },
         }
     }
 
@@ -183,11 +126,7 @@ impl IconStore {
     pub fn put(&mut self, profile: Option<ProfileId>, url: &str, icon: Favicon) {
         let site = origin(url).to_string();
         if let (Some(writer), Some(profile)) = (&self.writer, profile) {
-            writer.save(Write {
-                path: crate::paths::icons_db(profile),
-                site: site.clone(),
-                icon: icon.clone(),
-            });
+            writer.send(crate::paths::icons_db(profile), (site.clone(), icon.clone(), now()));
         }
         self.sites.insert((profile, site), icon);
     }
@@ -196,6 +135,7 @@ impl IconStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn temp_db(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("rune-icons-test-{}-{name}", std::process::id()));

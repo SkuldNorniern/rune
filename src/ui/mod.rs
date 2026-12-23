@@ -10,6 +10,7 @@ mod lang;
 mod menu;
 #[cfg(test)]
 mod shots;
+mod suggest;
 #[cfg(feature = "celeris")]
 mod page;
 mod text_input;
@@ -29,6 +30,8 @@ use crate::browser::{TabId, WorkspaceId};
 use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
+use crate::storage::history::HistoryStore;
+use suggest::{Pick, Row};
 use crate::storage::settings::ThemeChoice;
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
@@ -145,6 +148,12 @@ pub struct Shell {
     tip: Option<(Hit, std::time::Instant)>,
     /// Whether an error page shows its technical detail.
     details_open: bool,
+    /// Remembered pages, for omnibox suggestions and the new tab page.
+    history: HistoryStore,
+    /// The suggestion the keyboard is on, if any.
+    suggest_highlight: Option<usize>,
+    /// Set by Escape: the suggestions stay closed until the text changes.
+    suggest_hidden: bool,
 }
 
 impl Shell {
@@ -193,10 +202,17 @@ impl Shell {
                     self.middle_pressed(tab, x, y, prevented)
                 }
                 EngineEvent::FaviconChanged { tab, ref icon, .. } => {
-                    if let Some((profile, url)) = self.controller.tab_site(tab) {
+                    if let Some((profile, url, _)) = self.controller.tab_site(tab) {
                         self.icons.put(profile, &url, icon.clone());
                     }
                     self.controller.handle_event(event)
+                }
+                EngineEvent::NavigationFinished { tab, .. } => {
+                    let changed = self.controller.handle_event(event);
+                    if let Some((profile, url, title)) = self.controller.tab_site(tab) {
+                        self.history.record(profile, &url, &title);
+                    }
+                    changed
                 }
                 event => self.controller.handle_event(event),
             };
@@ -809,7 +825,6 @@ impl Shell {
                     Some(MenuAction::Copy(text)) => {
                         let _ = aurea::window::clipboard::set_text(&text);
                     }
-                    Some(MenuAction::Separator) => {}
                     Some(MenuAction::SetTheme(choice)) => {
                         self.registry.borrow_mut().change_settings(|s| s.theme = choice);
                     }
@@ -1093,6 +1108,14 @@ impl Shell {
         {
             return self.command(Command::OpenBackgroundTab { url }) || was_editing;
         }
+        // A click on a suggestion row chooses it.
+        if button == MouseButton::Left && self.editing {
+            let rows = self.suggestion_rows();
+            if let Some(i) = view::suggestion_at(view::layout(self.size, self.console_open).omnibox, rows.len(), self.mouse) {
+                let row = rows[i].clone();
+                return self.accept_suggestion(row);
+            }
+        }
         // An error page's own controls.
         if button == MouseButton::Left
             && let Some(id) = tab
@@ -1358,16 +1381,87 @@ impl Shell {
         self.command(Command::PageScroll { dy })
     }
 
+    /// The suggestions for what is typed in the omnibox; none unless it is being edited.
+    fn suggestion_rows(&mut self) -> Vec<Row> {
+        if !self.editing || self.suggest_hidden || self.rename.is_some() {
+            return Vec::new();
+        }
+        let snapshot = self.controller.snapshot();
+        let query = self.omnibox.text.trim().to_string();
+        let tabs: Vec<(TabId, String, String)> = snapshot
+            .tabs
+            .iter()
+            .map(|t| (t.id, t.title.clone(), t.url.clone()))
+            .collect();
+        let visits = self.history.matching(snapshot.profile, &query, 16);
+        suggest::rows(&query, &tabs, &visits)
+    }
+
+    /// Does what a suggestion row says. Returns whether to redraw.
+    fn accept_suggestion(&mut self, row: Row) -> bool {
+        self.suggest_highlight = None;
+        match row.pick {
+            Pick::Tab(id) => {
+                self.editing = false;
+                self.omnibox = TextInput::default();
+                self.command(Command::SelectTab(id))
+            }
+            Pick::Visit(url) => {
+                self.omnibox = TextInput::start(&url);
+                self.submit_omnibox()
+            }
+            Pick::Search => self.submit_omnibox(),
+        }
+    }
+
     /// Typing in the omnibox. `None` lets the event fall through.
     fn omnibox_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        // The suggestions take Up, Down, Enter (on a row) and Escape while they are open.
+        if let WindowEvent::KeyInput { key, pressed: true, .. } = event
+            && self.omnibox.edit.preedit().is_empty()
+        {
+            let rows = self.suggestion_rows();
+            if !rows.is_empty() {
+                match key {
+                    KeyCode::Down => {
+                        self.suggest_highlight = Some(self.suggest_highlight.map_or(0, |i| (i + 1).min(rows.len() - 1)));
+                        return Some(true);
+                    }
+                    KeyCode::Up => {
+                        self.suggest_highlight = match self.suggest_highlight {
+                            Some(i) if i > 0 => Some(i - 1),
+                            Some(_) => None,
+                            None => Some(rows.len() - 1),
+                        };
+                        return Some(true);
+                    }
+                    KeyCode::Enter if self.suggest_highlight.is_some() => {
+                        let row = rows[self.suggest_highlight.unwrap_or(0).min(rows.len() - 1)].clone();
+                        return Some(self.accept_suggestion(row));
+                    }
+                    KeyCode::Escape => {
+                        if self.suggest_highlight.take().is_none() {
+                            self.suggest_hidden = true;
+                        }
+                        return Some(true);
+                    }
+                    _ => {}
+                }
+            }
+        }
         match self.omnibox.event(event)? {
             Edit::Submit => Some(self.submit_omnibox() || true),
             Edit::Cancel => {
                 self.editing = false;
                 self.omnibox = TextInput::default();
+                self.suggest_highlight = None;
                 Some(true)
             }
-            Edit::Changed => Some(true),
+            Edit::Changed => {
+                self.suggest_hidden = false;
+                self.suggest_highlight = None;
+                Some(true)
+            }
             Edit::Quiet => Some(false),
         }
     }
@@ -1473,6 +1567,9 @@ impl Shell {
             saved_revision: None,
             tip: None,
             details_open: false,
+            history: HistoryStore::new(false),
+            suggest_highlight: None,
+            suggest_hidden: false,
             icons: IconStore::new(false),
         };
         (shell, log)

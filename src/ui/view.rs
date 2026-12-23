@@ -7,6 +7,7 @@ use super::draw::{self, Area, CARD_GAP, FOCUS_RING, POPUP_RADIUS, RADIUS, Theme}
 use super::icons::{self, Icon};
 use super::lang::Text;
 use super::text_input::TextInput;
+use super::suggest::{self, Pick, Row};
 use super::{RenameTarget, Shell};
 use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
 use crate::browser::downloads::{Download, DownloadState};
@@ -349,6 +350,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui, &theme)?;
     }
+    suggestions(ctx, &l, &snapshot, shell, &ui, &theme)?;
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
     if shell.menu.is_some() {
         let t = shell.anim.to(Anim::Menu, 1.0, MENU_RATE);
@@ -438,6 +440,128 @@ fn tooltip(
         draw::text(ctx, shortcut, key_x, y + (height - ui.size) / 2.0, ui, theme.faint)?;
     }
     Ok(())
+}
+
+/// Height of one suggestion row.
+pub const SUGGEST_ROW: f32 = 32.0;
+
+/// The suggestion popup under the omnibox, for `rows` rows.
+pub fn suggestion_area(omnibox: Area, rows: usize) -> Area {
+    Area::new(omnibox.x, omnibox.bottom() + 6.0, omnibox.w, rows as f32 * SUGGEST_ROW + 8.0)
+}
+
+/// The row under `point`, if the popup of `rows` rows is there.
+pub fn suggestion_at(omnibox: Area, rows: usize, point: (f32, f32)) -> Option<usize> {
+    let area = suggestion_area(omnibox, rows);
+    if rows == 0 || !area.contains(point) {
+        return None;
+    }
+    let index = ((point.1 - area.y - 4.0) / SUGGEST_ROW).floor();
+    (index >= 0.0 && (index as usize) < rows).then_some(index as usize)
+}
+
+/// The open suggestions: a popup under the omnibox, one row each, the matched
+/// part of each title in bold and the host dim at the end.
+fn suggestions(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let rows = shell.suggestion_rows();
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let area = suggestion_area(l.omnibox, rows.len());
+    draw::shadow(ctx, area, POPUP_RADIUS, theme.shadow)?;
+    draw::round(ctx, area, POPUP_RADIUS, theme.raised)?;
+    draw::round_outline(ctx, area, POPUP_RADIUS, 1.0, theme.border)?;
+    let query = shell.omnibox.text.trim().to_string();
+    let bold = Font::new(shell.lang.font_family(), 13.0).weight(FontWeight::Bold);
+    for (i, row) in rows.iter().enumerate() {
+        let r = Area::new(area.x + 4.0, area.y + 4.0 + i as f32 * SUGGEST_ROW, area.w - 8.0, SUGGEST_ROW);
+        if shell.suggest_highlight == Some(i) || r.contains(shell.mouse) {
+            draw::round(ctx, r, RADIUS, theme.hover)?;
+        }
+        let icon = Area::new(r.x + 8.0, r.y + (r.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        suggestion_icon(ctx, icon, row, snapshot, shell, theme)?;
+        let detail = match row.pick {
+            Pick::Tab(_) => shell.lang.text(Text::SuggestTab).to_string(),
+            Pick::Search => shell.lang.text(Text::SuggestSearch).to_string(),
+            Pick::Visit(_) => row.detail.clone(),
+        };
+        let detail_w = if detail.is_empty() { 0.0 } else { ctx.measure_text(&detail, ui)?.width + 16.0 };
+        let text = Area::new(r.x + 32.0, r.y, r.w - 32.0 - 10.0 - detail_w, r.h);
+        emphasised(ctx, &row.title, &query, text, ui, &bold, theme)?;
+        if !detail.is_empty() {
+            let w = ctx.measure_text(&detail, ui)?.width;
+            let y = r.y + (r.h - ui.size) / 2.0;
+            draw::text(ctx, &detail, r.right() - 10.0 - w, y, ui, theme.faint)?;
+        }
+    }
+    Ok(())
+}
+
+/// A suggestion's icon: the open tab's site icon, a remembered page's icon or
+/// letter, or a magnifier for the search row.
+fn suggestion_icon(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    row: &Row,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    theme: &Theme,
+) -> AureaResult<()> {
+    match &row.pick {
+        Pick::Tab(id) => match snapshot.tabs.iter().find(|t| t.id == *id) {
+            Some(tab) => site_icon(ctx, a, tab, snapshot.profile, shell, theme),
+            None => Ok(()),
+        },
+        Pick::Visit(url) => {
+            if let Some(icon) = shell.icons.get(snapshot.profile, url).cloned() {
+                let image = aurea::render::Image::new(icon.width, icon.height, icon.rgba.to_vec());
+                return ctx.draw_image_rect(&image, a.rect());
+            }
+            match host_of(url) {
+                Some(host) => {
+                    let font = Font::new(shell.lang.font_family(), 10.0).weight(FontWeight::Bold);
+                    letter_tile(ctx, a, host, &font, theme)
+                }
+                None => icons::draw(ctx, a, Icon::Globe, theme.dim),
+            }
+        }
+        Pick::Search => icons::draw(ctx, a, Icon::Search, theme.dim),
+    }
+}
+
+/// `text` with the first match of `query` in bold. Falls back to plain text
+/// when the emphasised text does not fit `area`.
+fn emphasised(
+    ctx: &mut dyn DrawingContext,
+    text: &str,
+    query: &str,
+    area: Area,
+    ui: &Font,
+    bold: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let span = suggest::matched_span(text, query);
+    let (Some((start, end)), true) = (span, area.w > 0.0) else {
+        return draw::label(ctx, text, area, ui, theme.text);
+    };
+    let (pre, mid, post) = (&text[..start], &text[start..end], &text[end..]);
+    let w_pre = ctx.measure_text(pre, ui)?.width;
+    let w_mid = ctx.measure_text(mid, bold)?.width;
+    let w_post = ctx.measure_text(post, ui)?.width;
+    if w_pre + w_mid + w_post > area.w {
+        return draw::label(ctx, text, area, ui, theme.text);
+    }
+    let y = area.y + (area.h - ui.size) / 2.0;
+    draw::text(ctx, pre, area.x, y, ui, theme.text)?;
+    draw::text(ctx, mid, area.x + w_pre, y, bold, theme.text)?;
+    draw::text(ctx, post, area.x + w_pre + w_mid, y, ui, theme.text)
 }
 
 fn sidebar(

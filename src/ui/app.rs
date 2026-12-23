@@ -19,6 +19,7 @@ use crate::browser::{DEFAULT_PROFILE, LoadState, ProfileId};
 use crate::engine::event_queue;
 use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
+use crate::storage::history::HistoryStore;
 use crate::storage::registry::Registry;
 
 const WIDTH: u32 = 1280;
@@ -222,6 +223,9 @@ impl App {
             saved_revision: None,
             tip: None,
             details_open: false,
+            history: HistoryStore::new(kind == WindowKind::Normal),
+            suggest_highlight: None,
+            suggest_hidden: false,
             icons: IconStore::new(kind == WindowKind::Normal),
         }));
 

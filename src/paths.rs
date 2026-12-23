@@ -43,6 +43,11 @@ pub fn metadata_db(profile: ProfileId) -> PathBuf {
     profile_dir(profile).join("metadata.sqlite")
 }
 
+/// Visited pages for one profile.
+pub fn history_db(profile: ProfileId) -> PathBuf {
+    profile_dir(profile).join("history.sqlite")
+}
+
 /// Site icons for one profile, one row per site.
 pub fn icons_db(profile: ProfileId) -> PathBuf {
     profile_dir(profile).join("icons.sqlite")
