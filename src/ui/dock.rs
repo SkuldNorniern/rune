@@ -220,6 +220,8 @@ pub struct State {
     pub scroll: f32,
     /// The window buttons' width; zero where the system draws none.
     pub captions: f32,
+    /// Whether the dock is hidden while the page scrolls down.
+    pub hidden: bool,
 }
 
 thread_local! {
@@ -235,6 +237,18 @@ pub fn state() -> Option<State> {
     STATE.with(Cell::get)
 }
 
+/// Whether `point` is at the edge where the dock sits, close enough to bring it back.
+pub fn near_edge(size: (f32, f32), settings: &Settings, point: (f32, f32)) -> bool {
+    const REVEAL: f32 = 6.0;
+    let (x, y) = point;
+    match settings.bar_edge {
+        Edge::Left => x < REVEAL,
+        Edge::Right => x > size.0 - REVEAL,
+        Edge::Top => y < REVEAL,
+        Edge::Bottom => y > size.1 - REVEAL,
+    }
+}
+
 /// Whether the dock is the layout on screen.
 pub fn active() -> bool {
     state().is_some()
@@ -243,7 +257,12 @@ pub fn active() -> bool {
 /// The dock's rectangles and controls for a window of `size`, when the dock is shown.
 pub fn controls(size: (f32, f32)) -> Option<(Frame, Vec<(Control, Area)>)> {
     let st = state()?;
-    let frame = frame(size, &st.settings, st.sites, st.captions);
+    let mut frame = frame(size, &st.settings, st.sites, st.captions);
+    if st.hidden {
+        let zero = Area::new(0.0, 0.0, 0.0, 0.0);
+        frame = Frame { sites: zero, bar: zero, page: Area::new(0.0, 0.0, size.0, size.1), ..frame };
+        return Some((frame, Vec::new()));
+    }
     let bar_vertical = is_vertical(st.settings.bar_edge);
     let mut out = if frame.fused {
         bar_controls(frame.bar, bar_vertical, Some(st.sites), st.downloads)
@@ -714,6 +733,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_hidden_dock_leaves_the_page_the_whole_window() {
+        let s = settings(Edge::Bottom, Edge::Bottom, BarStyle::Fixed, Place::Middle);
+        let st = State { settings: s, sites: 3, downloads: false, scroll: 0.0, captions: 0.0, hidden: true };
+        set_state(Some(st));
+        let (frame, controls) = controls((800.0, 600.0)).expect("the dock is on");
+        set_state(None);
+        assert!(controls.is_empty());
+        assert_eq!(frame.page, Area::new(0.0, 0.0, 800.0, 600.0));
+        assert!(near_edge((800.0, 600.0), &s, (400.0, 597.0)));
+        assert!(!near_edge((800.0, 600.0), &s, (400.0, 300.0)));
     }
 
     #[test]

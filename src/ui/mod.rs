@@ -155,6 +155,8 @@ pub struct Shell {
     site_scroll: f32,
     /// How far the settings card's body is scrolled, in pixels.
     settings_scroll: f32,
+    /// Whether the dock is hidden after the page scrolls down.
+    dock_hidden: bool,
     /// The site whose pages are open in the dock, by host.
     open_site: Option<String>,
     /// The selected tab the list was last scrolled to show.
@@ -699,6 +701,7 @@ impl Shell {
     }
 
     fn focus_omnibox(&mut self) {
+        self.dock_hidden = false;
         let snapshot = self.controller.snapshot();
         let url = snapshot
             .selected_tab()
@@ -823,6 +826,10 @@ impl Shell {
             WindowEvent::MouseMove { x, y, .. } => {
                 let before = self.hits.at(self.mouse);
                 self.mouse = (*x as f32, *y as f32);
+                if self.dock_hidden && dock::near_edge(self.size, &self.registry.borrow().settings(), self.mouse) {
+                    self.dock_hidden = false;
+                    return true;
+                }
                 if let Some(origin) = self.window_press {
                     let (dx, dy) = (self.mouse.0 - origin.0, self.mouse.1 - origin.1);
                     if (dx * dx + dy * dy).sqrt() >= DRAG_START {
@@ -965,6 +972,11 @@ impl Shell {
                 self.scroll_tabs(-scroll.delta_y as f32)
             }
             WindowEvent::Scroll(scroll) => {
+                // Scrolling the page down hides a dock that asks for it; scrolling up brings it back.
+                if self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.registry.borrow().settings().hide_on_scroll {
+                    let hide = scroll.delta_y < 0.0;
+                    self.dock_hidden = hide;
+                }
                 // The engine dispatches the wheel and scrolls unless the page prevents it.
                 if self.page.contains(self.mouse)
                     && let Some((x, y)) = self.page_point()
@@ -2077,6 +2089,7 @@ impl Shell {
 
     /// Moves keyboard focus to the next (or previous) control, and keeps a tab row in view.
     fn move_focus(&mut self, forward: bool) -> bool {
+        self.dock_hidden = false;
         let order = self.focus_order();
         if order.is_empty() {
             return false;
@@ -2141,12 +2154,16 @@ impl Shell {
         }
         let max = (sites.saturating_sub(1) as f32 * dock::CELL).max(0.0);
         self.site_scroll = self.site_scroll.clamp(0.0, max);
+        if !settings.hide_on_scroll {
+            self.dock_hidden = false;
+        }
         dock::set_state(Some(dock::State {
             settings,
             sites,
             downloads: !self.downloads.items().is_empty(),
             scroll: self.site_scroll,
             captions: view::CAPTIONS,
+            hidden: self.dock_hidden && settings.hide_on_scroll,
         }));
     }
 
@@ -2399,6 +2416,7 @@ impl Shell {
             site_scroll: 0.0,
             open_site: None,
             settings_scroll: 0.0,
+            dock_hidden: false,
             revealed: None,
             viewport_sent: None,
             writer: None,

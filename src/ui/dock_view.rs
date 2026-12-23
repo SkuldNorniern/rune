@@ -66,6 +66,9 @@ pub fn draw(
     theme: &Theme,
 ) -> AureaResult<()> {
     let Some(st) = dock::state() else { return Ok(()) };
+    if st.hidden {
+        return Ok(());
+    }
     let Some((frame, controls)) = dock::controls(size) else { return Ok(()) };
     let floating = st.settings.bar_style == crate::storage::settings::BarStyle::Floating;
     let bar_vertical = dock::is_vertical(st.settings.bar_edge);

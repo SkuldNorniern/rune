@@ -237,6 +237,7 @@ impl App {
             site_scroll: 0.0,
             open_site: None,
             settings_scroll: 0.0,
+            dock_hidden: false,
             revealed: None,
             viewport_sent: None,
             writer,
