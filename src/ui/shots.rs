@@ -144,6 +144,47 @@ fn write_png(dir: &std::path::Path, name: &str, size: (u32, u32), rgba: Vec<u8>)
     std::fs::write(dir.join(name), png).expect("the picture is written");
 }
 
+/// The window drawn by the GPU, against the CPU's picture: what differs, and how long each took.
+#[test]
+#[ignore = "Needs a GPU"]
+fn the_gpu_draws_the_window_as_the_cpu_does() {
+    use aurea::render::{BlendSpace, Surface, ZenGpuContext, ZenGpuRenderer};
+    use std::time::Instant;
+    let context = std::sync::Arc::new(ZenGpuContext::new().expect("a GPU opens"));
+    eprintln!("gpu: {}", context.info().name);
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let bytes = |words: &[u32]| words.iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect::<Vec<u8>>();
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        let mut cpu = CpuRasterizer::with_size(WINDOW);
+        cpu.set_blend_space(BlendSpace::Srgb);
+        cpu.init(Surface::Cpu, SurfaceInfo::with_size(WINDOW, 1.0)).expect("the CPU starts");
+        let mut gpu = ZenGpuRenderer::offscreen(std::sync::Arc::clone(&context), WINDOW, 1.0).expect("the GPU starts");
+        gpu.set_blend_space(BlendSpace::Srgb);
+        // The first frame fills the glyph and picture caches.
+        for turn in 0..3 {
+            let (mut shell, _log) = sample(Lang::En, appearance);
+            let began = Instant::now();
+            view::draw(cpu.begin_frame().expect("a frame").as_mut(), &mut shell).expect("the window draws");
+            cpu.end_frame().expect("the frame ends");
+            let on_cpu = began.elapsed();
+            let (mut shell, _log) = sample(Lang::En, appearance);
+            let began = Instant::now();
+            view::draw(gpu.begin_frame().expect("a frame").as_mut(), &mut shell).expect("the window draws");
+            gpu.end_frame().expect("the frame ends");
+            eprintln!("{theme} {turn}: cpu {on_cpu:?}, gpu {:?}, not on the gpu {:?}", began.elapsed(), gpu.last_frame_missing());
+        }
+        let want = cpu.frame_output().expect("the CPU's picture").words().to_vec();
+        let got = gpu.frame_output().expect("the GPU's picture").words().to_vec();
+        let apart = |g: u32, w: u32| [0, 8, 16].into_iter().map(|k| ((g >> k) & 255).abs_diff((w >> k) & 255)).max().unwrap_or(0);
+        let far = got.iter().zip(&want).filter(|(g, w)| apart(**g, **w) > 24).count();
+        eprintln!("{theme}: {far} of {} pixels differ by more than 24", want.len());
+        write_png(&dir, &format!("gpu-{theme}.png"), WINDOW, bytes(&got));
+        write_png(&dir, &format!("cpu-{theme}.png"), WINDOW, bytes(&want));
+        assert!(far < want.len() / 500, "the pictures match");
+    }
+}
+
 #[test]
 #[ignore = "Writes PNG pictures of the window; run with --ignored"]
 fn window_pictures() {
