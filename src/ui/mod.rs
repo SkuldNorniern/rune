@@ -156,6 +156,8 @@ pub struct Shell {
     tab_scroll: f32,
     /// How far the dock's site cells are scrolled, in pixels.
     site_scroll: f32,
+    /// How far the open site's page cards are scrolled.
+    page_scroll: f32,
     /// How far the settings card's body is scrolled, in pixels.
     settings_scroll: f32,
     /// Whether the dock is hidden after the page scrolls down.
@@ -998,6 +1000,13 @@ impl Shell {
                 let before = self.site_scroll;
                 self.site_scroll = (self.site_scroll - scroll.delta_y as f32).clamp(0.0, max);
                 self.site_scroll != before
+            }
+            WindowEvent::Scroll(scroll) if self.page_panel().is_some_and(|(panel, _)| panel.contains(self.mouse)) => {
+                // The wheel over the open site's panel scrolls its pages when they do not fit.
+                let max = self.page_panel().map_or(0.0, |(_, max)| max);
+                let before = self.page_scroll;
+                self.page_scroll = (self.page_scroll - scroll.delta_y as f32).clamp(0.0, max);
+                self.page_scroll != before
             }
             WindowEvent::Scroll(scroll) if scroll.modifiers.command() => {
                 // Ctrl with the wheel zooms the page and never reaches it.
@@ -2213,6 +2222,7 @@ impl Shell {
             scroll: self.site_scroll,
             captions: view::CAPTIONS,
             hidden: self.dock_hidden && settings.hide_on_scroll,
+            page_scroll: self.page_scroll,
         }));
     }
 
@@ -2224,6 +2234,7 @@ impl Shell {
         let tab = snapshot.selected.filter(|id| group.tabs.contains(id)).or_else(|| group.tabs.first().copied());
         let open = group.tabs.len() > 1 && self.open_site.as_deref() != Some(group.host.as_str());
         self.open_site = open.then(|| group.host.clone());
+        self.page_scroll = 0.0;
         if let Some(tab) = tab {
             self.command(Command::SelectTab(tab));
         }
@@ -2239,15 +2250,29 @@ impl Shell {
         Some((region, vertical, st.sites))
     }
 
-    /// Moves the open site's selection to its next or previous page.
+    /// The open site's panel and how far its pages can scroll.
+    fn page_panel(&self) -> Option<(Area, f32)> {
+        let snapshot = self.controller.snapshot();
+        let open = dock_view::pages(self.size, &snapshot, self.open_site.as_deref())?;
+        Some((open.panel, open.max))
+    }
+
+    /// Moves the open site's selection to its next or previous page, scrolling the panel to
+    /// keep the new page's card in view.
     fn step_site_page(&mut self, forward: bool) -> bool {
         let snapshot = self.controller.snapshot();
         let groups = dock_view::groups(&snapshot);
-        let Some(group) = self.open_site.as_deref().and_then(|host| groups.iter().find(|g| g.host == host)) else { return false };
+        let Some(index) = self.open_site.as_deref().and_then(|host| groups.iter().position(|g| g.host == host)) else { return false };
+        let group = &groups[index];
         let at = snapshot.selected.and_then(|id| group.tabs.iter().position(|t| *t == id)).unwrap_or(0);
         let n = group.tabs.len();
         let next = if forward { (at + 1) % n } else { (at + n - 1) % n };
         let tab = group.tabs[next];
+        if let (Some(st), Some((frame, controls))) = (dock::state(), dock::controls(self.size))
+            && let Some(cell) = controls.iter().find(|(c, _)| *c == dock::Control::Site(index)).map(|(_, a)| *a)
+        {
+            self.page_scroll = dock::reveal_page(self.size, &frame, st.settings.sites_edge, cell, n, next, self.page_scroll);
+        }
         self.command(Command::SelectTab(tab))
     }
 
@@ -2474,6 +2499,7 @@ impl Shell {
             reduced_motion: false,
             tab_scroll: 0.0,
             site_scroll: 0.0,
+            page_scroll: 0.0,
             open_site: None,
             settings_scroll: 0.0,
             dock_hidden: false,

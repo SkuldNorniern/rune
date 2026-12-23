@@ -33,6 +33,8 @@ pub(super) fn groups(snapshot: &Snapshot) -> Vec<SiteGroup> {
 pub(super) struct Pages {
     pub panel: Area,
     pub cards: Vec<(TabId, Area, Area)>,
+    /// How far the pages scroll; zero when they all fit.
+    pub max: f32,
 }
 
 /// The pages of the site `host`, when its panel is open (a site with one page opens none).
@@ -47,9 +49,10 @@ pub(super) fn pages(size: (f32, f32), snapshot: &Snapshot, host: Option<&str>) -
         return None;
     }
     let cell = controls.iter().find(|(c, _)| *c == Control::Site(index)).map(|(_, a)| *a)?;
-    let (panel, rects) = dock::pages_layout(size, &frame, st.settings.sites_edge, cell, group.tabs.len());
+    let (panel, rects) = dock::pages_layout(size, &frame, st.settings.sites_edge, cell, group.tabs.len(), st.page_scroll);
     let cards = group.tabs.iter().zip(rects).map(|(id, (card, close))| (*id, card.clipped(panel), close.clipped(panel))).collect();
-    Some(Pages { panel, cards })
+    let max = dock::max_page_scroll(size, st.settings.sites_edge, group.tabs.len());
+    Some(Pages { panel, cards, max })
 }
 
 /// A page card's picture: the page's last frame painted small, kept with the frame it came from.

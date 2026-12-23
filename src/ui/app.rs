@@ -240,6 +240,7 @@ impl App {
             open_site: None,
             settings_scroll: 0.0,
             dock_hidden: false,
+            page_scroll: 0.0,
             revealed: None,
             viewport_sent: None,
             writer,

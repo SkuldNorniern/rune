@@ -225,6 +225,8 @@ pub struct State {
     pub captions: f32,
     /// Whether the dock is hidden while the page scrolls down.
     pub hidden: bool,
+    /// How far the open site's page cards are scrolled, in pixels.
+    pub page_scroll: f32,
 }
 
 thread_local! {
@@ -306,38 +308,87 @@ const LIST_W: f32 = 240.0;
 /// A page's close button.
 pub const CLOSE: f32 = 22.0;
 
+/// The width of one page card in a horizontal panel of `count` pages in a window `window_w` wide.
+fn page_card_w(window_w: f32, count: f32) -> f32 {
+    let avail = window_w - 2.0 * PANEL_GAP - 2.0 * PANEL_PAD;
+    ((avail - (count - 1.0) * CARD_GAP) / count).clamp(CARD_MIN_W, CARD_MAX_W)
+}
+
+/// The length of a page panel's content along its axis, and the most it can take in the
+/// window. Content past the window's room scrolls.
+fn page_extent(window: (f32, f32), sites_edge: Edge, count: f32) -> (f32, f32) {
+    if is_vertical(sites_edge) {
+        (count * LIST_ROW + 2.0 * PANEL_PAD, window.1 - 2.0 * PANEL_GAP)
+    } else {
+        let card_w = page_card_w(window.0, count);
+        (count * card_w + (count - 1.0) * CARD_GAP + 2.0 * PANEL_PAD, window.0 - 2.0 * PANEL_GAP)
+    }
+}
+
+/// How far the pages of a panel scroll: nothing while they fit.
+pub fn max_page_scroll(window: (f32, f32), sites_edge: Edge, count: usize) -> f32 {
+    let (content, cap) = page_extent(window, sites_edge, count.max(1) as f32);
+    (content - cap).max(0.0)
+}
+
 /// The panel of a site's pages and, per page, its card and close button. The panel sits
 /// beside the sites strip, away from the window edge the strip is on; `cell` is the site's.
-pub fn pages_layout(window: (f32, f32), frame: &Frame, sites_edge: Edge, cell: Area, count: usize) -> (Area, Vec<(Area, Area)>) {
+/// Pages that do not fit in the window are scrolled by `scroll` (clamped), and the panel
+/// takes only the room it can get.
+pub fn pages_layout(window: (f32, f32), frame: &Frame, sites_edge: Edge, cell: Area, count: usize, scroll: f32) -> (Area, Vec<(Area, Area)>) {
     let n = count.max(1) as f32;
+    let (content, cap) = page_extent(window, sites_edge, n);
+    let len = content.min(cap).max(0.0);
+    let scroll = scroll.clamp(0.0, (content - len).max(0.0));
     if is_vertical(sites_edge) {
-        let h = n * LIST_ROW + 2.0 * PANEL_PAD;
         let x = if sites_edge == Edge::Left { frame.sites.right() + PANEL_GAP } else { frame.sites.x - PANEL_GAP - LIST_W };
-        let y = (cell.y + cell.h / 2.0 - h / 2.0).clamp(PANEL_GAP, (window.1 - PANEL_GAP - h).max(PANEL_GAP));
-        let panel = Area::new(x.max(0.0), y, LIST_W, h);
+        let y = (cell.y + cell.h / 2.0 - len / 2.0).clamp(PANEL_GAP, (window.1 - PANEL_GAP - len).max(PANEL_GAP));
+        let panel = Area::new(x.max(0.0), y, LIST_W, len);
         let cards = (0..count)
             .map(|i| {
-                let row = Area::new(panel.x + PANEL_PAD, panel.y + PANEL_PAD + i as f32 * LIST_ROW, LIST_W - 2.0 * PANEL_PAD, LIST_ROW);
+                let top = panel.y + PANEL_PAD + i as f32 * LIST_ROW - scroll;
+                let row = Area::new(panel.x + PANEL_PAD, top, LIST_W - 2.0 * PANEL_PAD, LIST_ROW);
                 (row, Area::new(row.right() - CLOSE - 4.0, row.y + (LIST_ROW - CLOSE) / 2.0, CLOSE, CLOSE))
             })
             .collect();
         (panel, cards)
     } else {
-        let avail = window.0 - 2.0 * PANEL_GAP - 2.0 * PANEL_PAD;
-        let card_w = ((avail - (n - 1.0) * CARD_GAP) / n).clamp(CARD_MIN_W, CARD_MAX_W);
-        let w = (n * card_w + (n - 1.0) * CARD_GAP + 2.0 * PANEL_PAD).min(window.0 - 2.0 * PANEL_GAP).max(0.0);
+        let card_w = page_card_w(window.0, n);
+        let y = if sites_edge == Edge::Top { frame.sites.bottom() + PANEL_GAP } else { frame.sites.y - PANEL_GAP - (PAGE_CARD_H + 2.0 * PANEL_PAD) };
         let h = PAGE_CARD_H + 2.0 * PANEL_PAD;
-        let y = if sites_edge == Edge::Top { frame.sites.bottom() + PANEL_GAP } else { frame.sites.y - PANEL_GAP - h };
-        let x = (cell.x + cell.w / 2.0 - w / 2.0).clamp(PANEL_GAP, (window.0 - PANEL_GAP - w).max(PANEL_GAP));
-        let panel = Area::new(x, y, w, h);
+        let x = (cell.x + cell.w / 2.0 - len / 2.0).clamp(PANEL_GAP, (window.0 - PANEL_GAP - len).max(PANEL_GAP));
+        let panel = Area::new(x, y, len, h);
         let cards = (0..count)
             .map(|i| {
-                let card = Area::new(panel.x + PANEL_PAD + i as f32 * (card_w + CARD_GAP), panel.y + PANEL_PAD, card_w, PAGE_CARD_H);
+                let left = panel.x + PANEL_PAD + i as f32 * (card_w + CARD_GAP) - scroll;
+                let card = Area::new(left, panel.y + PANEL_PAD, card_w, PAGE_CARD_H);
                 (card, Area::new(card.right() - CLOSE - 4.0, card.y + 4.0, CLOSE, CLOSE))
             })
             .collect();
         (panel, cards)
     }
+}
+
+/// The scroll that brings page `index` of a panel into view, nearest to `scroll`.
+pub fn reveal_page(window: (f32, f32), frame: &Frame, sites_edge: Edge, cell: Area, count: usize, index: usize, scroll: f32) -> f32 {
+    let (panel, _) = pages_layout(window, frame, sites_edge, cell, count, 0.0);
+    let vertical = is_vertical(sites_edge);
+    let (card, step) = if vertical {
+        (LIST_ROW, LIST_ROW)
+    } else {
+        let w = page_card_w(window.0, count.max(1) as f32);
+        (w, w + CARD_GAP)
+    };
+    let len = if vertical { panel.h } else { panel.w };
+    let start = PANEL_PAD + index as f32 * step;
+    let end = start + card;
+    let mut scroll = scroll;
+    if start - PANEL_PAD < scroll {
+        scroll = start - PANEL_PAD;
+    } else if end + PANEL_PAD > scroll + len {
+        scroll = end + PANEL_PAD - len;
+    }
+    scroll.clamp(0.0, max_page_scroll(window, sites_edge, count))
 }
 
 /// Black or white, whichever reads better on `bg` at 4.5:1 or more (white when neither does).
@@ -757,6 +808,38 @@ mod tests {
     }
 
     #[test]
+    fn pages_that_do_not_fit_scroll_inside_a_fixed_panel() {
+        for &edge in &EDGES {
+            let s = settings(edge, edge, BarStyle::Fixed, Place::Middle);
+            let vertical = is_vertical(edge);
+            for width in [480.0, 800.0, 1280.0] {
+                let size = (width, if vertical { 300.0 } else { 600.0 });
+                let f = frame(size, &s, 3, 0.0);
+                let cell = Area::new(f.sites.x + 8.0, f.sites.y + 4.0, CELL, CELL);
+                let count = 24;
+                let max = max_page_scroll(size, edge, count);
+                assert!(max > 0.0, "{count} pages should overflow {size:?} for {edge:?}");
+                let (panel0, cards0) = pages_layout(size, &f, edge, cell, count, 0.0);
+                let (panel, cards) = pages_layout(size, &f, edge, cell, count, max);
+                assert!(inside(panel, size), "panel {panel:?} leaves {size:?} for {edge:?}");
+                assert!(panel0.x == panel.x && panel0.y == panel.y && panel0.w == panel.w && panel0.h == panel.h, "the panel moved while scrolling");
+                // Cards keep their size: scrolling never narrows them.
+                assert_eq!(cards0[0].0.w, cards[0].0.w);
+                assert_eq!(cards0[0].0.h, cards[0].0.h);
+                // Scrolled to the end, the last card sits at the far inner edge; the first is clipped away.
+                let (last, _) = cards[count - 1];
+                let (end, inner) = if vertical { (last.bottom(), panel.bottom()) } else { (last.right(), panel.right()) };
+                assert!((end - (inner - PANEL_PAD)).abs() < 0.01, "last card ends at {end}, panel inner edge {inner} for {edge:?} at {size:?}");
+                // Reveal brings any page into view.
+                assert_eq!(reveal_page(size, &f, edge, cell, count, 0, max), 0.0);
+                assert!((reveal_page(size, &f, edge, cell, count, count - 1, 0.0) - max).abs() < 0.01);
+                // A short list needs no scroll at all.
+                assert_eq!(max_page_scroll(size, edge, 2), 0.0);
+            }
+        }
+    }
+
+    #[test]
     fn page_panels_stay_clear_of_the_strip_and_inside_the_window() {
         for &edge in &EDGES {
             for style in [BarStyle::Fixed, BarStyle::Floating] {
@@ -766,7 +849,7 @@ mod tests {
                     let f = frame(size, &s, 3, 0.0);
                     let cell = Area::new(f.sites.x + 8.0, f.sites.y + 4.0, CELL, CELL);
                     for count in 2..=4 {
-                        let (panel, cards) = pages_layout(size, &f, edge, cell, count);
+                        let (panel, cards) = pages_layout(size, &f, edge, cell, count, 0.0);
                         assert!(inside(panel, size), "panel {panel:?} leaves {size:?} for {edge:?}");
                         assert!(!overlaps(panel, f.sites), "panel covers the strip at {size:?} for {edge:?}");
                         assert_eq!(cards.len(), count);
@@ -784,7 +867,7 @@ mod tests {
     #[test]
     fn a_hidden_dock_leaves_the_page_the_whole_window() {
         let s = settings(Edge::Bottom, Edge::Bottom, BarStyle::Fixed, Place::Middle);
-        let st = State { settings: s, sites: 3, downloads: false, scroll: 0.0, captions: 0.0, hidden: true };
+        let st = State { settings: s, sites: 3, downloads: false, scroll: 0.0, captions: 0.0, hidden: true, page_scroll: 0.0 };
         set_state(Some(st));
         let (frame, controls) = controls((800.0, 600.0)).expect("the dock is on");
         set_state(None);
