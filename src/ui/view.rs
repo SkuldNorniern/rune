@@ -23,8 +23,6 @@ pub const COLLAPSED: f32 = 56.0;
 pub enum Anim {
     Hover(Hit),
     Menu,
-    /// The selection marker, sliding to the selected tab.
-    Marker,
     /// The suggestion popup, fading in.
     Popup,
     /// A tab just added: its title fades in.
@@ -813,6 +811,25 @@ fn sidebar(
         let y = ROWS_TOP + index as f32 * ROW - shell.tab_scroll - 2.0;
         draw::round(ctx, Area::new(12.0, y, sb - 24.0, 2.0), 1.0, theme.accent)?;
     }
+    // The dragged tab lifts off the list and follows the pointer.
+    if let Some(press) = shell.tab_press.filter(|p| p.active)
+        && let Some(index) = snapshot.tabs.iter().position(|t| t.id == press.tab)
+    {
+        let tab = &snapshot.tabs[index];
+        let base = row(index, shell.tab_scroll, sb);
+        let lifted = Area::new(base.x, base.y + (shell.mouse.1 - press.origin.1), base.w, base.h);
+        draw::shadow(ctx, lifted, RADIUS, theme.shadow)?;
+        draw::round(ctx, lifted, RADIUS, theme.raised)?;
+        draw::round_outline(ctx, lifted, RADIUS, 1.0, theme.border)?;
+        let show_icons = shell.registry.borrow().settings().show_icons;
+        let text_left = if show_icons { TEXT_LEFT } else { TEXT_LEFT_NO_ICON };
+        if show_icons {
+            let icon = Area::new(lifted.x + 8.0, lifted.y + (lifted.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+            site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
+        }
+        let label = Area::new(lifted.x + text_left, lifted.y, lifted.w - text_left - 8.0, lifted.h);
+        draw::label(ctx, &tab_label(shell, tab), label, ui, theme.text)?;
+    }
     if collapsed {
         Ok(())
     } else {
@@ -1381,7 +1398,9 @@ fn button(
     theme: &Theme,
 ) -> AureaResult<()> {
     if enabled {
-        highlight(ctx, a, theme.surface, hot, theme)?;
+        if hot > 0.0 {
+            draw::round(ctx, a, RADIUS, draw::mix(theme.surface, theme.pressed, hot))?;
+        }
     }
     let c = if enabled { theme.text } else { theme.faint };
     icons::draw(ctx, a, icon, c)
@@ -1750,9 +1769,10 @@ pub fn draw_icon(
 ) -> AureaResult<()> {
     let plate = Area::new(a.x - 2.0, a.y - 2.0, a.w + 4.0, a.h + 4.0);
     if theme.is_dark && icon.is_dark() {
-        draw::round(ctx, plate, 5.0, Color::rgba(255, 255, 255, 18))?;
+        draw::round(ctx, plate, 5.0, Color::rgba(255, 255, 255, 30))?;
     } else if !theme.is_dark && icon.is_light() {
-        draw::round(ctx, plate, 5.0, Color::rgba(0, 0, 0, 16))?;
+        // A light icon on the light surface gets a dark tile behind it, so it stays visible.
+        draw::round(ctx, plate, 5.0, Color::rgb(52, 58, 70))?;
     }
     ctx.draw_image_rect(image, a.rect())
 }

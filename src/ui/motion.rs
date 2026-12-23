@@ -47,10 +47,6 @@ impl<K: Hash + Eq + Copy> Motion<K> {
         self.instant = instant;
     }
 
-    pub fn is_instant(&self) -> bool {
-        self.instant
-    }
-
     /// Starts a frame: reads the clock and forgets transitions that have ended.
     pub fn frame(&mut self) {
         self.now = Instant::now();
@@ -60,10 +56,6 @@ impl<K: Hash + Eq + Copy> Motion<K> {
     }
 
     /// The clock of the current frame.
-    pub fn now(&self) -> Instant {
-        self.now
-    }
-
     /// The value of `key` at `now`, if it has one.
     pub fn value_at(&self, key: K, now: Instant) -> Option<f32> {
         let run = self.runs.get(&key)?;
@@ -108,10 +100,6 @@ impl<K: Hash + Eq + Copy> Motion<K> {
     }
 
     /// The value of `key` as of the current frame, if it has one.
-    pub fn get(&self, key: K) -> Option<f32> {
-        self.value_at(key, self.now)
-    }
-
     /// Asks for another frame, for animations that run on time (spinners, sliding).
     pub fn keep_busy(&mut self) {
         self.keep = true;

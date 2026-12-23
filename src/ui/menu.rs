@@ -147,16 +147,6 @@ impl Menu {
     }
 
     /// The centre of item `index` on a window of `size`.
-    pub fn item_center(&self, size: (f32, f32), index: usize) -> (f32, f32) {
-        let area = self.item(size, index);
-        (area.x + area.w / 2.0, area.y + area.h / 2.0)
-    }
-
-    /// The action of item `index`.
-    pub fn action(&self, index: usize) -> Option<MenuAction> {
-        self.items.get(index).map(|(_, action)| action.clone())
-    }
-
     /// The action of the item at `point`, if any.
     pub fn pick(&self, size: (f32, f32), point: (f32, f32)) -> Option<MenuAction> {
         let index = self.item_at(size, point)?;

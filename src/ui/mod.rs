@@ -63,7 +63,6 @@ const CONSOLE_LINES: usize = 500;
 /// Window state: the controller plus what only the UI cares about.
 /// A `<select>` popup open over the page: the tab it belongs to and the letters typed so far.
 struct SelectPopup {
-    tab: TabId,
     typed: String,
     /// When the letters in `typed` were last typed.
     typed_at: Option<std::time::Instant>,
@@ -856,7 +855,7 @@ impl Shell {
         };
         menu.set_highlight(highlight);
         self.menu = Some(menu);
-        self.select = Some(SelectPopup { tab, typed: String::new(), typed_at: None });
+        self.select = Some(SelectPopup { typed: String::new(), typed_at: None });
         true
     }
 
@@ -1397,7 +1396,6 @@ impl Shell {
                 self.focus_omnibox();
                 true
             }
-            (MouseButton::Middle, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.command(Command::CloseTab(id)) || was_editing,
             (MouseButton::Left, Some(Hit::Tab(id))) => {
                 self.tab_press = Some(TabPress { tab: id, origin: self.mouse, active: false });
                 self.command(Command::SelectTab(id)) || was_editing
