@@ -14,6 +14,10 @@ use crate::app::Command;
 const ITEM: f32 = 32.0;
 const WIDTH: f32 = SIDEBAR - 16.0;
 const PAD: f32 = 4.0;
+/// Marks a checked item. Labels that start with it get a check column; the rest of the label is the item's text.
+pub const CHECK: &str = "\u{2713} ";
+/// Splits an item's label from its shortcut: `Label\tShortcut`.
+const SHORTCUT_SEPARATOR: char = '\t';
 
 /// What picking an item does.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +31,8 @@ pub enum MenuAction {
     Download(u64, DownloadAction),
     /// Put text on the clipboard.
     Copy(String),
+    /// Use this colour theme.
+    SetTheme(crate::storage::settings::ThemeChoice),
     /// Show or hide site icons in tabs.
     ToggleSiteIcons,
     /// Choose option `index` of the page's open `<select>`.
@@ -35,6 +41,8 @@ pub enum MenuAction {
     SelectDisabled,
     /// The label of an `<optgroup>`: a heading row, not an option.
     SelectGroup,
+    /// A line between groups of items; never chosen.
+    Separator,
 }
 
 /// What to do with a listed download.
@@ -104,7 +112,10 @@ impl Menu {
 
     /// Whether item `index` is a heading or a disabled option, which the pointer and keyboard skip.
     pub fn is_inert(&self, index: usize) -> bool {
-        matches!(self.items.get(index), Some((_, MenuAction::SelectDisabled | MenuAction::SelectGroup)))
+        matches!(
+            self.items.get(index),
+            Some((_, MenuAction::SelectDisabled | MenuAction::SelectGroup | MenuAction::Separator))
+        )
     }
 
     /// Moves the highlight by `step` choosable items, stopping at either end.
@@ -158,19 +169,47 @@ impl Menu {
         draw::round(ctx, a, POPUP_RADIUS, fade(theme.raised))?;
         draw::round_outline(ctx, a, POPUP_RADIUS, 1.0, fade(theme.border))?;
         let hovered = self.item_at(size, mouse).or(self.highlight).filter(|&i| !self.is_inert(i));
-        for (i, (label, _)) in self.items.iter().enumerate() {
+        // Every label lines up after the check column when any item in the menu is checkable.
+        let check_column = self.items.iter().any(|(label, _)| label.starts_with(CHECK));
+        let lead = if check_column { 28.0 } else { 10.0 };
+        for (i, (label, action)) in self.items.iter().enumerate() {
             let item = self.item(size, i);
             let item = Area::new(item.x, item.y - (1.0 - shown) * 6.0, item.w, item.h);
+            if matches!(action, MenuAction::Separator) {
+                let line = Area::new(item.x + 10.0, item.y + item.h / 2.0, item.w - 20.0, 1.0);
+                draw::fill(ctx, line, fade(theme.border))?;
+                continue;
+            }
             if hovered == Some(i) {
                 draw::round(ctx, item, RADIUS, fade(theme.hover))?;
             }
-            let ink = match self.items[i].1 {
+            let ink = match action {
                 MenuAction::SelectGroup => theme.dim,
                 MenuAction::SelectDisabled => theme.faint,
                 _ => theme.text,
             };
-            let text = Area::new(item.x + 10.0, item.y, item.w - 20.0, item.h);
-            draw::label(ctx, label, text, font, fade(ink))?;
+            let (checked, body) = match label.strip_prefix(CHECK) {
+                Some(rest) => (true, rest),
+                None => (false, label.as_str()),
+            };
+            if checked {
+                let mark = Area::new(item.x + 8.0, item.y, 16.0, item.h);
+                draw::label(ctx, "\u{2713}", mark, font, fade(ink))?;
+            }
+            let (name, shortcut) = match body.split_once(SHORTCUT_SEPARATOR) {
+                Some((name, shortcut)) => (name, shortcut),
+                None => (body, ""),
+            };
+            // The shortcut sits at the right edge, dim; the name is cut before it.
+            let shortcut_w = if shortcut.is_empty() { 0.0 } else { ctx.measure_text(shortcut, font)?.width };
+            let gap = if shortcut.is_empty() { 0.0 } else { 16.0 };
+            let text = Area::new(item.x + lead, item.y, item.w - lead - 10.0 - shortcut_w - gap, item.h);
+            draw::label(ctx, name, text, font, fade(ink))?;
+            if !shortcut.is_empty() {
+                let x = item.x + item.w - 10.0 - shortcut_w;
+                let y = item.y + (item.h - font.size) / 2.0;
+                draw::text(ctx, shortcut, x, y, font, fade(theme.faint))?;
+            }
         }
         Ok(())
     }

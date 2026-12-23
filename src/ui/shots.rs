@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use aurea::render::{CpuRasterizer, Renderer};
 
-use super::draw::Appearance;
+use crate::storage::settings::ThemeChoice;
 use super::find::{Find, Match};
 use super::lang::Lang;
 use super::text_input::TextInput;
@@ -16,7 +16,7 @@ use super::view;
 use super::Shell;
 use crate::app::Command;
 use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
-use crate::browser::DEFAULT_PROFILE;
+use crate::browser::{DEFAULT_PROFILE, Favicon};
 use crate::engine::fake::FakeLog;
 use crate::engine::{EngineCommand, EngineEvent};
 
@@ -73,12 +73,40 @@ fn sample_session() -> Session {
     }
 }
 
+/// A 32-pixel icon: a disc of `rgb` on a transparent square.
+fn disc(rgb: [u8; 3]) -> Favicon {
+    let side = 32u32;
+    let mut rgba = Vec::with_capacity((side * side * 4) as usize);
+    for y in 0..side {
+        for x in 0..side {
+            let (dx, dy) = (x as f32 + 0.5 - 16.0, y as f32 + 0.5 - 16.0);
+            let inside = dx * dx + dy * dy <= 13.0 * 13.0;
+            rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], if inside { 255 } else { 0 }]);
+        }
+    }
+    Favicon::new(side, side, rgba).expect("the icon fits")
+}
+
 /// A window with the sample data, animations settled, one finished download,
 /// and the selected tab loading.
-fn sample(lang: Lang, appearance: Appearance) -> (Shell, FakeLog) {
+fn sample(lang: Lang, appearance: ThemeChoice) -> (Shell, FakeLog) {
     let (mut shell, log) = Shell::for_test(sample_session(), lang);
     shell.anim.set_instant(true);
-    shell.appearance = appearance;
+    shell.registry.borrow_mut().change_settings(|s| s.theme = appearance);
+    // Varied icons: colourful, dark, light, and none (the letter tile).
+    let sites: [(&str, Option<[u8; 3]>); 6] = [
+        ("https://www.rust-lang.org/", Some([222, 110, 60])),
+        ("https://github.com/SkuldNorniern/aurea", Some([24, 24, 27])),
+        ("https://news.naver.com/", Some([30, 180, 90])),
+        ("https://www.youtube.com/watch?v=sample", Some([230, 40, 40])),
+        ("https://docs.rs/aurea", Some([236, 238, 242])),
+        ("https://example.org/", None),
+    ];
+    for (url, colour) in sites {
+        if let Some(rgb) = colour {
+            shell.icons.put(Some(DEFAULT_PROFILE), url, disc(rgb));
+        }
+    }
     let url = "https://example.com/files/annual-report-2026.pdf".to_string();
     shell.downloads.started(url.clone(), PathBuf::from("D:/Downloads/annual-report-2026.pdf"));
     shell.downloads.finished(url, Some(PathBuf::from("D:/Downloads/annual-report-2026.pdf")), true);
@@ -111,7 +139,7 @@ fn window_pictures() {
     let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui".into()));
     std::fs::create_dir_all(&dir).expect("the picture folder exists");
     let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
-    let themes = [(Appearance::Light, "light"), (Appearance::Dark, "dark")];
+    let themes = [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")];
 
     for (appearance, theme) in themes {
         for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {

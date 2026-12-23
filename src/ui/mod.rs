@@ -29,9 +29,10 @@ use crate::browser::{TabId, WorkspaceId};
 use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
+use crate::storage::settings::ThemeChoice;
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
-use draw::{Appearance, Area, Theme};
+use draw::{Area, Theme};
 use lang::{Lang, Text};
 use menu::{DownloadAction, MenuAction};
 use text_input::{Edit, TextInput};
@@ -128,7 +129,6 @@ pub struct Shell {
     page_hover: bool,
     viewport_sent: Option<Viewport>,
     /// The colours the user picked, or the system's.
-    appearance: Appearance,
     /// Whether the system is in dark mode, as last reported.
     system_dark: bool,
     /// Whether the system asks for less motion: rings stop turning.
@@ -499,10 +499,10 @@ impl Shell {
 
     /// The colours to draw with: the user's choice, or the system's.
     fn theme(&self) -> Theme {
-        match self.appearance {
-            Appearance::System => Theme::of(self.system_dark),
-            Appearance::Light => Theme::LIGHT,
-            Appearance::Dark => Theme::DARK,
+        match self.registry.borrow().settings().theme {
+            ThemeChoice::System => Theme::of(self.system_dark),
+            ThemeChoice::Light => Theme::LIGHT,
+            ThemeChoice::Dark => Theme::DARK,
         }
     }
 
@@ -790,7 +790,7 @@ impl Shell {
                     Some(MenuAction::SelectOption(index)) => {
                         self.command(Command::PageSelectChoose { index });
                     }
-                    Some(MenuAction::SelectDisabled | MenuAction::SelectGroup) => {}
+                    Some(MenuAction::SelectDisabled | MenuAction::SelectGroup | MenuAction::Separator) => {}
                     Some(MenuAction::Command(command)) => {
                         self.command(command);
                     }
@@ -804,6 +804,10 @@ impl Shell {
                     }
                     Some(MenuAction::Copy(text)) => {
                         let _ = aurea::window::clipboard::set_text(&text);
+                    }
+                    Some(MenuAction::Separator) => {}
+                    Some(MenuAction::SetTheme(choice)) => {
+                        self.registry.borrow_mut().change_settings(|s| s.theme = choice);
                     }
                     Some(MenuAction::ToggleSiteIcons) => {
                         self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
@@ -900,12 +904,24 @@ impl Shell {
 
     /// The menu on the sidebar's empty space: settings that show in the sidebar.
     fn open_sidebar_menu(&mut self) -> bool {
-        let show = self.registry.borrow().settings().show_icons;
-        let mark = if show { "\u{2713} " } else { "" };
-        let items = vec![(
-            format!("{mark}{}", self.lang.text(Text::ShowSiteIcons)),
+        let settings = self.registry.borrow().settings();
+        let check = |on: bool| if on { menu::CHECK } else { "" };
+        let mut items = vec![(
+            format!("{}{}", check(settings.show_icons), self.lang.text(Text::ShowSiteIcons)),
             MenuAction::ToggleSiteIcons,
         )];
+        items.push((String::new(), MenuAction::Separator));
+        let themes = [
+            (ThemeChoice::System, Text::ThemeSystem),
+            (ThemeChoice::Light, Text::ThemeLight),
+            (ThemeChoice::Dark, Text::ThemeDark),
+        ];
+        for (choice, text) in themes {
+            items.push((
+                format!("{}{}", check(settings.theme == choice), self.lang.text(text)),
+                MenuAction::SetTheme(choice),
+            ));
+        }
         self.menu = menu::Menu::new(self.mouse, items);
         self.anim.set(view::Anim::Menu, 0.0);
         true
@@ -1427,7 +1443,6 @@ impl Shell {
             size: (800.0, 600.0),
             page: Area::new(0.0, 80.0, 800.0, 520.0),
             page_hover: false,
-            appearance: Appearance::System,
             system_dark: false,
             reduced_motion: false,
             tab_scroll: 0.0,

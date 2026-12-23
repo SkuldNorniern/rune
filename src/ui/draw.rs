@@ -14,18 +14,6 @@ pub const FOCUS_RING: f32 = 1.5;
 /// How soft the shadows under cards and popups are, in pixels.
 pub const SHADOW_BLUR: f32 = 8.0;
 
-/// Which colours the window draws with.
-// The setting that picks one is still to come, so nothing builds Light or Dark yet.
-#[allow(dead_code)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Appearance {
-    /// Dark or light, as the system says.
-    #[default]
-    System,
-    Light,
-    Dark,
-}
-
 /// Every colour the window draws, by role. Chrome never names a colour
 /// directly; it takes one of these.
 #[derive(Clone, Copy, Debug, PartialEq)]

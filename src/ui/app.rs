@@ -9,7 +9,7 @@ use aurea::elements::{Axis, Stack};
 use aurea::render::{Canvas, RendererBackend, request_canvas_redraw};
 use aurea::{AureaResult, Container, Window, WindowEvent};
 
-use super::draw::{self, Appearance, Area};
+use super::draw::{self, Area};
 use super::lang::{Lang, Text};
 use super::text_input::TextInput;
 use super::{Shell, claim_shortcuts, view};
@@ -213,7 +213,6 @@ impl App {
             size: (WIDTH as f32, HEIGHT as f32),
             page: Area::default(),
             page_hover: false,
-            appearance: Appearance::System,
             system_dark: dark,
             reduced_motion,
             tab_scroll: 0.0,
