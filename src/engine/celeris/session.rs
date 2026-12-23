@@ -204,6 +204,13 @@ impl Drop for Live {
 
 struct Document {
     browser: Browser,
+    /// The rest of the page's load, while its scripts and frames still arrive.
+    loading: Option<celeris::Loading>,
+    output: std::sync::mpsc::Receiver<(String, String)>,
+    /// Set to stop the page's running script.
+    interrupt: Arc<AtomicBool>,
+    /// When the page was last painted.
+    painted: std::time::Instant,
     generation: u64,
     /// The element the pointer was last reported over, to repaint only on a change.
     hovered: Option<usize>,
@@ -214,7 +221,7 @@ struct Document {
 }
 
 enum LoadResult {
-    Finished(Result<DisplayList, String>),
+    Begun(Result<celeris::Loading, String>),
     Replaced(Command),
     Stopped,
     Closed,
@@ -314,6 +321,7 @@ fn pump(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport
         None => false,
     };
     let Some(document) = page.as_mut() else { return };
+    console(context, tab, document.generation, &document.output);
     if document.browser.take_memory_stop() {
         context.sink.send(EngineEvent::MemoryStopped { tab, generation: document.generation });
     }
@@ -326,7 +334,8 @@ fn pump(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport
     reflow(context, tab, page, viewport);
     let cost = started.elapsed();
     if let Some(document) = page.as_mut() {
-        document.repaint_after = std::time::Instant::now() + cost * 2;
+        let rest = if document.loading.is_some() { 4 } else { 2 };
+        document.repaint_after = std::time::Instant::now() + cost * rest;
     }
 }
 
@@ -344,12 +353,39 @@ async fn next_command(
         if page.is_none() {
             return rx.recv().await;
         }
-        // Input first: when both are ready, a command goes before the page's timers.
+        // Input first: a command that waits goes before the page's timers and its load, which take turns.
+        if let Ok(command) = rx.try_recv() {
+            return Some(command);
+        }
         tokio::select! {
-            biased;
             command = rx.recv() => return command,
             _ = tick.tick() => pump(context, tab, page, viewport),
+            () = more_loaded(page) => load_step(context, tab, page).await,
         }
+    }
+}
+
+/// Waits until the next part of the page's load is here; forever when nothing is left to load.
+async fn more_loaded(page: &mut Option<Document>) {
+    match page.as_mut().and_then(|document| document.loading.as_mut()) {
+        Some(loading) => loading.ready().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Runs the part of the page's load that has come.
+async fn load_step(context: &LoadContext, tab: TabId, page: &mut Option<Document>) {
+    let Some(document) = page.as_mut() else { return };
+    let Some(loading) = document.loading.as_mut() else { return };
+    let changed = document.browser.load_step(loading).await;
+    document.repaint_due |= changed.unwrap_or(true);
+    let generation = document.generation;
+    page_requests(context, tab, generation, &mut document.browser);
+    // What a script said comes before the news that the page is done.
+    console(context, tab, generation, &document.output);
+    if changed.is_none() {
+        document.loading = None;
+        context.sink.send(EngineEvent::NavigationFinished { tab, generation });
     }
 }
 
@@ -357,6 +393,7 @@ async fn next_command(
 fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
     let Some(page) = page else { return };
     page.repaint_due = false;
+    page.painted = std::time::Instant::now();
     page.browser.set_viewport_size(viewport.0, viewport.1);
     let Some(frame) = page.browser.reflow() else {
         return;
@@ -378,6 +415,22 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
     if shown {
         context.sink.send(EngineEvent::FrameReady { tab });
     }
+}
+
+/// The longest the page goes unpainted while input keeps coming.
+const INPUT_PAINT: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Repaints after input, once for all the input that is waiting.
+fn repaint(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32), rx: &UnboundedReceiver<Command>) {
+    if let Some(document) = page.as_mut()
+        && !rx.is_empty()
+        && document.painted.elapsed() < INPUT_PAINT
+    {
+        document.repaint_due = true;
+        document.repaint_after = std::time::Instant::now();
+        return;
+    }
+    reflow(context, tab, page, viewport);
 }
 
 struct PageLoad<'a> {
@@ -402,36 +455,195 @@ async fn load(
         url,
         output,
     } = scope;
-    let future = browser.load_url(url);
+    let mut pending = None;
+    let future = browser.begin_url(url);
     tokio::pin!(future);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
     loop {
         tokio::select! {
-            result = &mut future => return LoadResult::Finished(result.map(|(frame, _)| frame).map_err(|error| error.to_string())),
-            command = rx.recv() => match command {
+            result = &mut future => return LoadResult::Begun(result.map_err(|error| error.to_string())),
+            command = async { match pending.take() { Some(command) => Some(command), None => rx.recv().await } } => match command {
                 Some(Command::Resize(size)) => { *viewport = size; reflow(context, tab, page, size); },
                 Some(Command::Redraw) => reflow(context, tab, page, *viewport),
-                // The document those controls belong to is being replaced.
-                Some(Command::Control { .. })
-                | Some(Command::PointerDown { .. })
-                | Some(Command::PointerUp { .. })
-                | Some(Command::ContextMenu { .. })
-                | Some(Command::PointerMove { .. })
-                | Some(Command::Wheel { .. })
-                | Some(Command::Scroll { .. })
-                | Some(Command::Zoom(_))
-                | Some(Command::PrefersDark(_))
-                | Some(Command::SelectChoose(_))
-                | Some(Command::Key { .. })
-                | Some(Command::Text(_))
-                | Some(Command::Composition(_)) => {}
                 Some(command @ Command::Navigate { .. }) => return LoadResult::Replaced(command),
                 Some(Command::Stop) => return LoadResult::Stopped,
                 Some(Command::Close) | None => return LoadResult::Closed,
+                // The page on screen stays usable until the next one takes its place.
+                Some(command) => pending = input(context, tab, command, page, *viewport, rx),
             },
             _ = tick.tick() => console(context, tab, generation, output),
         }
     }
+}
+
+/// Gives the page one command of the user's: pointer, keys, text, zoom and the like. Returns the
+/// command read behind it that is still to do.
+fn input(
+    context: &LoadContext,
+    tab: TabId,
+    command: Command,
+    page: &mut Option<Document>,
+    viewport: (u32, u32),
+    rx: &mut UnboundedReceiver<Command>,
+) -> Option<Command> {
+    let mut pending = None;
+    match command {
+        Command::Control { node, action } => {
+            if let Some(document) = page.as_mut() {
+                let browser = &mut document.browser;
+                match action {
+                    crate::engine::ControlAction::Activate => browser.activate(node),
+                    crate::engine::ControlAction::SetValue(value) => browser.set_control_value(node, &value),
+                    crate::engine::ControlAction::Submit => browser.submit(node),
+                };
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+            }
+            reflow(context, tab, page, viewport);
+        }
+        Command::PointerDown { x, y, button, clicks } => {
+            if let Some(document) = page.as_mut() {
+                let outcome = document.browser.pointer_down_clicks(x, y, button, clicks);
+                if button == 1 {
+                    context.sink.send(EngineEvent::MiddlePressed { tab, x, y, prevented: outcome.prevented });
+                }
+            }
+            // A press can change :active and :focus styles.
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::PointerUp { x, y, button } => {
+            if let Some(document) = page.as_mut() {
+                document.browser.pointer_up_button(x, y, button);
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::ContextMenu { x, y } => {
+            if let Some(document) = page.as_mut() {
+                let outcome = document.browser.context_menu(x, y);
+                let field = document.browser.text_field_focused();
+                let selection = if field { String::new() } else { document.browser.selected_text() };
+                context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link, selection, field });
+            }
+        }
+        Command::PointerMove { mut x, mut y } => {
+            // Only the latest of the moves waiting in a row matters.
+            while let Ok(command) = rx.try_recv() {
+                if let Command::PointerMove { x: next_x, y: next_y } = command {
+                    (x, y) = (next_x, next_y);
+                } else {
+                    pending = Some(command);
+                    break;
+                }
+            }
+            let Some(document) = page.as_mut() else { return pending };
+            // The element under the pointer comes from the frame on screen.
+            let under = context.surfaces.frame(tab).and_then(|frame| frame.node_at((x, y)));
+            document.browser.pointer_move(x, y);
+            let cursor = document.browser.cursor_at(x, y);
+            context.surfaces.lock().cursors.insert(tab, cursor);
+            let generation = document.generation;
+            page_requests(context, tab, generation, &mut document.browser);
+            // A change of element can change `:hover` and a drag the selection; other moves repaint nothing.
+            if under != document.hovered || document.browser.is_dragging() {
+                document.hovered = under;
+                repaint(context, tab, page, viewport, rx);
+            }
+        }
+        Command::Wheel { mut x, mut y, mut dy } => {
+            // Turns waiting in a row the same way scroll once, by their sum.
+            while let Ok(command) = rx.try_recv() {
+                match command {
+                    Command::Wheel { x: next_x, y: next_y, dy: more } if (more < 0.0) == (dy < 0.0) => {
+                        (x, y, dy) = (next_x, next_y, dy + more);
+                    }
+                    command => {
+                        pending = Some(command);
+                        break;
+                    }
+                }
+            }
+            if let Some(document) = page.as_mut() {
+                let scrolled = document.browser.wheel(x, y, 0.0, dy).scrolled;
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+                if scrolled {
+                    repaint(context, tab, page, viewport, rx);
+                }
+            }
+        }
+        Command::SelectChoose(index) => {
+            if let Some(document) = page.as_mut() {
+                document.browser.select_choose(index);
+                // The change handler may navigate; the page's requests go out now.
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::PrefersDark(dark) => {
+            if let Some(document) = page.as_mut() {
+                document.browser.set_prefers_dark(dark);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::Zoom(factor) => {
+            if let Some(document) = page.as_mut() {
+                document.browser.set_zoom(factor);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::Scroll { dy } => {
+            if let Some(document) = page.as_mut() {
+                let (x, y) = document.browser.scroll_offset();
+                document.browser.scroll_to(x, y + dy);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::Key { key, code, modifiers, pressed } => {
+            if let Some(document) = page.as_mut() {
+                let modifiers = celeris::Modifiers {
+                    alt: modifiers.alt,
+                    ctrl: modifiers.ctrl,
+                    meta: modifiers.meta,
+                    shift: modifiers.shift,
+                };
+                let prevented = if pressed {
+                    document.browser.key_down(&key, &code, modifiers).prevented
+                } else {
+                    document.browser.key_up(&key, &code, modifiers).prevented
+                };
+                // Keys the page did not use scroll it, as the window's arrow keys do.
+                if pressed && !prevented && !document.browser.text_field_focused() {
+                    let height = viewport.1 as f32;
+                    key_scroll(&mut document.browser, &key, modifiers.shift, height);
+                }
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+                clipboard_requests(context, tab, &mut document.browser);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::Text(text) => {
+            if let Some(document) = page.as_mut() {
+                document.browser.text_input(&text);
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        Command::Composition(composition) => {
+            if let Some(document) = page.as_mut() {
+                match composition {
+                    Composition::Start => document.browser.ime_start(),
+                    Composition::Update(text) => document.browser.ime_update(&text),
+                    Composition::End(text) => document.browser.ime_end(&text),
+                }
+            }
+            repaint(context, tab, page, viewport, rx);
+        }
+        command @ (Command::Close | Command::Stop | Command::Redraw | Command::Resize(_) | Command::Navigate { .. }) => return Some(command),
+    }
+    pending
 }
 
 async fn run(
@@ -454,160 +666,21 @@ async fn run(
         };
         match command {
             Command::Close => break,
-            Command::Stop | Command::Redraw => reflow(context, tab, &mut page, viewport),
-            Command::Control { node, action } => {
-                if let Some(document) = page.as_mut() {
-                    let browser = &mut document.browser;
-                    match action {
-                        crate::engine::ControlAction::Activate => browser.activate(node),
-                        crate::engine::ControlAction::SetValue(value) => browser.set_control_value(node, &value),
-                        crate::engine::ControlAction::Submit => browser.submit(node),
-                    };
+            Command::Stop => {
+                // What has not come yet stays out; the page keeps what it has.
+                if let Some(document) = page.as_mut()
+                    && document.loading.take().is_some()
+                {
                     let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
+                    context.sink.send(EngineEvent::NavigationFinished { tab, generation });
+                }
+                // Only what ran was stopped: the page's later scripts run.
+                if let Some(document) = page.as_ref() {
+                    document.interrupt.store(false, Ordering::Relaxed);
                 }
                 reflow(context, tab, &mut page, viewport);
             }
-            Command::PointerDown { x, y, button, clicks } => {
-                if let Some(document) = page.as_mut() {
-                    let outcome = document.browser.pointer_down_clicks(x, y, button, clicks);
-                    if button == 1 {
-                        context.sink.send(EngineEvent::MiddlePressed { tab, x, y, prevented: outcome.prevented });
-                    }
-                }
-                // A press can change :active and :focus styles.
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::PointerUp { x, y, button } => {
-                if let Some(document) = page.as_mut() {
-                    document.browser.pointer_up_button(x, y, button);
-                    let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::ContextMenu { x, y } => {
-                if let Some(document) = page.as_mut() {
-                    let outcome = document.browser.context_menu(x, y);
-                    let field = document.browser.text_field_focused();
-                    let selection = if field { String::new() } else { document.browser.selected_text() };
-                    context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link, selection, field });
-                }
-            }
-            Command::PointerMove { mut x, mut y } => {
-                // Only the latest of the moves waiting in a row matters.
-                while let Ok(command) = rx.try_recv() {
-                    if let Command::PointerMove { x: next_x, y: next_y } = command {
-                        (x, y) = (next_x, next_y);
-                    } else {
-                        pending = Some(command);
-                        break;
-                    }
-                }
-                let Some(document) = page.as_mut() else { continue };
-                // The element under the pointer comes from the frame on screen.
-                let under = context.surfaces.frame(tab).and_then(|frame| frame.node_at((x, y)));
-                document.browser.pointer_move(x, y);
-                let cursor = document.browser.cursor_at(x, y);
-                context.surfaces.lock().cursors.insert(tab, cursor);
-                let generation = document.generation;
-                page_requests(context, tab, generation, &mut document.browser);
-                // A change of element can change `:hover` and a drag the selection; other moves repaint nothing.
-                if under != document.hovered || document.browser.is_dragging() {
-                    document.hovered = under;
-                    reflow(context, tab, &mut page, viewport);
-                }
-            }
-            Command::Wheel { mut x, mut y, mut dy } => {
-                // Turns waiting in a row the same way scroll once, by their sum.
-                while let Ok(command) = rx.try_recv() {
-                    match command {
-                        Command::Wheel { x: next_x, y: next_y, dy: more } if (more < 0.0) == (dy < 0.0) => {
-                            (x, y, dy) = (next_x, next_y, dy + more);
-                        }
-                        command => {
-                            pending = Some(command);
-                            break;
-                        }
-                    }
-                }
-                if let Some(document) = page.as_mut() {
-                    let scrolled = document.browser.wheel(x, y, 0.0, dy).scrolled;
-                    let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
-                    if scrolled {
-                        reflow(context, tab, &mut page, viewport);
-                    }
-                }
-            }
-            Command::SelectChoose(index) => {
-                if let Some(document) = page.as_mut() {
-                    document.browser.select_choose(index);
-                    // The change handler may navigate; the page's requests go out now.
-                    let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::PrefersDark(dark) => {
-                if let Some(document) = page.as_mut() {
-                    document.browser.set_prefers_dark(dark);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::Zoom(factor) => {
-                if let Some(document) = page.as_mut() {
-                    document.browser.set_zoom(factor);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::Scroll { dy } => {
-                if let Some(document) = page.as_mut() {
-                    let (x, y) = document.browser.scroll_offset();
-                    document.browser.scroll_to(x, y + dy);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::Key { key, code, modifiers, pressed } => {
-                if let Some(document) = page.as_mut() {
-                    let modifiers = celeris::Modifiers {
-                        alt: modifiers.alt,
-                        ctrl: modifiers.ctrl,
-                        meta: modifiers.meta,
-                        shift: modifiers.shift,
-                    };
-                    let prevented = if pressed {
-                        document.browser.key_down(&key, &code, modifiers).prevented
-                    } else {
-                        document.browser.key_up(&key, &code, modifiers).prevented
-                    };
-                    // Keys the page did not use scroll it, as the window's arrow keys do.
-                    if pressed && !prevented && !document.browser.text_field_focused() {
-                        let height = viewport.1 as f32;
-                        key_scroll(&mut document.browser, &key, modifiers.shift, height);
-                    }
-                    let generation = document.generation;
-                    page_requests(context, tab, generation, &mut document.browser);
-                    clipboard_requests(context, tab, &mut document.browser);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::Text(text) => {
-                if let Some(document) = page.as_mut() {
-                    document.browser.text_input(&text);
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
-            Command::Composition(composition) => {
-                if let Some(document) = page.as_mut() {
-                    match composition {
-                        Composition::Start => document.browser.ime_start(),
-                        Composition::Update(text) => document.browser.ime_update(&text),
-                        Composition::End(text) => document.browser.ime_end(&text),
-                    }
-                }
-                reflow(context, tab, &mut page, viewport);
-            }
+            Command::Redraw => reflow(context, tab, &mut page, viewport),
             Command::Resize(size) => {
                 viewport = size;
                 // Collapse consecutive resize messages, preserving command order.
@@ -621,6 +694,19 @@ async fn run(
                 }
                 reflow(context, tab, &mut page, viewport);
             }
+            command @ (Command::Control { .. }
+            | Command::PointerDown { .. }
+            | Command::PointerUp { .. }
+            | Command::ContextMenu { .. }
+            | Command::PointerMove { .. }
+            | Command::Wheel { .. }
+            | Command::Scroll { .. }
+            | Command::Zoom(_)
+            | Command::PrefersDark(_)
+            | Command::SelectChoose(_)
+            | Command::Key { .. }
+            | Command::Text(_)
+            | Command::Composition(_)) => pending = input(context, tab, command, &mut page, viewport, &mut rx),
             Command::Navigate {
                 generation,
                 url,
@@ -634,6 +720,11 @@ async fn run(
                     .send(EngineEvent::NavigationStarted { tab, generation })
                 {
                     break;
+                }
+                // Only what ran was stopped: the page on screen works until the next one is here, and
+                // stays when the address turns out to be no page.
+                if let Some(document) = page.as_ref() {
+                    document.interrupt.store(false, Ordering::Relaxed);
                 }
                 let config = BrowserConfig {
                     headless: false,
@@ -654,7 +745,6 @@ async fn run(
                         continue;
                     }
                 };
-                let initial_viewport = viewport;
                 browser.set_zoom(context.surfaces.zoom(tab));
                 let initial_dark = context.surfaces.prefers_dark();
                 browser.set_prefers_dark(initial_dark);
@@ -682,7 +772,7 @@ async fn run(
                     LoadResult::Closed => break,
                     LoadResult::Stopped => reflow(context, tab, &mut page, viewport),
                     LoadResult::Replaced(command) => pending = Some(command),
-                    LoadResult::Finished(Err(message)) => {
+                    LoadResult::Begun(Err(message)) => {
                         if wanted(context, tab, generation) && !interrupt.load(Ordering::Relaxed) {
                             context.sink.send(EngineEvent::LoadFailed {
                                 tab,
@@ -691,21 +781,18 @@ async fn run(
                             });
                         }
                     }
-                    LoadResult::Finished(Ok(mut frame)) => {
+                    LoadResult::Begun(Ok(loading)) => {
                         if interrupt.load(Ordering::Relaxed) {
                             continue;
                         }
+                        browser.set_viewport_size(viewport.0, viewport.1);
+                        browser.set_zoom(context.surfaces.zoom(tab));
                         // A colour scheme change while the page loaded applies to the loaded page.
                         let dark = context.surfaces.prefers_dark();
                         if dark != initial_dark {
                             browser.set_prefers_dark(dark);
                         }
-                        if viewport != initial_viewport || dark != initial_dark {
-                            browser.set_viewport_size(viewport.0, viewport.1);
-                            if let Some(updated) = browser.reflow() {
-                                frame = updated;
-                            }
-                        }
+                        let Some(frame) = browser.reflow() else { continue };
                         let images = decode_images(&frame, &super::PageImages::new());
                         let mut state = context.surfaces.lock();
                         if state.wanted.get(&tab) != Some(&generation) {
@@ -718,6 +805,10 @@ async fn run(
                         let title = browser.title().map(str::to_string);
                         page = Some(Document {
                             browser,
+                            loading: Some(loading),
+                            output,
+                            interrupt: interrupt.clone(),
+                            painted: std::time::Instant::now(),
                             generation,
                             hovered: None,
                             repaint_due: false,
@@ -736,9 +827,6 @@ async fn run(
                             });
                         }
                         context.sink.send(EngineEvent::FrameReady { tab });
-                        context
-                            .sink
-                            .send(EngineEvent::NavigationFinished { tab, generation });
                         // After the commit, so an address the page set wins.
                         if let Some(document) = page.as_mut() {
                             page_requests(context, tab, generation, &mut document.browser);

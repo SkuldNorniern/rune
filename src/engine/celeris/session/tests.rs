@@ -981,3 +981,81 @@ fn a_secondary_click_on_selected_page_text_reports_the_selection() {
     }
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+/// Times a live page: when it shows, when it is loaded, and how long typed letters take to show.
+/// Needs the network. Run with `--ignored --nocapture`, the address in `RUNE_TYPE_URL`.
+#[test]
+#[ignore]
+fn live_typing_times() {
+    use celeris::rendering::{ControlKind, DisplayItem};
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    struct Print;
+    impl log::Log for Print {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, record: &log::Record) {
+            eprintln!("[{}] {} -- {}", record.level(), record.target(), record.args().to_string().chars().take(400).collect::<String>());
+        }
+        fn flush(&self) {}
+    }
+    let _ = log::set_logger(&Print).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let url = std::env::var("RUNE_TYPE_URL").unwrap_or_else(|_| "https://www.youtube.com/".into());
+    let (mut engine, events) = rig();
+    engine.handle(EngineCommand::Resize { tab: TAB, x: 0, y: 0, width: 1280, height: 800 });
+    let start = std::time::Instant::now();
+    navigate(&mut engine, 1, url);
+    let field = |engine: &CelerisEngine| {
+        engine.surfaces().frame(TAB).and_then(|frame| {
+            frame.items().iter().find_map(|item| match item {
+                DisplayItem::Control { kind: ControlKind::Text | ControlKind::TextArea, value, x, y, width, height, .. } if *width > 40.0 => {
+                    Some((value.clone(), x + width / 2.0, y + height / 2.0))
+                }
+                _ => None,
+            })
+        })
+    };
+    let (mut shown, mut loaded, mut typed) = (false, false, String::new());
+    let mut sent: Option<std::time::Instant> = None;
+    let mut waits = Vec::new();
+    let mut next = start;
+    while start.elapsed() < std::time::Duration::from_secs(30) && typed.len() < 24 {
+        while let Some(event) = events.try_recv() {
+            match event {
+                EngineEvent::NavigationCommitted { .. } if !shown => {
+                    shown = true;
+                    eprintln!("shown at {:.2} s", start.elapsed().as_secs_f32());
+                }
+                EngineEvent::NavigationFinished { .. } if !loaded => {
+                    loaded = true;
+                    eprintln!("loaded at {:.2} s", start.elapsed().as_secs_f32());
+                }
+                EngineEvent::Console { level, message, .. } => eprintln!("console {level}: {}", message.chars().take(300).collect::<String>()),
+                _ => {}
+            }
+        }
+        if let Some((value, x, y)) = field(&engine) {
+            if let Some(at) = sent.filter(|at| value.ends_with(&typed) || at.elapsed().as_secs() > 3) {
+                waits.push(at.elapsed().as_millis());
+                eprintln!("{:.2} s: \"{typed}\" after {} ms (field: {value})", start.elapsed().as_secs_f32(), at.elapsed().as_millis());
+                sent = None;
+                next = std::time::Instant::now() + std::time::Duration::from_millis(if loaded { 60 } else { 700 });
+            }
+            if sent.is_none() && std::time::Instant::now() >= next {
+                if typed.is_empty() || std::env::var_os("RUNE_TYPE_CLICK").is_some() {
+                    click_at(&mut engine, x, y);
+                }
+                let letter = char::from(b'a' + (typed.len() % 26) as u8);
+                typed.push(letter);
+                for pressed in [true, false] {
+                    engine.handle(EngineCommand::PageKey { tab: TAB, key: letter.to_string(), code: format!("Key{}", letter.to_ascii_uppercase()), modifiers: KeyModifiers::default(), pressed });
+                }
+                sent = Some(std::time::Instant::now());
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    waits.sort_unstable();
+    eprintln!("{} letters, middle {:?} ms, worst {:?} ms", waits.len(), waits.get(waits.len() / 2), waits.last());
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
