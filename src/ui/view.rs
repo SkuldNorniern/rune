@@ -545,8 +545,10 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         super::settings::draw(ctx, size, shell, hot, &ui, &theme)?;
     }
     if let Some(window) = &shell.window {
-        let max = caption_buttons(size)[1].1;
-        window.set_maximize_area(Some(max.rect()))?;
+        // The native maximize area (snap layouts, and its "Maximize" tooltip) is only the drawn
+        // maximize button, and none while the buttons are faded out or absent.
+        let area = if caption > 0.0 { caption_buttons(size).get(1).map(|(_, a)| a.rect()) } else { None };
+        window.set_maximize_area(area)?;
     }
     if shell.menu.is_some() {
         let t = shell.anim.to(Anim::Menu, 1.0);
