@@ -1997,7 +1997,27 @@ pub fn drop_index(y: f32, scroll: f32, count: usize) -> usize {
 
 /// Where keyboard focus shows on `hit`, for the current window state. `None`
 /// when the control is not on screen.
+/// The hit a dock control answers to, for keyboard focus and clicks.
+pub(super) fn dock_hit(control: super::dock::Control) -> Option<Hit> {
+    use super::dock::Control;
+    Some(match control {
+        Control::Back => Hit::Back,
+        Control::Forward => Hit::Forward,
+        Control::Reload => Hit::Reload,
+        Control::Address => Hit::Omnibox,
+        Control::Menu => Hit::Menu,
+        Control::Downloads => Hit::Downloads,
+        Control::Plus => Hit::NewTab,
+        Control::Site(i) => Hit::Site(i),
+        Control::Sites => return None,
+    })
+}
+
 pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_scroll: f32, downloads: &[Download], tiles: usize) -> Option<Area> {
+    if let Some((_, controls)) = super::dock::controls(size) {
+        // The ring goes round the dock's own control for the hit.
+        return controls.iter().find(|(c, _)| dock_hit(*c) == Some(hit)).map(|(_, a)| *a);
+    }
     let l = layout(size, false, sb);
     let list = tab_list(size.1, downloads, sb);
     let new_tab = snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal);

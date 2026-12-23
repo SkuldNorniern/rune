@@ -2098,6 +2098,10 @@ impl Shell {
 
     /// Every control Tab reaches, in order, for the current page.
     fn focus_order(&mut self) -> Vec<Hit> {
+        if let Some((_, controls)) = dock::controls(self.size) {
+            // The dock's controls, in the order they are laid out.
+            return controls.iter().filter_map(|(c, _)| view::dock_hit(*c)).collect();
+        }
         let snapshot = self.controller.snapshot();
         let mut order = vec![Hit::Back, Hit::Forward, Hit::Reload, Hit::Omnibox, Hit::Menu];
         match snapshot.selected_tab().map(|t| t.state.clone()) {
@@ -2173,9 +2177,14 @@ impl Shell {
         };
         let saved = self.mouse;
         self.mouse = (area.x + area.w / 2.0, area.y + area.h / 2.0);
-        let changed = self.click(MouseButton::Left, aurea::Modifiers::default(), 1);
+        // A site is selected at once; a click would wait for a release that never comes here.
+        let changed = match hit {
+            Hit::Site(index) => self.select_site(&snapshot, index),
+            _ => self.click(MouseButton::Left, aurea::Modifiers::default(), 1),
+        };
         self.mouse = saved;
         self.tab_press = None;
+        self.site_press = None;
         changed
     }
 
