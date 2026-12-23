@@ -49,7 +49,7 @@ impl Favicon {
             sum += luma / 255.0;
             count += 1;
         }
-        count > 0 && sum / f64::from(count) < 0.35
+        count > 0 && sum / f64::from(count) < 0.22
     }
 }
 

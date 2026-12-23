@@ -26,7 +26,7 @@ use aurea::{AureaResult, KeyCode, MouseButton, Window, WindowEvent};
 use crate::app::{AppController, Command, Viewport};
 use crate::browser::downloads::{DownloadState, Downloads};
 use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
-use crate::browser::{TabId, WorkspaceId};
+use crate::browser::{LoadState, TabId, WorkspaceId};
 use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
@@ -1108,10 +1108,27 @@ impl Shell {
         {
             return self.command(Command::OpenBackgroundTab { url }) || was_editing;
         }
+        // A new tab: its large field takes focus, and a tile opens its page.
+        if button == MouseButton::Left
+            && snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
+        {
+            let page = view::layout(self.size, self.console_open).page;
+            let visits = self.history.most_visited(snapshot.profile, 8);
+            if let Some(i) = view::new_tab_tiles(page, visits.len()).iter().position(|a| a.contains(self.mouse)) {
+                self.omnibox = TextInput::start(&visits[i].url);
+                return self.submit_omnibox();
+            }
+            if view::new_tab_field(page).contains(self.mouse) {
+                self.focus_omnibox();
+                return true;
+            }
+        }
         // A click on a suggestion row chooses it.
         if button == MouseButton::Left && self.editing {
             let rows = self.suggestion_rows();
-            if let Some(i) = view::suggestion_at(view::layout(self.size, self.console_open).omnibox, rows.len(), self.mouse) {
+            let new_tab = snapshot_is_new_tab(self);
+            let anchor = view::suggestion_anchor(&view::layout(self.size, self.console_open), new_tab);
+            if let Some(i) = view::suggestion_at(anchor, rows.len(), self.mouse) {
                 let row = rows[i].clone();
                 return self.accept_suggestion(row);
             }
@@ -2083,4 +2100,9 @@ mod pointer_tests {
         let labels = shell.menu.as_ref().expect("the menu opens").labels();
         assert_eq!(labels, vec!["Reload", "Reset zoom"]);
     }
+}
+
+/// Whether the selected tab shows the new tab page.
+fn snapshot_is_new_tab(shell: &Shell) -> bool {
+    shell.controller.snapshot().selected_tab().is_some_and(|t| t.state == LoadState::Internal)
 }

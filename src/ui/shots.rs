@@ -107,6 +107,17 @@ fn sample(lang: Lang, appearance: ThemeChoice) -> (Shell, FakeLog) {
             shell.icons.put(Some(DEFAULT_PROFILE), url, disc(rgb));
         }
     }
+    for (url, title, visits) in [
+        ("https://www.rust-lang.org/", "Rust Programming Language", 5),
+        ("https://github.com/SkuldNorniern/aurea", "GitHub - SkuldNorniern/aurea", 4),
+        ("https://news.naver.com/", "네이버 뉴스", 3),
+        ("https://www.youtube.com/watch?v=sample", "Rune UI notes", 2),
+        ("https://docs.rs/aurea", "aurea - Rust", 2),
+    ] {
+        for _ in 0..visits {
+            shell.history.record(Some(DEFAULT_PROFILE), url, title);
+        }
+    }
     let url = "https://example.com/files/annual-report-2026.pdf".to_string();
     shell.downloads.started(url.clone(), PathBuf::from("D:/Downloads/annual-report-2026.pdf"));
     shell.downloads.finished(url, Some(PathBuf::from("D:/Downloads/annual-report-2026.pdf")), true);
@@ -196,3 +207,54 @@ fn window_pictures() {
         write_png(&dir, &format!("{prefix}{theme}-error-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
     }
 }
+
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn scenario_pictures() {
+    use super::view::{Hit, layout};
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    let themes = [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")];
+    for (appearance, theme) in themes {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            // Suggestions open under the omnibox while typing.
+            let (mut shell, _log) = sample(lang, appearance);
+            shell.editing = true;
+            shell.omnibox = TextInput::start("rust");
+            let rgba = render(&mut shell, WINDOW);
+            write_png(&dir, &format!("{prefix}{theme}-suggest-{tag}-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+
+            // A new tab: large field, most visited tiles.
+            let (mut shell, _log) = sample(lang, appearance);
+            shell.command(Command::OpenTab { input: None });
+            shell.editing = true;
+            let rgba = render(&mut shell, WINDOW);
+            write_png(&dir, &format!("{prefix}{theme}-newtab-{tag}-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+            let rgba = render(&mut shell, NARROW);
+            write_png(&dir, &format!("{prefix}{theme}-newtab-{tag}-{}x{}.png", NARROW.0, NARROW.1), NARROW, rgba);
+        }
+
+        // The sidebar menu, with icons on and off.
+        let (mut shell, _log) = sample(Lang::En, appearance);
+        shell.mouse = (60.0, 330.0);
+        shell.open_sidebar_menu();
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-sidebar-menu-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+
+        let (mut shell, _log) = sample(Lang::En, appearance);
+        shell.registry.borrow_mut().change_settings(|s| s.show_icons = false);
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-icons-off-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+
+        // A tooltip under Back, after its delay.
+        let (mut shell, _log) = sample(Lang::En, appearance);
+        let back = layout(WINDOW_F, false).back;
+        shell.mouse = (back.x + back.w / 2.0, back.y + back.h / 2.0);
+        shell.tip = Some((Hit::Back, std::time::Instant::now() - std::time::Duration::from_secs(1)));
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-tooltip-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+    }
+}
+
+const WINDOW_F: (f32, f32) = (1280.0, 820.0);

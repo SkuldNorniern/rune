@@ -333,6 +333,11 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell, &theme)?;
+    if snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
+        && let Some(caret) = new_tab_content(ctx, &l, &snapshot, shell, &ui, &theme)?
+    {
+        shell.ime_area = Some(caret);
+    }
     zoom_indicator(ctx, &l, shell, hovered, &ui, &theme)?;
     // A focused page field places the input method's candidate window beside it.
     #[cfg(feature = "celeris")]
@@ -450,6 +455,11 @@ pub fn suggestion_area(omnibox: Area, rows: usize) -> Area {
     Area::new(omnibox.x, omnibox.bottom() + 6.0, omnibox.w, rows as f32 * SUGGEST_ROW + 8.0)
 }
 
+/// Where the suggestions hang: under the toolbar field, or under the large field on a new tab.
+pub fn suggestion_anchor(l: &Layout, new_tab: bool) -> Area {
+    if new_tab { new_tab_field(l.page) } else { l.omnibox }
+}
+
 /// The row under `point`, if the popup of `rows` rows is there.
 pub fn suggestion_at(omnibox: Area, rows: usize, point: (f32, f32)) -> Option<usize> {
     let area = suggestion_area(omnibox, rows);
@@ -474,7 +484,7 @@ fn suggestions(
     if rows.is_empty() {
         return Ok(());
     }
-    let area = suggestion_area(l.omnibox, rows.len());
+    let area = suggestion_area(suggestion_anchor(l, snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)), rows.len());
     draw::shadow(ctx, area, POPUP_RADIUS, theme.shadow)?;
     draw::round(ctx, area, POPUP_RADIUS, theme.raised)?;
     draw::round_outline(ctx, area, POPUP_RADIUS, 1.0, theme.border)?;
@@ -898,7 +908,9 @@ fn toolbar(
     // At rest the field is a plain filled shape; only focus draws a ring.
     let field = l.omnibox;
     draw::round(ctx, field, RADIUS, theme.field)?;
-    if shell.editing {
+    // On a new tab the large field takes the typing (see `new_tab_content`).
+    let on_new_tab = tab.is_some_and(|t| t.state == LoadState::Internal);
+    if shell.editing && !on_new_tab {
         draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
     }
     let shown = tab
@@ -907,13 +919,15 @@ fn toolbar(
         .unwrap_or_default();
     security_icon(ctx, field, &shown, theme)?;
     let inner = Area::new(field.x + 32.0, field.y, field.w - 44.0, field.h);
-    if shell.editing {
+    if shell.editing && !on_new_tab {
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
         return text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme).map(Some);
     }
     if shown.is_empty() {
-        let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        draw::label(ctx, hint, inner, ui, theme.faint)?;
+        if !on_new_tab {
+            let hint = shell.lang.text(Text::OmniboxPlaceholder);
+            draw::label(ctx, hint, inner, ui, theme.faint)?;
+        }
     } else {
         origin(ctx, inner, &shown, shell, ui, theme)?;
     }
@@ -1219,7 +1233,7 @@ fn page_content(
         return draw::round(ctx, a, RADIUS, theme.page);
     };
     match &tab.state {
-        LoadState::Internal => new_tab_page(ctx, a, shell, theme),
+        LoadState::Internal => new_tab_page(ctx, a, theme),
         LoadState::Failed(message) => {
             message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell.details_open, shell, theme)
         }
@@ -1235,27 +1249,94 @@ fn page_content(
     }
 }
 
-fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell, theme: &Theme) -> AureaResult<()> {
-    draw::round(ctx, a, RADIUS, theme.page)?;
-    let family = shell.lang.font_family();
-    let title = Font::new(family, 40.0).weight(FontWeight::Bold);
-    let hint = Font::new(family, 14.0);
-    let mid = a.y + a.h * 0.38;
-    draw::centred(
-        ctx,
-        "Rune",
-        Area::new(a.x, mid - 50.0, a.w, 50.0),
-        &title,
-        theme.text,
-    )?;
-    let line = Area::new(a.x, mid + 10.0, a.w, 24.0);
+/// The new tab page's background; its content is drawn by `new_tab_content`.
+fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, theme: &Theme) -> AureaResult<()> {
+    draw::round(ctx, a, RADIUS, theme.page)
+}
+
+/// The large search field on a new tab: centred, a little above the middle.
+pub fn new_tab_field(page: Area) -> Area {
+    let w = (page.w - 96.0).clamp(240.0, 560.0);
+    Area::new(page.x + (page.w - w) / 2.0, page.y + page.h * 0.3, w, 44.0)
+}
+
+/// Tiles of the most visited pages under the search field, four to a row.
+pub fn new_tab_tiles(page: Area, count: usize) -> Vec<Area> {
+    const W: f32 = 128.0;
+    const H: f32 = 96.0;
+    const GAP: f32 = 12.0;
+    let field = new_tab_field(page);
+    let per_row = 4usize;
+    let row_w = per_row as f32 * W + (per_row as f32 - 1.0) * GAP;
+    let x0 = page.x + (page.w - row_w) / 2.0;
+    let y0 = field.bottom() + 56.0;
+    (0..count)
+        .map(|i| {
+            let (col, row) = ((i % per_row) as f32, (i / per_row) as f32);
+            Area::new(x0 + col * (W + GAP), y0 + row * (H + GAP), W, H)
+        })
+        .collect()
+}
+
+/// The new tab page's search field, its most visited tiles and a plain hint.
+/// Returns the caret rectangle when the field takes typing.
+fn new_tab_content(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<Option<Rect>> {
+    let field = new_tab_field(l.page);
+    draw::round(ctx, field, RADIUS, theme.field)?;
+    let inner = Area::new(field.x + 16.0, field.y, field.w - 32.0, field.h);
+    let caret = if shell.editing {
+        draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
+        let hint = shell.lang.text(Text::OmniboxPlaceholder);
+        Some(text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme)?)
+    } else {
+        draw::label(ctx, shell.lang.text(Text::OmniboxPlaceholder), inner, ui, theme.faint)?;
+        None
+    };
     draw::centred(
         ctx,
         shell.lang.text(Text::NewTabHint),
-        line,
-        &hint,
+        Area::new(field.x, field.bottom() + 12.0, field.w, 20.0),
+        &Font::new(shell.lang.font_family(), 12.0),
         theme.dim,
-    )
+    )?;
+
+    let profile = snapshot.profile;
+    let visits = shell.history.most_visited(profile, 8);
+    for (area, entry) in new_tab_tiles(l.page, visits.len()).into_iter().zip(&visits) {
+        if area.contains(shell.mouse) {
+            draw::round(ctx, area, RADIUS, theme.hover)?;
+        }
+        let icon = Area::new(area.x + (area.w - 32.0) / 2.0, area.y + 14.0, 32.0, 32.0);
+        match shell.icons.get(profile, &entry.url).cloned() {
+            Some(known) => {
+                if known.is_dark() && theme.is_dark {
+                    draw::round(ctx, Area::new(icon.x - 2.0, icon.y - 2.0, icon.w + 4.0, icon.h + 4.0), 6.0, Color::rgba(255, 255, 255, 34))?;
+                }
+                let image = aurea::render::Image::new(known.width, known.height, known.rgba.to_vec());
+                ctx.draw_image_rect(&image, icon.rect())?;
+            }
+            None => match host_of(&entry.url) {
+                Some(host) => {
+                    let font = Font::new(shell.lang.font_family(), 14.0).weight(FontWeight::Bold);
+                    letter_tile(ctx, icon, host, &font, theme)?;
+                }
+                None => icons::draw(ctx, icon, Icon::Globe, theme.dim)?,
+            },
+        }
+        let title = if entry.title.is_empty() { suggest::host(&entry.url).to_string() } else { entry.title.clone() };
+        let label = Area::new(area.x + 8.0, area.y + 58.0, area.w - 16.0, 20.0);
+        let small = Font::new(shell.lang.font_family(), 12.0);
+        let shown = draw::fit(ctx, &title, label.w, &small)?;
+        draw::centred(ctx, &shown, label, &small, theme.text)?;
+    }
+    Ok(caret)
 }
 
 /// Where an error page's controls sit inside the page card `a`.
