@@ -20,12 +20,16 @@ const ROW: f32 = 62.0;
 const GROUP_GAP: f32 = 18.0;
 /// The first picture row: the four window pictures. The second: the two old modes.
 const PICTURES: f32 = 132.0;
-const PICTURES2: f32 = 100.0;
+const PICTURES2: f32 = 112.0;
+/// The preset pictures' row: its picture and caption, then a 12 px gap to the next row.
+const PRESET_ROW: f32 = 104.0;
+/// The Bar group's padding above and below its rows, as the Layout group has above.
+const BAR_PAD: f32 = 8.0;
 /// The window picture of a choice.
 const THUMB_W: f32 = 112.0;
 const THUMB_H: f32 = 68.0;
-const LAYOUT_BOX: f32 = PICTURES + PICTURES2 + 2.0 * ROW;
-const BAR_BOX: f32 = 4.0 * ROW;
+const LAYOUT_BOX: f32 = PRESET_ROW + PICTURES2 + 2.0 * ROW;
+const BAR_BOX: f32 = 4.0 * ROW + 2.0 * BAR_PAD;
 const LOOK_BOX: f32 = PICTURES + 3.0 * ROW;
 const LANGUAGE_BOX: f32 = ROW;
 
@@ -145,11 +149,12 @@ pub fn build(size: (f32, f32), scroll: f32) -> Built {
     boxes.push(layout);
     let slot = w / 4.0;
     for (i, preset) in Preset::ALL.into_iter().enumerate() {
-        items.push((Item::Preset(preset), Area::new(x + i as f32 * slot, y + 8.0, slot, PICTURES - 8.0)));
+        items.push((Item::Preset(preset), Area::new(x + i as f32 * slot, y + 8.0, slot, PRESET_ROW - 8.0)));
     }
-    let modes_y = y + PICTURES;
+    // The modes sit on the preset grid, starting at the left column.
+    let modes_y = y + PRESET_ROW;
     for (i, mode) in [TabLayout::Sidebar, TabLayout::OneLine].into_iter().enumerate() {
-        items.push((Item::Mode(mode), Area::new(x + i as f32 * w / 2.0, modes_y, w / 2.0, PICTURES2)));
+        items.push((Item::Mode(mode), Area::new(x + i as f32 * slot, modes_y, slot, PICTURES2)));
     }
     let sites_row = Area::new(x, modes_y + PICTURES2, w, ROW);
     items.push((Item::SitesEdge, sites_row));
@@ -160,7 +165,7 @@ pub fn build(size: (f32, f32), scroll: f32) -> Built {
     captions.push((Text::GroupBar, Area::new(x, y, w, CAPTION)));
     y += CAPTION;
     boxes.push(Area::new(x, y, w, BAR_BOX));
-    let floating = Area::new(x, y, w, ROW);
+    let floating = Area::new(x, y + BAR_PAD, w, ROW);
     items.push((Item::Floating, floating));
     let place_row = Area::new(x, floating.bottom(), w, ROW);
     for (i, place) in [Place::Start, Place::Middle, Place::End].into_iter().enumerate() {
@@ -493,8 +498,12 @@ fn text_pair(
     small: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
-    draw::text(ctx, name, row.x + 16.0, row.y + 10.0, ui, theme.text)?;
-    draw::text(ctx, note, row.x + 16.0, row.y + 30.0, small, theme.dim)
+    // The name and its note are centred on the row, as its controls are.
+    const NAME: f32 = 18.0;
+    const NOTE: f32 = 16.0;
+    let top = row.y + (row.h - (NAME + NOTE)) / 2.0;
+    draw::text(ctx, name, row.x + 16.0, top, ui, theme.text)?;
+    draw::text(ctx, note, row.x + 16.0, top + NAME, small, theme.dim)
 }
 
 /// A switch: an accent track when on, a knob on the right.
