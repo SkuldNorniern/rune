@@ -346,9 +346,17 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
     let Some(frame) = page.browser.reflow() else {
         return;
     };
+    let decoded = context.surfaces.lock().images.get(&tab).cloned().unwrap_or_default();
+    let fresh = decode_images(&frame, &decoded);
     let mut state = context.surfaces.lock();
     if state.committed.get(&tab) != Some(&page.generation) {
         return;
+    }
+    if !fresh.is_empty() {
+        // Decoded pictures are shared, so growing the map copies only pointers.
+        let mut images = (*decoded).clone();
+        images.extend(fresh);
+        state.images.insert(tab, Arc::new(images));
     }
     let shown = state.publish(tab, frame, page.browser.scroll_offset().1, page.browser.caret_rect());
     drop(state);
@@ -685,6 +693,7 @@ async fn run(
                         }
                         state.publish(tab, frame, browser.scroll_offset().1, browser.caret_rect());
                         state.committed.insert(tab, generation);
+                        state.images.remove(&tab);
                         drop(state);
                         let title = browser.title().map(str::to_string);
                         page = Some(Document {
@@ -712,7 +721,6 @@ async fn run(
                         if let Some(document) = page.as_mut() {
                             page_requests(context, tab, generation, &mut document.browser);
                         }
-                        pending = load_images(context, tab, &mut page, &mut viewport, &mut rx).await;
                     }
                 }
             }
@@ -744,53 +752,8 @@ fn key_scroll(browser: &mut Browser, key: &str, shift: bool, page_height: f32) {
 /// Largest image file decoded.
 const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
-/// Fetches and decodes the committed page's images, then publishes a frame
-/// laid out with them. A command other than a resize stops the wait and is
-/// returned to be handled next.
-async fn load_images(
-    context: &LoadContext,
-    tab: TabId,
-    page: &mut Option<Document>,
-    viewport: &mut (u32, u32),
-    rx: &mut UnboundedReceiver<Command>,
-) -> Option<Command> {
-    let document = page.as_mut()?;
-    let loaded = {
-        let future = document.browser.load_images();
-        tokio::pin!(future);
-        loop {
-            tokio::select! {
-                loaded = &mut future => break loaded,
-                command = rx.recv() => match command {
-                    Some(Command::Resize(size)) => *viewport = size,
-                    Some(Command::Redraw) => {}
-                    Some(command) => return Some(command),
-                    None => return Some(Command::Close),
-                },
-            }
-        }
-    };
-    if !loaded {
-        return None;
-    }
-    document.browser.set_viewport_size(viewport.0, viewport.1);
-    let frame = document.browser.reflow()?;
-    let images = decode_images(&frame);
-    let mut state = context.surfaces.lock();
-    if state.committed.get(&tab) != Some(&document.generation) {
-        return None;
-    }
-    state.images.insert(tab, Arc::new(images));
-    let shown = state.publish(tab, frame, document.browser.scroll_offset().1, document.browser.caret_rect());
-    drop(state);
-    if shown {
-        context.sink.send(EngineEvent::FrameReady { tab });
-    }
-    None
-}
-
-/// The frame's images, each decoded once, on the engine's worker threads.
-pub(crate) fn decode_images(frame: &celeris::rendering::DisplayList) -> super::PageImages {
+/// The frame's images that are not in `known`, decoded on the engine's worker threads.
+pub(crate) fn decode_images(frame: &celeris::rendering::DisplayList, known: &super::PageImages) -> super::PageImages {
     let mut seen = std::collections::HashSet::new();
     // Images and masks share the map; a mask's key is kept apart from its URL.
     let pending: Vec<(String, &[u8], bool)> = frame
@@ -802,7 +765,7 @@ pub(crate) fn decode_images(frame: &celeris::rendering::DisplayList) -> super::P
             celeris::rendering::DisplayItem::Mask { url, data: Some(data), .. } => Some((super::mask_key(url), &data[..], true)),
             _ => None,
         })
-        .filter(|(key, _, _)| seen.insert(key.clone()))
+        .filter(|(key, _, _)| !known.contains_key(key) && seen.insert(key.clone()))
         .collect();
     let decoded = celeris::parallel::map(&pending, |(_, data, mask)| {
         if *mask { super::PageImage::decode_mask(data, MAX_IMAGE_BYTES) } else { super::PageImage::decode(data, MAX_IMAGE_BYTES) }
@@ -810,7 +773,7 @@ pub(crate) fn decode_images(frame: &celeris::rendering::DisplayList) -> super::P
     pending
         .into_iter()
         .zip(decoded)
-        .filter_map(|((key, _, _), image)| Some((key, image?)))
+        .map(|((key, _, _), image)| (key, Arc::new(image.unwrap_or(super::PageImage::Broken))))
         .collect()
 }
 

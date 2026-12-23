@@ -713,7 +713,7 @@ fn a_webp_image_on_the_page_is_decoded_for_painting() {
     }
     let decoded = decoded.expect("the page's images are decoded");
     let key = decoded.keys().find(|key| key.starts_with("data:image/webp")).expect("the webp image is decoded");
-    assert!(matches!(decoded.get(key), Some(super::super::PageImage::Raster(_))));
+    assert!(matches!(decoded.get(key).map(AsRef::as_ref), Some(super::super::PageImage::Raster(_))));
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
 
@@ -734,7 +734,7 @@ fn a_lossy_webp_image_on_the_page_is_decoded_for_painting() {
     }
     let decoded = decoded.expect("the page's images are decoded");
     let key = decoded.keys().find(|key| key.starts_with("data:image/webp")).expect("the lossy webp image is decoded");
-    assert!(matches!(decoded.get(key), Some(super::super::PageImage::Raster(_))));
+    assert!(matches!(decoded.get(key).map(AsRef::as_ref), Some(super::super::PageImage::Raster(_))));
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
 

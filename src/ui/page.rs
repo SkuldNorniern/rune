@@ -201,7 +201,7 @@ fn background(
     use crate::engine::celeris::PageImage;
     let mut joined = None;
     let picture = match fill {
-        BackgroundFill::Image { url, .. } => match images.and_then(|i| i.get(url)) {
+        BackgroundFill::Image { url, .. } => match images.and_then(|i| i.get(url)).map(AsRef::as_ref) {
             Some(picture) => Some(picture),
             None => return Ok(()),
         },
@@ -370,10 +370,10 @@ fn item_paint(
                 return Ok(());
             }
             let dest = aurea::render::Rect::new(*x, *y, *width, *height);
-            match images.and_then(|i| i.get(url)) {
+            match images.and_then(|i| i.get(url)).map(AsRef::as_ref) {
                 Some(crate::engine::celeris::PageImage::Raster(image)) => return ctx.draw_image_rect(image, dest),
                 Some(crate::engine::celeris::PageImage::Vector(vector)) => return vector.draw(ctx, dest, Color::rgb(0, 0, 0)),
-                None => {}
+                _ => {}
             }
             // Not decoded (yet): outline the box and show the alt text.
             if alt.is_empty() {
@@ -428,7 +428,7 @@ fn item_paint(
             }
             // Not decoded (yet): nothing, since a filled box would be wrong.
             let (r, g, b, a) = c.rgba();
-            match images.and_then(|i| i.get(&crate::engine::celeris::mask_key(url))) {
+            match images.and_then(|i| i.get(&crate::engine::celeris::mask_key(url))).map(AsRef::as_ref) {
                 Some(crate::engine::celeris::PageImage::Vector(vector)) => {
                     vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a))
                 }
@@ -436,7 +436,7 @@ fn item_paint(
                     let tinted = crate::engine::celeris::tint_mask(image, [r, g, b, a]);
                     ctx.draw_image_rect(&tinted, aurea::render::Rect::new(*x, *y, *width, *height))
                 }
-                None => Ok(()),
+                _ => Ok(()),
             }
         }
         DisplayItem::Vector {
@@ -700,7 +700,7 @@ mod tests {
             phase("images");
             let frame = browser.reflow().unwrap_or(frame);
             phase("layout");
-            let images = crate::engine::celeris::decode_images(&frame);
+            let images = crate::engine::celeris::decode_images(&frame, &Default::default());
             let height = super::content_height(&frame);
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
             let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
@@ -755,7 +755,7 @@ mod tests {
         }
         std::fs::write(output.join("followed.txt"), followed).unwrap();
         let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
-        let images = crate::engine::celeris::decode_images(&frame);
+        let images = crate::engine::celeris::decode_images(&frame, &Default::default());
         std::fs::write(output.join("content.txt"), content).unwrap();
         std::fs::write(output.join("dom.html"), browser.document_html().unwrap_or_default()).unwrap();
         let clean = |s: &str| s.replace(['\t', '\r', '\n'], " ");

@@ -69,12 +69,14 @@ struct SurfaceState {
 }
 
 /// A page's decoded images, by source as written in the page.
-pub type PageImages = HashMap<String, PageImage>;
+pub type PageImages = HashMap<String, Arc<PageImage>>;
 
 /// One decoded page image.
 pub enum PageImage {
     Raster(aurea::render::Image),
     Vector(aurea::render::VectorImage),
+    /// A file that is no image this browser can read; kept so it is not tried again.
+    Broken,
 }
 
 impl PageImage {
