@@ -115,6 +115,8 @@ pub struct Shell {
     select: Option<SelectPopup>,
     /// Asks for the application, carried out once the event is handled.
     requests: Vec<Request>,
+    /// Whether the window is fullscreen, as the window last reported it.
+    fullscreen: bool,
     /// Whether the console panel under the page is showing.
     console_open: bool,
     /// Eased values for hover, menus and loading.
@@ -750,6 +752,10 @@ impl Shell {
             return redraw;
         }
         match event {
+            WindowEvent::FullscreenChanged(on) => {
+                self.fullscreen = *on;
+                true
+            }
             WindowEvent::MouseMove { x, y, .. } => {
                 let before = self.hits.at(self.mouse);
                 self.mouse = (*x as f32, *y as f32);
@@ -1566,6 +1572,11 @@ impl Shell {
             Shortcut::MoveTabUp => self.step_tab(-1),
             Shortcut::MoveTabDown => self.step_tab(1),
             Shortcut::PreviousWorkspace => self.cycle_workspace(false),
+            Shortcut::Fullscreen => {
+                let on = !self.fullscreen;
+                self.requests.push(Request::Fullscreen(on));
+                true
+            }
             Shortcut::NewWorkspace => {
                 self.command(Command::CreateWorkspace { name: String::new() });
                 true
@@ -2079,6 +2090,7 @@ impl Shell {
             menu: None,
             select: None,
             requests: Vec::new(),
+            fullscreen: false,
             console_open: false,
             cursor: aurea::CursorIcon::Default,
             anim: motion::Motion::new(),
@@ -2279,6 +2291,7 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::F5 => Key::F5,
         KeyCode::Left => Key::Left,
         KeyCode::Right => Key::Right,
+        KeyCode::F11 => Key::F11,
         KeyCode::F12 => Key::F12,
         KeyCode::B => Key::B,
         KeyCode::Up => Key::Up,
@@ -2315,6 +2328,7 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::F5 => KeyCode::F5,
         Key::Left => KeyCode::Left,
         Key::Right => KeyCode::Right,
+        Key::F11 => KeyCode::F11,
         Key::F12 => KeyCode::F12,
         Key::B => KeyCode::B,
         Key::K => KeyCode::K,
@@ -2821,6 +2835,18 @@ mod interaction_tests {
         // Enter with nothing composing goes to the typed text (a search here), and leaves the field.
         shell.event(&key(KeyCode::Enter, false, false));
         assert!(!shell.editing);
+    }
+
+    #[test]
+    fn f11_asks_the_window_to_toggle_fullscreen_from_what_it_reported() {
+        let mut shell = shell(1);
+        shell.event(&key(KeyCode::F11, false, false));
+        assert_eq!(shell.requests.len(), 1);
+        assert!(matches!(shell.requests[0], Request::Fullscreen(true)));
+        shell.requests.clear();
+        shell.event(&WindowEvent::FullscreenChanged(true));
+        shell.event(&key(KeyCode::F11, false, false));
+        assert!(matches!(shell.requests[0], Request::Fullscreen(false)));
     }
 
     #[test]

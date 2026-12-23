@@ -43,6 +43,8 @@ pub enum WindowKind {
 pub enum Request {
     NewPrivateWindow,
     NewCelerisWindow,
+    /// Makes the window fullscreen, or leaves fullscreen. Needs the window itself.
+    Fullscreen(bool),
 }
 
 /// What an engine factory gets to build an engine for one window.
@@ -106,6 +108,7 @@ impl App {
         let result = match request {
             Request::NewPrivateWindow => self.open_window(WindowKind::Private, None).map(|_| ()),
             Request::NewCelerisWindow => self.open_window(WindowKind::EngineTest, None).map(|_| ()),
+            Request::Fullscreen(_) => Ok(()),
         };
         if let Err(e) = result {
             log::error!(target: "ui", "could not open a window: {e}");
@@ -230,6 +233,7 @@ impl App {
             saved_revision: None,
             tip: None,
             damage: None,
+            fullscreen: false,
             resizing: false,
             focus: None,
             tab_press: None,
@@ -328,7 +332,14 @@ impl App {
             }
             if let Some(app) = app.upgrade() {
                 for request in requests {
-                    app.handle(request);
+                    match request {
+                        Request::Fullscreen(on) => {
+                            if let Some(window) = cursor_window.upgrade() {
+                                let _ = window.set_fullscreen(on);
+                            }
+                        }
+                        other => app.handle(other),
+                    }
                 }
             }
         });
