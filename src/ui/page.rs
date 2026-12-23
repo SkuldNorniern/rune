@@ -59,26 +59,6 @@ pub fn control_at(list: &DisplayList, point: (f32, f32)) -> Option<Control> {
     })
 }
 
-/// The bottom edge of the lowest item.
-pub fn content_height(list: &DisplayList) -> f32 {
-    list.items().iter().fold(0.0f32, |max, item| {
-        let bottom = match item {
-            DisplayItem::Text { y, style, .. } => *y + style.line_height.max(style.size),
-            DisplayItem::Rectangle { y, height, .. }
-            | DisplayItem::Image { y, height, .. }
-            | DisplayItem::Button { y, height, .. }
-            | DisplayItem::Link { y, height, .. }
-            | DisplayItem::Control { y, height, .. }
-            | DisplayItem::RoundedBox { y, height, .. }
-            | DisplayItem::Mask { y, height, .. }
-            | DisplayItem::Background { y, height, .. }
-            | DisplayItem::Vector { y, height, .. } => *y + *height,
-            DisplayItem::Clip { .. } | DisplayItem::ClipRound { .. } | DisplayItem::ClipPath { .. } | DisplayItem::Shadow { .. } | DisplayItem::Unclip | DisplayItem::PushTransform { .. } | DisplayItem::PopTransform => 0.0,
-        };
-        max.max(bottom)
-    })
-}
-
 /// Paints `list` scrolled by `scroll` into the card `area`, clipped to its rounded corners.
 pub fn paint(
     ctx: &mut dyn DrawingContext,
@@ -310,7 +290,7 @@ pub fn scroll_thumb(
     scroll: f32,
     theme: &Theme,
 ) -> AureaResult<()> {
-    let content = content_height(list);
+    let content = list.height();
     if content <= area.h || area.h <= 0.0 {
         return Ok(());
     }
@@ -725,7 +705,7 @@ mod tests {
             let frame = browser.reflow().unwrap_or(frame);
             phase("layout");
             let images = crate::engine::celeris::decode_images(&frame, &Default::default());
-            let height = super::content_height(&frame);
+            let height = frame.height();
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
             let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
             write_shots(&dir, &stem, &frame, &images, height);
@@ -793,7 +773,7 @@ mod tests {
                 _ => (),
             }
         }
-        let height = super::content_height(&frame);
+        let height = frame.height();
         std::fs::write(output.join("summary.txt"), format!("url={url}\ntitle={}\nheight={height}\nitems={}\n", browser.title().unwrap_or(""), frame.items().len())).unwrap();
         std::fs::write(output.join("console.txt"), rx.try_iter().map(|(level, message)| format!("{level}: {message}\n")).collect::<String>()).unwrap();
         for (name, scroll) in [("top", 0.0), ("middle", (height * 0.5 - 400.0).max(0.0)), ("bottom", (height - 800.0).max(0.0))] {
@@ -850,7 +830,7 @@ mod tests {
             "<html><body><p id='target'></p><script>var target = document.getElementById('target'); target.setAttribute('style', 'font-size:48px;line-height:1.5;color:red;font-weight:500'); target.insertAdjacentText('beforeend', 'Large text \u{d55c}\u{ad6d}\u{c5b4}');</script></body></html>",
             "https://fixture.invalid/",
         ).await.unwrap();
-        assert!(content_height(&first) >= 72.0);
+        assert!(first.height() >= 72.0);
         let style = first.items().iter().find_map(|item| match item {
             DisplayItem::Text { style, .. } => Some(style), _ => None,
         }).unwrap();
