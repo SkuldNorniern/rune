@@ -13,7 +13,8 @@ use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
 use crate::browser::downloads::{Download, DownloadState};
 use crate::browser::{LoadState, ProfileId, TabId, WorkspaceId};
 
-pub const SIDEBAR: f32 = 232.0;
+/// Width of the sidebar when it only shows its icons.
+pub const COLLAPSED: f32 = 48.0;
 /// How fast hover highlights fade in and out, per second.
 /// How fast the context menu settles in.
 
@@ -91,13 +92,13 @@ pub struct Layout {
 const CONSOLE: f32 = 200.0;
 const CONSOLE_LINE: f32 = 18.0;
 
-pub fn layout((w, h): (f32, f32), console_open: bool) -> Layout {
+pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
     let console_h = if console_open {
         CONSOLE.min((h - TOOLBAR) / 2.0)
     } else {
         0.0
     };
-    let content_x = SIDEBAR;
+    let content_x = sb;
     let top = (TOOLBAR - BUTTON) / 2.0;
     let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
     let omnibox_x = content_x + 8.0 + 3.0 * (BUTTON + 4.0) + 6.0;
@@ -108,8 +109,8 @@ pub fn layout((w, h): (f32, f32), console_open: bool) -> Layout {
         (h - TOOLBAR - console_h - CARD_GAP).max(0.0),
     );
     Layout {
-        sidebar: Area::new(0.0, 0.0, SIDEBAR, h),
-        new_tab: Area::new(8.0, NEW_TAB_TOP, SIDEBAR - 16.0, ROW - 2.0),
+        sidebar: Area::new(0.0, 0.0, sb, h),
+        new_tab: Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 2.0),
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
@@ -122,11 +123,11 @@ pub fn layout((w, h): (f32, f32), console_open: bool) -> Layout {
 }
 
 /// Tab row `index` as it sits when the list is scrolled down by `scroll`.
-fn row(index: usize, scroll: f32) -> Area {
+fn row(index: usize, scroll: f32, sb: f32) -> Area {
     Area::new(
         8.0,
         ROWS_TOP + index as f32 * ROW - scroll,
-        SIDEBAR - 16.0,
+        sb - 16.0,
         ROW - 2.0,
     )
 }
@@ -136,11 +137,11 @@ const DOWNLOAD_ROWS: usize = 3;
 const DOWNLOADS_HEADER: f32 = 24.0;
 
 /// The download rows, newest at the top, for a window `height` tall.
-fn download_rows(height: f32, downloads: &[Download]) -> impl Iterator<Item = (Area, &Download)> {
+fn download_rows(height: f32, downloads: &[Download], sb: f32) -> impl Iterator<Item = (Area, &Download)> {
     let shown = downloads.len().min(DOWNLOAD_ROWS);
     downloads.iter().take(shown).enumerate().map(move |(i, d)| {
         let y = height - 8.0 - (shown - i) as f32 * ROW;
-        (Area::new(8.0, y, SIDEBAR - 16.0, ROW - 2.0), d)
+        (Area::new(8.0, y, sb - 16.0, ROW - 2.0), d)
     })
 }
 
@@ -153,23 +154,23 @@ fn downloads_top(height: f32, downloads: &[Download]) -> f32 {
 }
 
 /// The area the tab rows are clipped to and scroll within.
-pub fn tab_list(height: f32, downloads: &[Download]) -> Area {
+pub fn tab_list(height: f32, downloads: &[Download], sb: f32) -> Area {
     let end = if downloads.is_empty() {
         height
     } else {
         downloads_top(height, downloads) - 8.0
     };
-    Area::new(0.0, ROWS_TOP, SIDEBAR, (end - ROWS_TOP).max(0.0))
+    Area::new(0.0, ROWS_TOP, sb, (end - ROWS_TOP).max(0.0))
 }
 
 /// How far the tab list can scroll for `count` tabs in a window `height` tall.
-pub fn max_tab_scroll(height: f32, downloads: &[Download], count: usize) -> f32 {
+pub fn max_tab_scroll(height: f32, downloads: &[Download], count: usize, sb: f32) -> f32 {
     let content = count as f32 * ROW - 2.0;
-    (content - tab_list(height, downloads).h).max(0.0)
+    (content - tab_list(height, downloads, sb).h).max(0.0)
 }
 
-fn profile_area() -> Area {
-    Area::new(8.0, 4.0, SIDEBAR - 16.0, 32.0)
+fn profile_area(sb: f32) -> Area {
+    Area::new(8.0, 4.0, sb - 16.0, 32.0)
 }
 
 fn chip(index: usize) -> Area {
@@ -218,15 +219,15 @@ pub struct Hits {
 }
 
 impl Hits {
-    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32) -> Self {
-        let l = layout(size, false);
+    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
+        let l = layout(size, false, sb);
         let mut regions = vec![
             (l.back, Hit::Back),
             (l.forward, Hit::Forward),
             (l.reload, Hit::Reload),
             (l.omnibox, Hit::Omnibox),
             (l.new_tab, Hit::NewTab),
-            (profile_area(), Hit::Profile),
+            (profile_area(sb), Hit::Profile),
         ];
         for (i, workspace) in snapshot.workspaces.iter().enumerate() {
             let area = chip(i);
@@ -239,16 +240,16 @@ impl Hits {
         if add.right() <= l.sidebar.right() {
             regions.push((add, Hit::NewWorkspace));
         }
-        for (area, download) in download_rows(size.1, downloads) {
+        for (area, download) in download_rows(size.1, downloads, sb) {
             regions.push((area, Hit::Download(download.id)));
         }
         if zoom != 1.0 {
             regions.insert(0, (zoom_area(&l), Hit::Zoom));
         }
-        let list = tab_list(size.1, downloads);
+        let list = tab_list(size.1, downloads, sb);
         for (i, tab) in snapshot.tabs.iter().enumerate() {
             // Only the part of a row inside the list can be pointed at.
-            let full = row(i, tab_scroll);
+            let full = row(i, tab_scroll, sb);
             let visible = full.clipped(list);
             if visible.h <= 0.0 {
                 continue;
@@ -273,9 +274,10 @@ pub fn hit_test(
     downloads: &[Download],
     zoom: f32,
     tab_scroll: f32,
+    sb: f32,
     point: (f32, f32),
 ) -> Option<Hit> {
-    Hits::new(size, snapshot, downloads, zoom, tab_scroll).at(point)
+    Hits::new(size, snapshot, downloads, zoom, tab_scroll, sb).at(point)
 }
 
 /// The zoom indicator at the right end of the address field.
@@ -308,20 +310,21 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     shell.anim.frame();
     let size = (ctx.width() as f32, ctx.height() as f32);
     shell.size = size;
+    let sb = shell.sidebar_w();
     let theme = shell.theme();
-    let l = layout(size, shell.console_open);
+    let l = layout(size, shell.console_open, sb);
     shell.sync_viewport(l.page);
     let snapshot = shell.controller.snapshot();
     shell.images.retain(&snapshot.tabs);
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
     let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
-    let list = tab_list(size.1, shell.downloads.items());
+    let list = tab_list(size.1, shell.downloads.items(), sb);
     reveal(shell, &snapshot, list);
     shell.tab_scroll = shell
         .tab_scroll
-        .clamp(0.0, max_tab_scroll(size.1, shell.downloads.items(), snapshot.tabs.len()));
-    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll);
+        .clamp(0.0, max_tab_scroll(size.1, shell.downloads.items(), snapshot.tabs.len(), sb));
+    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll, sb);
     let hovered = shell.hits.at(shell.mouse);
 
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
@@ -455,6 +458,7 @@ fn tooltip(
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
+    let sb = shell.sidebar_w();
     let loading = snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Loading);
     let Some(hit) = hovered.filter(|&h| tip_of(h, loading).is_some()) else {
         shell.tip = None;
@@ -482,7 +486,7 @@ fn tooltip(
         Hit::Reload => l.reload,
         Hit::NewTab => l.new_tab,
         Hit::NewWorkspace => chip(snapshot.workspaces.len()),
-        _ => profile_area(),
+        _ => profile_area(sb),
     };
     let label = shell.lang.text(text);
     let label_w = ctx.measure_text(label, ui)?.width;
@@ -643,7 +647,8 @@ fn sidebar(
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
-    let profile = profile_area();
+    let sb = shell.sidebar_w();
+    let profile = profile_area(sb);
     let t = hover(shell, Hit::Profile, hovered);
     highlight(ctx, profile, theme.surface, t, theme)?;
     // Profile and workspace dots show only when there is more than one profile to tell apart.
@@ -700,7 +705,7 @@ fn sidebar(
     );
     draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, quiet)?;
 
-    let list = tab_list(l.sidebar.h, shell.downloads.items());
+    let list = tab_list(l.sidebar.h, shell.downloads.items(), sb);
     ctx.save()?;
     ctx.clip_rect(list.rect())?;
     let result = tab_rows(ctx, &list, snapshot, shell, hovered, ui, theme);
@@ -708,7 +713,7 @@ fn sidebar(
     result?;
     restored?;
     tab_scroll_thumb(ctx, list, snapshot.tabs.len(), shell, theme)?;
-    downloads(ctx, l.sidebar.h, shell, hovered, ui, theme)
+    downloads(sb, ctx, l.sidebar.h, shell, hovered, ui, theme)
 }
 
 /// The tab rows that fall inside `list`; the caller clips to it.
@@ -721,8 +726,9 @@ fn tab_rows(
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<()> {
+    let sb = shell.sidebar_w();
     for (i, tab) in snapshot.tabs.iter().enumerate() {
-        let full = row(i, shell.tab_scroll);
+        let full = row(i, shell.tab_scroll, sb);
         if full.clipped(*list).h <= 0.0 {
             continue;
         }
@@ -782,6 +788,7 @@ fn tab_scroll_thumb(
 
 /// The latest downloads at the foot of the sidebar.
 fn downloads(
+    sb: f32,
     ctx: &mut dyn DrawingContext,
     height: f32,
     shell: &mut Shell,
@@ -801,9 +808,9 @@ fn downloads(
     }
     let top = downloads_top(height, &items);
     let small = Font::new(shell.lang.font_family(), 12.0);
-    let header = Area::new(16.0, top + 4.0, SIDEBAR - 32.0, DOWNLOADS_HEADER - 4.0);
+    let header = Area::new(16.0, top + 4.0, sb - 32.0, DOWNLOADS_HEADER - 4.0);
     draw::label(ctx, shell.lang.text(Text::Downloads), header, &small, theme.dim)?;
-    for (r, download) in download_rows(height, &items) {
+    for (r, download) in download_rows(height, &items, sb) {
         let t = hover(shell, Hit::Download(download.id), hovered);
         highlight(ctx, r, theme.surface, t, theme)?;
         let (icon, mut tint, status) = match download.state {
@@ -1234,10 +1241,10 @@ fn find_bar(
 
 /// Where a rename field goes: over the profile label, or over the new-tab
 /// row just under the workspace strip.
-pub fn rename_area(target: RenameTarget) -> Area {
+pub fn rename_area(target: RenameTarget, sb: f32) -> Area {
     match target {
-        RenameTarget::Profile(_) => profile_area(),
-        RenameTarget::Workspace(_) => Area::new(8.0, NEW_TAB_TOP, SIDEBAR - 16.0, ROW - 2.0),
+        RenameTarget::Profile(_) => profile_area(sb),
+        RenameTarget::Workspace(_) => Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 2.0),
     }
 }
 
@@ -1248,10 +1255,11 @@ fn rename_field(
     ui: &Font,
     theme: &Theme,
 ) -> AureaResult<Option<Rect>> {
+    let sb = shell.sidebar_w();
     let Some(rename) = &mut shell.rename else {
         return Ok(None);
     };
-    let field = rename_area(rename.target);
+    let field = rename_area(rename.target, sb);
     draw::round(ctx, field, RADIUS, theme.field)?;
     draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
     let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
@@ -1546,6 +1554,8 @@ fn console(
 
 #[cfg(test)]
 mod tests {
+    /// The default sidebar width the geometry tests lay out with.
+    const SB: f32 = 232.0;
     use super::*;
     use crate::app::Command;
     use crate::browser::DEFAULT_PROFILE;
@@ -1592,7 +1602,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let hits = Hits::new((1280.0, 820.0), &snapshot, &[], 1.0, 0.0);
+        let hits = Hits::new((1280.0, 820.0), &snapshot, &[], 1.0, 0.0, SB);
         assert_eq!(
             hits.at((20.0, 50.0)),
             Some(Hit::Workspace(WorkspaceId::new(1)))
@@ -1605,15 +1615,15 @@ mod tests {
     fn the_last_of_forty_tabs_is_reachable_by_scrolling() {
         let mut shell = shell_with_tabs(40, 0);
         let last = shell.controller.snapshot().tabs[39].id;
-        let list = tab_list(WINDOW.1, &[]);
+        let list = tab_list(WINDOW.1, &[], SB);
         // Unscrolled, the last row lies below the list.
         let below = (100.0, list.bottom() + 40.0);
-        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, below), None);
+        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, SB, below), None);
         assert!(shell.scroll_tabs(10_000.0));
-        assert_eq!(shell.tab_scroll, max_tab_scroll(WINDOW.1, &[], 40));
+        assert_eq!(shell.tab_scroll, max_tab_scroll(WINDOW.1, &[], 40, SB));
         let snapshot = shell.controller.snapshot();
         let point = (100.0, list.bottom() - 10.0);
-        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, point), Some(Hit::Tab(last)));
+        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, SB, point), Some(Hit::Tab(last)));
     }
 
     #[test]
@@ -1622,7 +1632,7 @@ mod tests {
         assert!(shell.scroll_tabs(300.0));
         let snapshot = shell.controller.snapshot();
         let target = snapshot.tabs[20].id;
-        let r = row(20, shell.tab_scroll);
+        let r = row(20, shell.tab_scroll, SB);
         shell.mouse = (r.x + 40.0, r.y + r.h / 2.0);
         assert!(shell.click(aurea::MouseButton::Left, aurea::Modifiers::default(), 1));
         assert_eq!(shell.controller.selected(), Some(target));
@@ -1631,18 +1641,18 @@ mod tests {
     #[test]
     fn a_selected_tab_is_scrolled_into_view() {
         let mut shell = shell_with_tabs(40, 0);
-        let list = tab_list(WINDOW.1, &[]);
+        let list = tab_list(WINDOW.1, &[], SB);
         let far = shell.controller.snapshot().tabs[35].id;
         shell.command(Command::SelectTab(far));
         let snapshot = shell.controller.snapshot();
         reveal(&mut shell, &snapshot, list);
-        let r = row(35, shell.tab_scroll);
+        let r = row(35, shell.tab_scroll, SB);
         assert_eq!(r.clipped(list).h, r.h, "the row is wholly inside the list");
     }
 
     #[test]
     fn a_short_list_does_not_scroll() {
-        assert_eq!(max_tab_scroll(WINDOW.1, &[], 3), 0.0);
+        assert_eq!(max_tab_scroll(WINDOW.1, &[], 3, SB), 0.0);
     }
 }
 

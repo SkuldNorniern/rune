@@ -8,13 +8,12 @@ use aurea::render::{DrawingContext, Font};
 
 use super::Request;
 use super::draw::{self, Area, POPUP_RADIUS, RADIUS, Theme};
-use super::view::SIDEBAR;
 use crate::app::Command;
 
 const ITEM: f32 = 32.0;
 /// A separator between groups takes this much height, not a whole row.
 const SEPARATOR: f32 = 9.0;
-const WIDTH: f32 = SIDEBAR - 16.0;
+const WIDTH: f32 = 216.0;
 const PAD: f32 = 4.0;
 /// Marks a checked item. Labels that start with it get a check column; the rest of the label is the item's text.
 pub const CHECK: &str = "\u{2713} ";

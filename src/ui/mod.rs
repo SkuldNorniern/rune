@@ -552,7 +552,7 @@ impl Shell {
     /// Scrolls the tab list by `dy` pixels, within its ends. True when it moved.
     fn scroll_tabs(&mut self, dy: f32) -> bool {
         let count = self.controller.snapshot().tabs.len();
-        let max = view::max_tab_scroll(self.size.1, self.downloads.items(), count);
+        let max = view::max_tab_scroll(self.size.1, self.downloads.items(), count, self.sidebar_w());
         let before = self.tab_scroll;
         self.tab_scroll = (self.tab_scroll + dy).clamp(0.0, max);
         self.tab_scroll != before
@@ -662,7 +662,7 @@ impl Shell {
                 self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
             }
             WindowEvent::Scroll(scroll)
-                if view::tab_list(self.size.1, self.downloads.items()).contains(self.mouse) =>
+                if view::tab_list(self.size.1, self.downloads.items(), self.sidebar_w()).contains(self.mouse) =>
             {
                 self.scroll_tabs(-scroll.delta_y as f32)
             }
@@ -1082,14 +1082,14 @@ impl Shell {
 
     fn click(&mut self, button: MouseButton, modifiers: aurea::Modifiers, clicks: u32) -> bool {
         if let Some(rename) = &self.rename {
-            if view::rename_area(rename.target).contains(self.mouse) {
+            if view::rename_area(rename.target, self.sidebar_w()).contains(self.mouse) {
                 return false;
             }
             self.rename = None;
         }
         let snapshot = self.controller.snapshot();
         let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
-        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.mouse);
+        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.sidebar_w(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
@@ -1130,7 +1130,7 @@ impl Shell {
         if button == MouseButton::Left
             && snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
         {
-            let page = view::layout(self.size, self.console_open).page;
+            let page = view::layout(self.size, self.console_open, self.sidebar_w()).page;
             let visits = self.history.most_visited(snapshot.profile, 8);
             if let Some(i) = view::new_tab_tiles(page, visits.len()).iter().position(|a| a.contains(self.mouse)) {
                 self.omnibox = TextInput::start(&visits[i].url);
@@ -1145,7 +1145,7 @@ impl Shell {
         if button == MouseButton::Left && self.editing {
             let rows = self.suggestion_rows();
             let new_tab = snapshot_is_new_tab(self);
-            let anchor = view::suggestion_anchor(&view::layout(self.size, self.console_open), new_tab);
+            let anchor = view::suggestion_anchor(&view::layout(self.size, self.console_open, self.sidebar_w()), new_tab);
             if let Some(i) = view::suggestion_at(anchor, rows.len(), self.mouse) {
                 let row = rows[i].clone();
                 return self.accept_suggestion(row);
@@ -1156,7 +1156,7 @@ impl Shell {
             && let Some(id) = tab
             && snapshot.selected_tab().is_some_and(|t| matches!(t.state, crate::browser::LoadState::Failed(_) | crate::browser::LoadState::Crashed))
         {
-            let controls = view::error_controls(view::layout(self.size, self.console_open).page);
+            let controls = view::error_controls(view::layout(self.size, self.console_open, self.sidebar_w()).page);
             if controls.reload.contains(self.mouse) {
                 return self.command(Command::Reload(id));
             }
@@ -1203,7 +1203,7 @@ impl Shell {
                 self.command(Command::SelectTab(id)) || was_editing
             }
             (MouseButton::Right, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.open_tab_menu(id),
-            (MouseButton::Right, None) if view::layout(self.size, self.console_open).sidebar.contains(self.mouse) => {
+            (MouseButton::Right, None) if view::layout(self.size, self.console_open, self.sidebar_w()).sidebar.contains(self.mouse) => {
                 self.open_sidebar_menu()
             }
             (MouseButton::Left, Some(Hit::Workspace(id))) => {
@@ -1298,6 +1298,9 @@ impl Shell {
                 true
             }
             Shortcut::NextWorkspace => self.cycle_workspace(true),
+            Shortcut::ToggleSidebar => self.toggle_sidebar(),
+            Shortcut::MoveTabUp => self.step_tab(-1),
+            Shortcut::MoveTabDown => self.step_tab(1),
             Shortcut::PreviousWorkspace => self.cycle_workspace(false),
         }
     }
@@ -1432,6 +1435,31 @@ impl Shell {
     fn toggle_maximized(&mut self) {
         if let Some(window) = &self.window {
             let _ = window.set_maximized(!window.is_maximized());
+        }
+    }
+
+    /// Collapses the sidebar to its icons, or opens it again, and remembers that.
+    fn toggle_sidebar(&mut self) -> bool {
+        self.registry.borrow_mut().change_settings(|s| s.sidebar_collapsed = !s.sidebar_collapsed);
+        true
+    }
+
+    /// Moves the selected tab one place up (-1) or down (1) in its workspace.
+    fn step_tab(&mut self, delta: isize) -> bool {
+        let snapshot = self.controller.snapshot();
+        let Some(tab) = snapshot.selected else { return false };
+        let Some(at) = snapshot.tabs.iter().position(|t| t.id == tab) else { return false };
+        let Some(to) = at.checked_add_signed(delta) else { return false };
+        self.command(Command::MoveTab { tab, index: to })
+    }
+
+    /// The sidebar's width now: its saved width, or the icon strip when collapsed.
+    pub fn sidebar_w(&self) -> f32 {
+        let settings = self.registry.borrow().settings();
+        if settings.sidebar_collapsed {
+            view::COLLAPSED
+        } else {
+            settings.sidebar_width as f32
         }
     }
 
@@ -1790,6 +1818,9 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::Left => Key::Left,
         KeyCode::Right => Key::Right,
         KeyCode::F12 => Key::F12,
+        KeyCode::B => Key::B,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
         _ => return None,
     })
 }
@@ -1810,6 +1841,9 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::Left => KeyCode::Left,
         Key::Right => KeyCode::Right,
         Key::F12 => KeyCode::F12,
+        Key::B => KeyCode::B,
+        Key::Up => KeyCode::Up,
+        Key::Down => KeyCode::Down,
     }
 }
 

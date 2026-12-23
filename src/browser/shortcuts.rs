@@ -18,6 +18,9 @@ pub enum Shortcut {
     Forward,
     NextWorkspace,
     PreviousWorkspace,
+    ToggleSidebar,
+    MoveTabUp,
+    MoveTabDown,
     DevTools,
 }
 
@@ -37,6 +40,9 @@ pub enum Key {
     Equals,
     Minus,
     Zero,
+    B,
+    Up,
+    Down,
 }
 
 /// Held modifiers. `ctrl` is Command on macOS.
@@ -47,7 +53,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 13] = [
+const KEYS: [Key; 16] = [
     Key::T,
     Key::W,
     Key::L,
@@ -61,6 +67,9 @@ const KEYS: [Key; 13] = [
     Key::Equals,
     Key::Minus,
     Key::Zero,
+    Key::B,
+    Key::Up,
+    Key::Down,
 ];
 
 /// Every key and modifier combination that is a shortcut.
@@ -100,6 +109,9 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::Left, true, false, true) => Some(Shortcut::PreviousWorkspace),
         (Key::Right, true, false, true) => Some(Shortcut::NextWorkspace),
         (Key::F12, false, false, false) => Some(Shortcut::DevTools),
+        (Key::B, true, false, false) => Some(Shortcut::ToggleSidebar),
+        (Key::Up, true, true, false) => Some(Shortcut::MoveTabUp),
+        (Key::Down, true, true, false) => Some(Shortcut::MoveTabDown),
         _ => None,
     }
 }
@@ -117,7 +129,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 18);
+        assert_eq!(all.len(), 21);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 

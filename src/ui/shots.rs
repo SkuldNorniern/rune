@@ -249,7 +249,7 @@ fn scenario_pictures() {
 
         // A tooltip under Back, after its delay.
         let (mut shell, _log) = sample(Lang::En, appearance);
-        let back = layout(WINDOW_F, false).back;
+        let back = layout(WINDOW_F, false, 232.0).back;
         shell.mouse = (back.x + back.w / 2.0, back.y + back.h / 2.0);
         shell.tip = Some((Hit::Back, std::time::Instant::now() - std::time::Duration::from_secs(1)));
         let rgba = render(&mut shell, WINDOW);

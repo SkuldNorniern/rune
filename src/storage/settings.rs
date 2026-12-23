@@ -31,11 +31,20 @@ impl ThemeChoice {
     }
 }
 
+/// The sidebar's width range and its default, in pixels.
+pub const SIDEBAR_MIN: u32 = 180;
+pub const SIDEBAR_MAX: u32 = 360;
+pub const SIDEBAR_DEFAULT: u32 = 232;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Site icons in tabs; off puts titles at the left edge.
     pub show_icons: bool,
     pub theme: ThemeChoice,
+    /// Width of the sidebar in pixels, 180 to 360.
+    pub sidebar_width: u32,
+    /// Whether the sidebar shows only its icons.
+    pub sidebar_collapsed: bool,
 }
 
 impl Default for Settings {
@@ -43,6 +52,8 @@ impl Default for Settings {
         Self {
             show_icons: true,
             theme: ThemeChoice::System,
+            sidebar_width: SIDEBAR_DEFAULT,
+            sidebar_collapsed: false,
         }
     }
 }
@@ -58,6 +69,12 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
         match key.as_str() {
             "show_icons" => settings.show_icons = value != "0",
             "theme" => settings.theme = ThemeChoice::parse(&value).unwrap_or_default(),
+            "sidebar_width" => {
+                if let Ok(width) = value.parse::<u32>() {
+                    settings.sidebar_width = width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+                }
+            }
+            "sidebar_collapsed" => settings.sidebar_collapsed = value == "1",
             _ => {}
         }
     }
@@ -69,6 +86,8 @@ pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> 
     let tx = conn.transaction()?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('show_icons', ?1)", params![if settings.show_icons { "1" } else { "0" }])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('theme', ?1)", params![settings.theme.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidebar_width', ?1)", params![settings.sidebar_width.to_string()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidebar_collapsed', ?1)", params![if settings.sidebar_collapsed { "1" } else { "0" }])?;
     tx.commit()
 }
 
@@ -84,6 +103,8 @@ mod tests {
         let changed = Settings {
             show_icons: false,
             theme: ThemeChoice::Dark,
+            sidebar_width: 300,
+            sidebar_collapsed: true,
         };
         save(&mut conn, &changed).expect("save");
         assert_eq!(load(&conn).expect("load"), changed);
