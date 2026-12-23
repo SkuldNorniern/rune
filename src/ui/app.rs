@@ -220,6 +220,7 @@ impl App {
             viewport_sent: None,
             writer,
             saved_revision: None,
+            tip: None,
             icons: IconStore::new(kind == WindowKind::Normal),
         }));
 

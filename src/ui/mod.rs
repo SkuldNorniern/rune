@@ -141,6 +141,8 @@ pub struct Shell {
     saved_revision: Option<u64>,
     /// Site icons seen by this window; normal windows keep them on disk.
     icons: IconStore,
+    /// The icon button the pointer rests on, and since when: its tooltip waits a moment.
+    tip: Option<(Hit, std::time::Instant)>,
 }
 
 impl Shell {
@@ -1450,6 +1452,7 @@ impl Shell {
             viewport_sent: None,
             writer: None,
             saved_revision: None,
+            tip: None,
             icons: IconStore::new(false),
         };
         (shell, log)

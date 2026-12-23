@@ -349,11 +349,93 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     if let Some(area) = l.console {
         console(ctx, area, &snapshot, shell, &ui, &theme)?;
     }
+    tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
     if shell.menu.is_some() {
         let t = shell.anim.to(Anim::Menu, 1.0, MENU_RATE);
         if let Some(menu) = &shell.menu {
             menu.draw(ctx, size, shell.mouse, &ui, t, &theme)?;
         }
+    }
+    Ok(())
+}
+
+/// How long the pointer rests on an icon button before its tooltip shows.
+const TIP_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The tooltip of an icon button and its shortcut (empty when it has none).
+fn tip_of(hit: Hit, loading: bool) -> Option<(Text, &'static str)> {
+    Some(match hit {
+        Hit::Back => (Text::TipBack, "Alt+Left"),
+        Hit::Forward => (Text::TipForward, "Alt+Right"),
+        Hit::Reload if loading => (Text::TipStop, ""),
+        Hit::Reload => (Text::TipReload, "Ctrl+R"),
+        Hit::NewTab => (Text::TipNewTab, "Ctrl+T"),
+        Hit::NewWorkspace => (Text::TipNewWorkspace, ""),
+        Hit::Profile => (Text::TipProfile, ""),
+        _ => return None,
+    })
+}
+
+/// A small label under an icon button, once the pointer has rested there for
+/// `TIP_DELAY`. Waiting frames are kept busy so the tooltip appears on time.
+fn tooltip(
+    ctx: &mut dyn DrawingContext,
+    l: &Layout,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    hovered: Option<Hit>,
+    size: (f32, f32),
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let loading = snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Loading);
+    let Some(hit) = hovered.filter(|&h| tip_of(h, loading).is_some()) else {
+        shell.tip = None;
+        return Ok(());
+    };
+    let since = match shell.tip {
+        Some((shown, at)) if shown == hit => at,
+        _ => {
+            let now = std::time::Instant::now();
+            shell.tip = Some((hit, now));
+            now
+        }
+    };
+    if since.elapsed() < TIP_DELAY {
+        shell.anim.keep_busy();
+        return Ok(());
+    }
+    if shell.menu.is_some() {
+        return Ok(());
+    }
+    let Some((text, shortcut)) = tip_of(hit, loading) else { return Ok(()) };
+    let anchor = match hit {
+        Hit::Back => l.back,
+        Hit::Forward => l.forward,
+        Hit::Reload => l.reload,
+        Hit::NewTab => l.new_tab,
+        Hit::NewWorkspace => chip(snapshot.workspaces.len()),
+        _ => profile_area(),
+    };
+    let label = shell.lang.text(text);
+    let label_w = ctx.measure_text(label, ui)?.width;
+    let (gap, key_w) = if shortcut.is_empty() {
+        (0.0, 0.0)
+    } else {
+        (16.0, ctx.measure_text(shortcut, ui)?.width)
+    };
+    let width = label_w + gap + key_w + 20.0;
+    let height = 26.0;
+    let x = (anchor.x + anchor.w / 2.0 - width / 2.0).clamp(4.0, (size.0 - width - 4.0).max(4.0));
+    let y = anchor.bottom() + 6.0;
+    let area = Area::new(x, y, width, height);
+    draw::shadow(ctx, area, RADIUS, theme.shadow)?;
+    draw::round(ctx, area, RADIUS, theme.raised)?;
+    draw::round_outline(ctx, area, RADIUS, 1.0, theme.border)?;
+    draw::label(ctx, label, Area::new(x + 10.0, y, label_w + 1.0, height), ui, theme.text)?;
+    if !shortcut.is_empty() {
+        let key_x = x + width - 10.0 - key_w;
+        draw::text(ctx, shortcut, key_x, y + (height - ui.size) / 2.0, ui, theme.faint)?;
     }
     Ok(())
 }
@@ -370,8 +452,12 @@ fn sidebar(
     let profile = profile_area();
     let t = hover(shell, Hit::Profile, hovered);
     highlight(ctx, profile, theme.surface, t, theme)?;
+    // Profile and workspace dots show only when there is more than one profile to tell apart.
+    let several = shell.registry.borrow().profiles().len() > 1;
     let dot = Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0);
-    draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
+    if several {
+        draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
+    }
     let name = shell.profile_label();
     let label = Area::new(profile.x + 24.0, profile.y, profile.w - 48.0, profile.h);
     draw::label(ctx, &name, label, ui, theme.text)?;
@@ -394,7 +480,9 @@ fn sidebar(
         draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
         // Whose profile the workspace browses with.
         let dot = Area::new(c.right() - 7.0, c.bottom() - 7.0, 5.0, 5.0);
-        draw::round(ctx, dot, 2.5, draw::profile_color(theme, workspace.profile))?;
+        if several {
+            draw::round(ctx, dot, 2.5, draw::profile_color(theme, workspace.profile))?;
+        }
     }
     let add = chip(snapshot.workspaces.len());
     if add.right() <= l.sidebar.right() {
@@ -406,14 +494,15 @@ fn sidebar(
     let t = hover(shell, Hit::NewTab, hovered);
     highlight(ctx, l.new_tab, theme.surface, t, theme)?;
     let plus = Area::new(l.new_tab.x + 8.0, l.new_tab.y, icons::SIZE, l.new_tab.h);
-    icons::draw(ctx, plus, Icon::Plus, theme.text)?;
+    let quiet = draw::mix(theme.dim, theme.text, t);
+    icons::draw(ctx, plus, Icon::Plus, quiet)?;
     let text = Area::new(
         l.new_tab.x + TEXT_LEFT,
         l.new_tab.y,
         l.new_tab.w - TEXT_LEFT - 8.0,
         l.new_tab.h,
     );
-    draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, theme.text)?;
+    draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, quiet)?;
 
     let list = tab_list(l.sidebar.h, shell.downloads.items());
     ctx.save()?;
@@ -634,18 +723,20 @@ fn loading_bar(
         return Ok(());
     }
     shell.anim.keep_busy();
-    let track = Area::new(page.x, TOOLBAR - 2.0, page.w, 2.0);
-    let phase = (shell.anim.time() * 0.8).fract();
+    // Inside the card's top edge, clipped to its rounded corners.
+    let track = Area::new(page.x, page.y, page.w, 2.0);
+    let phase = if shell.reduced_motion { 0.5 } else { (shell.anim.time() * 0.8).fract() };
     let width = page.w * 0.3;
     let x = page.x + (phase * 1.3 - 0.3) * page.w;
     let left = x.max(track.x);
     let right = (x + width).min(track.right());
     if right > left {
-        draw::fill(
-            ctx,
-            Area::new(left, track.y, right - left, track.h),
-            theme.accent,
-        )?;
+        ctx.save()?;
+        draw::clip_round(ctx, page, RADIUS)?;
+        let result = draw::fill(ctx, Area::new(left, track.y, right - left, track.h), theme.accent);
+        let restored = ctx.restore();
+        result?;
+        restored?;
     }
     Ok(())
 }
@@ -680,12 +771,11 @@ fn toolbar(
     let t = hover(shell, Hit::Reload, hovered);
     button(ctx, l.reload, reload, can_reload, t, theme)?;
 
+    // At rest the field is a plain filled shape; only focus draws a ring.
     let field = l.omnibox;
     draw::round(ctx, field, RADIUS, theme.field)?;
     if shell.editing {
         draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
-    } else {
-        draw::round_outline(ctx, field, RADIUS, 1.0, theme.border)?;
     }
     let shown = tab
         .filter(|t| t.state != LoadState::Internal)
