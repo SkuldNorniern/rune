@@ -483,3 +483,113 @@ fn ctrl_a_then_copy_keeps_the_line_breaks() {
     assert!(text.contains("first") && text.contains("second"), "got {text:?}");
     assert!(text.contains('\n'), "the two paragraphs keep a line break between them, got {text:?}");
 }
+
+/// A heavy page for the lag probe: a field, a clock a timer updates (when busy), and 2000 rows with listeners.
+fn heavy_page(busy: bool) -> String {
+    let rows: String = (0..2000).map(|i| format!("<div class='c'><span>item {i}</span></div>")).collect();
+    let interval = if busy { 16 } else { 3_600_000 };
+    format!(
+        "<html><head><style>body{{margin:0;font:14px sans-serif}} #f{{display:block;height:30px;width:300px}} \
+         #clock{{height:20px}} .c{{height:30px;box-sizing:border-box;border-bottom:1px solid #ddd}} .c:hover{{background:#eef}}\
+         </style></head><body><input id='f'><div id='clock'>0</div>{rows}<script>\
+         var rows = document.querySelectorAll('.c');\
+         for (var i = 0; i < rows.length; i++) {{ rows[i].addEventListener('mousemove', function(){{}}); \
+           rows[i].addEventListener('click', function(){{}}); rows[i].addEventListener('wheel', function(){{}}); }}\
+         document.addEventListener('mousemove', function(){{}}); document.addEventListener('keydown', function(){{}});\
+         document.addEventListener('input', function(){{}});\
+         var n = 0; setInterval(function(){{ document.getElementById('clock').textContent = 'tick ' + (n++); }}, {interval});\
+         </script></body></html>"
+    )
+}
+
+/// Sends `commands` and waits until the page has handled them: a context menu request is answered
+/// with an event and never repaints, so its answer comes after everything sent before it.
+/// Returns the time to that answer and how many frames arrived meanwhile.
+fn lag_sample(rig: &mut Rig, commands: Vec<EngineCommand>) -> (Duration, usize) {
+    let tab = rig.tab;
+    let start = Instant::now();
+    for command in commands {
+        rig.engine.handle(command);
+    }
+    rig.engine.handle(EngineCommand::PageContextMenu { tab, x: 0.0, y: 0.0 });
+    let end = Instant::now() + Duration::from_secs(20);
+    let mut frames = 0;
+    loop {
+        while let Some(event) = rig.events.try_recv() {
+            match event {
+                EngineEvent::FrameReady { .. } => frames += 1,
+                EngineEvent::ContextMenu { .. } => return (start.elapsed(), frames),
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < end, "the page never answered");
+        std::hint::spin_loop();
+    }
+}
+
+fn lag_row_y(i: usize) -> f32 {
+    65.0 + 30.0 * (i % 60) as f32
+}
+
+/// Timing probe: each kind of input on a heavy page, idle and busy. Run in a release build:
+/// `cargo test --release --lib lag_probe -- --ignored --nocapture`.
+#[test]
+#[ignore = "timing probe; run in release with --ignored --nocapture"]
+fn lag_probe() {
+    let tab = TabId::new(TAB);
+    type Make = fn(usize, TabId) -> Vec<EngineCommand>;
+    let kinds: [(&str, Make); 7] = [
+        ("baseline (ack only)", |_, _| Vec::new()),
+        ("move, hover changes", |i, tab| {
+            let y = if i % 2 == 0 { 65.0 } else { 95.0 };
+            vec![EngineCommand::PagePointerMove { tab, x: 100.0, y }]
+        }),
+        ("move, same element", |i, tab| {
+            let d = (i % 2) as f32;
+            vec![EngineCommand::PagePointerMove { tab, x: 100.0 + d, y: 65.0 + d }]
+        }),
+        ("wheel", |i, tab| {
+            let dy = if i % 2 == 0 { 40.0 } else { -40.0 };
+            vec![EngineCommand::PageWheel { tab, x: 300.0, y: 300.0, dy }]
+        }),
+        ("click (down + up)", |i, tab| {
+            let y = lag_row_y(i);
+            vec![
+                EngineCommand::PagePointerDown { tab, x: 5.0, y, button: 0, clicks: 1 },
+                EngineCommand::PagePointerUp { tab, x: 5.0, y, button: 0 },
+            ]
+        }),
+        ("key ArrowDown/Up", |i, tab| {
+            let key = if i % 2 == 0 { "ArrowDown" } else { "ArrowUp" };
+            vec![EngineCommand::PageKey { tab, key: key.into(), code: key.into(), modifiers: Default::default(), pressed: true }]
+        }),
+        ("typing in a field", |_, tab| vec![EngineCommand::PageText { tab, text: "a".into() }]),
+    ];
+    for busy in [false, true] {
+        let mut rig = Rig::new(&heavy_page(busy));
+        let focus = rig.click(50.0, 15.0);
+        let _ = focus;
+        eprintln!("--- {} page: time from event to answer (ms), frames per event", if busy { "busy" } else { "idle" });
+        for (name, make) in kinds {
+            if name.starts_with("typing") {
+                rig.click(50.0, 15.0);
+            }
+            let mut times = Vec::new();
+            let mut frames = 0;
+            for i in 0..60 {
+                let (took, shown) = lag_sample(&mut rig, make(i, tab));
+                times.push(took.as_secs_f64() * 1000.0);
+                frames += shown;
+            }
+            let mut sorted = times.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let avg = times.iter().sum::<f64>() / times.len() as f64;
+            eprintln!(
+                "{name:<22} avg {avg:7.3}  median {:7.3}  worst {:7.3}  frames/event {:.2}",
+                sorted[sorted.len() / 2],
+                sorted[sorted.len() - 1],
+                frames as f64 / 60.0
+            );
+        }
+    }
+}

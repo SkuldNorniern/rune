@@ -207,6 +207,10 @@ struct Document {
     generation: u64,
     /// The element the pointer was last reported over, to repaint only on a change.
     hovered: Option<usize>,
+    /// The page's timers changed it and the frame is not yet repainted.
+    repaint_due: bool,
+    /// Timer-driven repaints wait until this, so input never queues behind a run of them.
+    repaint_after: std::time::Instant,
 }
 
 enum LoadResult {
@@ -309,13 +313,20 @@ fn pump(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport
         Some(document) => document.browser.pump(),
         None => false,
     };
-    if let Some(document) = page.as_mut()
-        && document.browser.take_memory_stop()
-    {
+    let Some(document) = page.as_mut() else { return };
+    if document.browser.take_memory_stop() {
         context.sink.send(EngineEvent::MemoryStopped { tab, generation: document.generation });
     }
-    if ran {
-        reflow(context, tab, page, viewport);
+    document.repaint_due |= ran;
+    // A repaint costs about as long as the last one; waiting twice that between them keeps input free.
+    if !document.repaint_due || std::time::Instant::now() < document.repaint_after {
+        return;
+    }
+    let started = std::time::Instant::now();
+    reflow(context, tab, page, viewport);
+    let cost = started.elapsed();
+    if let Some(document) = page.as_mut() {
+        document.repaint_after = std::time::Instant::now() + cost * 2;
     }
 }
 
@@ -333,7 +344,9 @@ async fn next_command(
         if page.is_none() {
             return rx.recv().await;
         }
+        // Input first: when both are ready, a command goes before the page's timers.
         tokio::select! {
+            biased;
             command = rx.recv() => return command,
             _ = tick.tick() => pump(context, tab, page, viewport),
         }
@@ -341,9 +354,20 @@ async fn next_command(
 }
 
 fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
+    frame(context, tab, page, viewport, true);
+}
+
+/// A frame for a scroll or a selection: the page's last layout is reused unless it changed.
+fn repaint(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
+    frame(context, tab, page, viewport, false);
+}
+
+fn frame(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32), laid_out: bool) {
     let Some(page) = page else { return };
+    page.repaint_due = false;
     page.browser.set_viewport_size(viewport.0, viewport.1);
-    let Some(frame) = page.browser.reflow() else {
+    let drawn = if laid_out { page.browser.reflow() } else { page.browser.repaint() };
+    let Some(frame) = drawn else {
         return;
     };
     let decoded = context.surfaces.lock().images.get(&tab).cloned().unwrap_or_default();
@@ -494,9 +518,11 @@ async fn run(
                 let generation = document.generation;
                 page_requests(context, tab, generation, &mut document.browser);
                 // A change of element can change `:hover` and a drag the selection; other moves repaint nothing.
-                if under != document.hovered || document.browser.is_dragging() {
+                if under != document.hovered {
                     document.hovered = under;
                     reflow(context, tab, &mut page, viewport);
+                } else if document.browser.is_dragging() {
+                    repaint(context, tab, &mut page, viewport);
                 }
             }
             Command::Wheel { mut x, mut y, mut dy } => {
@@ -517,7 +543,7 @@ async fn run(
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
                     if scrolled {
-                        reflow(context, tab, &mut page, viewport);
+                        repaint(context, tab, &mut page, viewport);
                     }
                 }
             }
@@ -547,7 +573,7 @@ async fn run(
                     let (x, y) = document.browser.scroll_offset();
                     document.browser.scroll_to(x, y + dy);
                 }
-                reflow(context, tab, &mut page, viewport);
+                repaint(context, tab, &mut page, viewport);
             }
             Command::Key { key, code, modifiers, pressed } => {
                 if let Some(document) = page.as_mut() {
@@ -571,7 +597,13 @@ async fn run(
                     page_requests(context, tab, generation, &mut document.browser);
                     clipboard_requests(context, tab, &mut document.browser);
                 }
-                reflow(context, tab, &mut page, viewport);
+                // A key that only scrolls the page keeps the layout; any other key may change the page.
+                let scroll_key = matches!(key.as_str(), "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown" | "Home" | "End" | " ");
+                if pressed && scroll_key {
+                    repaint(context, tab, &mut page, viewport);
+                } else {
+                    reflow(context, tab, &mut page, viewport);
+                }
             }
             Command::Text(text) => {
                 if let Some(document) = page.as_mut() {
@@ -700,6 +732,8 @@ async fn run(
                             browser,
                             generation,
                             hovered: None,
+                            repaint_due: false,
+                            repaint_after: std::time::Instant::now(),
                         });
                         context.sink.send(EngineEvent::NavigationCommitted {
                             tab,
