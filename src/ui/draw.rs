@@ -55,17 +55,18 @@ pub struct Theme {
 
 impl Theme {
     pub const LIGHT: Self = Self {
-        surface: Color::rgb(246, 247, 249),
+        // Warm neutrals and the orange accent of the chosen look (plan/23, look 2).
+        surface: Color::rgb(248, 247, 244),
         page: Color::rgb(255, 255, 255),
         raised: Color::rgb(255, 255, 255),
-        field: Color::rgb(236, 238, 242),
-        hover: Color::rgb(225, 228, 234),
-        pressed: Color::rgb(212, 216, 224),
-        border: Color::rgb(208, 212, 220),
-        text: Color::rgb(24, 27, 33),
-        dim: Color::rgb(92, 99, 112),
-        faint: Color::rgb(111, 118, 130),
-        accent: Color::rgb(56, 92, 230),
+        field: Color::rgb(241, 239, 235),
+        hover: Color::rgb(223, 219, 211),
+        pressed: Color::rgb(216, 212, 204),
+        border: Color::rgb(216, 212, 204),
+        text: Color::rgb(28, 27, 25),
+        dim: Color::rgb(111, 107, 100),
+        faint: Color::rgb(118, 113, 105),
+        accent: Color::rgb(194, 65, 12),
         on_accent: Color::rgb(255, 255, 255),
         error: Color::rgb(176, 46, 38),
         warn: Color::rgb(138, 85, 0),
@@ -77,18 +78,18 @@ impl Theme {
     };
 
     pub const DARK: Self = Self {
-        surface: Color::rgb(15, 17, 21),
-        page: Color::rgb(24, 27, 33),
-        raised: Color::rgb(34, 38, 46),
-        field: Color::rgb(34, 38, 46),
-        hover: Color::rgb(46, 51, 61),
-        pressed: Color::rgb(56, 62, 74),
-        border: Color::rgb(52, 57, 68),
-        text: Color::rgb(226, 230, 236),
-        dim: Color::rgb(134, 141, 153),
-        faint: Color::rgb(143, 150, 162),
-        accent: Color::rgb(118, 146, 255),
-        on_accent: Color::rgb(15, 17, 21),
+        surface: Color::rgb(30, 28, 26),
+        page: Color::rgb(25, 24, 23),
+        raised: Color::rgb(38, 35, 33),
+        field: Color::rgb(38, 35, 33),
+        hover: Color::rgb(42, 39, 36),
+        pressed: Color::rgb(52, 48, 44),
+        border: Color::rgb(52, 48, 44),
+        text: Color::rgb(240, 237, 232),
+        dim: Color::rgb(152, 146, 137),
+        faint: Color::rgb(163, 157, 148),
+        accent: Color::rgb(251, 139, 75),
+        on_accent: Color::rgb(28, 27, 25),
         error: Color::rgb(238, 112, 104),
         warn: Color::rgb(240, 190, 90),
         private: Color::rgb(190, 150, 255),
@@ -377,4 +378,16 @@ pub fn site_color(host: &str) -> Color {
     // FNV-1a: the same for every build, unlike the standard hasher.
     let hash = host.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
     PALETTE[(hash % PALETTE.len() as u64) as usize]
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use crate::ui::dock::contrast;
+
+    #[test]
+    fn text_on_the_accent_reads_at_four_and_a_half_to_one() {
+        // Light: white on #c2410c; dark: #1c1b19 on #fb8b4b.
+        assert!(contrast((255, 255, 255), (194, 65, 12)) >= 4.5);
+        assert!(contrast((28, 27, 25), (251, 139, 75)) >= 4.5);
+    }
 }
