@@ -258,3 +258,156 @@ fn scenario_pictures() {
 }
 
 const WINDOW_F: (f32, f32) = (1280.0, 820.0);
+
+/// A page with headings, text, a picture, a link and a button, in English and Korean.
+#[cfg(feature = "celeris")]
+const SAMPLE_PAGE: &str = r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Rune sample page</title>
+<style>
+body { font-family: sans-serif; margin: 0; padding: 28px; background: #ffffff; color: #1d1d22; }
+h1 { font-size: 30px; margin: 0 0 6px; }
+h2 { font-size: 19px; margin: 22px 0 6px; color: #3b3f73; }
+p { font-size: 15px; line-height: 1.6; margin: 6px 0; }
+.lead { color: #5b5f6b; }
+img { width: 320px; height: 160px; display: block; margin: 10px 0; }
+button { background: #3b5bdb; color: #ffffff; border: 0; padding: 9px 18px; font-size: 15px; }
+a { color: #3b5bdb; }
+</style></head><body>
+<h1>Rune sample page</h1>
+<p class="lead">A small local page with headings, text, a picture and a button.</p>
+<h2>Reading</h2>
+<p>Rune draws this page through the Celeris engine. The paragraph wraps across the card so that line length and spacing can be judged at both window sizes.</p>
+<img src="/picture.png" alt="Gradient sample">
+<p>한국어 문단도 함께 보입니다. 본문의 줄바꿈과 글꼴 크기를 확인하기 위한 예시입니다.</p>
+<p><a href="/next">A link to the next page</a></p>
+<button>Continue</button>
+</body></html>"#;
+
+/// Serves the sample page and its picture on loopback. Returns the page's URL.
+#[cfg(feature = "celeris")]
+fn serve_sample_page() -> String {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a loopback port");
+    let url = format!("http://{}/", listener.local_addr().expect("the address"));
+    let picture = {
+        let (w, h) = (320u32, 160u32);
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(&[(x * 255 / w) as u8, 90, (y * 255 / h) as u8, 255]);
+            }
+        }
+        aurea_image::encode_png(&aurea_image::Image::new(w, h, rgba)).expect("the picture encodes")
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+            let mut bytes = Vec::new();
+            let mut buffer = [0u8; 1024];
+            while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                match stream.read(&mut buffer) {
+                    Ok(count) if count > 0 => bytes.extend_from_slice(&buffer[..count]),
+                    _ => break,
+                }
+            }
+            let request = String::from_utf8_lossy(&bytes);
+            let path = request.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let (status, kind, body): (&str, &str, Vec<u8>) = if path == "/" {
+                ("200 OK", "text/html; charset=utf-8", SAMPLE_PAGE.as_bytes().to_vec())
+            } else if path == "/picture.png" {
+                ("200 OK", "image/png", picture.clone())
+            } else {
+                ("404 Not Found", "text/plain", b"not found".to_vec())
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        }
+    });
+    url
+}
+
+/// Renders the sample page into the selected tab's card through the Celeris engine,
+/// and hands its frames to `shell`. The returned engine and queue must stay alive.
+#[cfg(feature = "celeris")]
+fn load_sample_page(shell: &mut Shell, size: (u32, u32), sb: f32) -> (crate::engine::celeris::CelerisEngine, crate::engine::EventQueue) {
+    use std::sync::Arc;
+    use std::time::Duration;
+    use super::view::layout;
+    use crate::engine::celeris::CelerisEngine;
+    use crate::engine::{Engine, EngineCommand, event_queue};
+    let url = serve_sample_page();
+    let tab = shell.controller.snapshot().selected_tab().expect("a selected tab").id;
+    let (sink, events) = event_queue(256, None);
+    let family = shell.lang.font_family();
+    let mut engine = CelerisEngine::new(sink, Arc::new(crate::engine::celeris::AureaMeasure::new(family))).expect("the engine starts");
+    engine.handle(EngineCommand::CreateView { tab, profile: None });
+    let page = layout((size.0 as f32, size.1 as f32), false, sb).page;
+    engine.handle(EngineCommand::Resize { tab, x: 0, y: 0, width: page.w as u32, height: page.h as u32 });
+    engine.handle(EngineCommand::Navigate { tab, generation: 1, url });
+    let end = std::time::Instant::now() + Duration::from_secs(15);
+    while engine.surfaces().frame(tab).is_none() {
+        while events.try_recv().is_some() {}
+        assert!(std::time::Instant::now() < end, "the sample page did not render");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // The picture waits for the page image as well, so it is not drawn as a frame placeholder.
+    let end = std::time::Instant::now() + Duration::from_secs(15);
+    while engine.surfaces().images(tab).is_none_or(|images| images.is_empty()) {
+        while events.try_recv().is_some() {}
+        assert!(std::time::Instant::now() < end, "the sample picture did not load");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    shell.surfaces = Some(engine.surfaces());
+    (engine, events)
+}
+
+/// The window with a real page in its card: the base picture and the hover, focus,
+/// collapsed-sidebar and tab-drag states, in both languages and both sizes.
+#[cfg(feature = "celeris")]
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn real_page_pictures() {
+    use super::TabPress;
+    use super::view::{Hit, layout};
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui3".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    let themes = [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")];
+    for (appearance, theme) in themes {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            for size in [WINDOW, NARROW] {
+                for state in ["page", "hover", "focus", "collapsed", "drag"] {
+                    let (mut shell, _log) = sample(lang, appearance);
+                    if state == "collapsed" {
+                        shell.registry.borrow_mut().change_settings(|s| s.sidebar_collapsed = true);
+                    }
+                    let sb = shell.sidebar_w();
+                    let (_engine, _events) = load_sample_page(&mut shell, size, sb);
+                    let layout_now = layout((size.0 as f32, size.1 as f32), false, sb);
+                    match state {
+                        "hover" => {
+                            let back = layout_now.back;
+                            shell.mouse = (back.x + back.w / 2.0, back.y + back.h / 2.0);
+                        }
+                        "focus" => shell.focus = Some(Hit::Back),
+                        "drag" => {
+                            // The selected tab (fifth row) is dragged to the second row.
+                            let tab = shell.controller.snapshot().tabs[4].id;
+                            shell.tab_press = Some(TabPress { tab, origin: (sb / 2.0, 116.0 + 34.0 * 4.0), active: true });
+                            shell.mouse = (sb / 2.0, 116.0 + 34.0 * 1.0);
+                        }
+                        _ => {}
+                    }
+                    let rgba = render(&mut shell, size);
+                    write_png(&dir, &format!("{prefix}{theme}-{state}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+                }
+            }
+        }
+    }
+}
