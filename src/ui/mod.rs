@@ -1082,6 +1082,26 @@ impl Shell {
         self.open_page_menu(at.unwrap_or(self.mouse), url)
     }
 
+    /// The command for a Ctrl or Shift click on a link at `point` of the selected page: Ctrl
+    /// opens it in a background tab, Shift in a new tab. `None` for a plain click or no link.
+    #[cfg(feature = "celeris")]
+    fn modified_link_click(&self, point: (f32, f32), modifiers: aurea::Modifiers) -> Option<Command> {
+        let tab = self.selected()?;
+        let href = self
+            .surfaces
+            .as_ref()
+            .and_then(|s| s.frame(tab))
+            .and_then(|frame| page::link_at(&frame, point).map(str::to_string));
+        let base = self.controller.snapshot().tabs.iter().find(|t| t.id == tab).map(|t| t.url.clone())?;
+        let url = crate::browser::navigation::resolve_link(&base, &href?)?;
+        modified_click_command(modifiers.ctrl || modifiers.meta, modifiers.shift, url)
+    }
+
+    #[cfg(not(feature = "celeris"))]
+    fn modified_link_click(&self, _point: (f32, f32), _modifiers: aurea::Modifiers) -> Option<Command> {
+        None
+    }
+
     /// A middle press the page did not prevent opens the link under it in a background tab.
     fn middle_pressed(&mut self, tab: TabId, x: f32, y: f32, prevented: bool) -> bool {
         let _ = (tab, x, y);
@@ -1431,10 +1451,14 @@ impl Shell {
         }
         match (button, hit) {
             (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
+                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
+                // Ctrl or Shift on a link opens it in a new tab, and the page does not see the click.
+                if let Some(command) = self.modified_link_click((x, y), modifiers) {
+                    return self.command(command) || was_editing;
+                }
                 // The engine hit-tests the page, runs its scripts, and follows links.
                 self.page_focus = true;
                 self.page_press = Some(0);
-                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointerDown { x, y, button: 0, clicks }) || was_editing
             }
             (MouseButton::Middle, None) if self.page.contains(self.mouse) && tab.is_some() => {
@@ -2688,6 +2712,16 @@ struct TabPress {
     active: bool,
 }
 
+/// What a link opens as when it is clicked with the modifiers held: Ctrl (or Command) in a
+/// background tab, Shift alone in a new tab, and nothing for a plain click.
+pub(super) fn modified_click_command(ctrl: bool, shift: bool, url: String) -> Option<Command> {
+    match (ctrl, shift) {
+        (true, _) => Some(Command::OpenBackgroundTab { url }),
+        (false, true) => Some(Command::OpenTab { input: Some(url) }),
+        (false, false) => None,
+    }
+}
+
 #[cfg(test)]
 mod keyboard_tests {
     use super::*;
@@ -2835,6 +2869,19 @@ mod interaction_tests {
         // Enter with nothing composing goes to the typed text (a search here), and leaves the field.
         shell.event(&key(KeyCode::Enter, false, false));
         assert!(!shell.editing);
+    }
+
+    #[test]
+    fn ctrl_and_shift_clicks_on_links_open_tabs_and_plain_clicks_do_not() {
+        assert!(modified_click_command(false, false, "https://a/".into()).is_none());
+        assert!(matches!(
+            modified_click_command(true, false, "https://a/".into()),
+            Some(Command::OpenBackgroundTab { url }) if url == "https://a/"
+        ));
+        assert!(matches!(
+            modified_click_command(false, true, "https://a/".into()),
+            Some(Command::OpenTab { input: Some(url) }) if url == "https://a/"
+        ));
     }
 
     #[test]

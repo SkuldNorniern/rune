@@ -79,18 +79,30 @@ impl Rig {
 
     /// Lets the page thread finish what the last command started, and drops its events.
     /// Scroll and selection are published before the frame event, so this is enough.
-    pub fn settle(&mut self) {
+    pub fn settle(&mut self) -> Vec<EngineEvent> {
+        let mut seen = Vec::new();
         let end = Instant::now() + Duration::from_millis(80);
         while Instant::now() < end {
-            while self.events.try_recv().is_some() {}
+            seen.extend(std::iter::from_fn(|| self.events.try_recv()));
             std::thread::sleep(Duration::from_millis(2));
         }
-        while self.events.try_recv().is_some() {}
+        seen.extend(std::iter::from_fn(|| self.events.try_recv()));
+        seen
     }
 
-    pub fn send(&mut self, command: EngineCommand) {
+    /// Sends a command and returns the events it caused.
+    pub fn send(&mut self, command: EngineCommand) -> Vec<EngineEvent> {
         self.engine.handle(command);
-        self.settle();
+        self.settle()
+    }
+
+    /// A left click at (x, y): press and release.
+    pub fn click(&mut self, x: f32, y: f32) -> Vec<EngineEvent> {
+        let tab = self.tab;
+        self.send(EngineCommand::PagePointerDown { tab, x, y, button: 0, clicks: 1 });
+        let mut events = self.send(EngineCommand::PagePointerUp { tab, x, y, button: 0 });
+        events.extend(self.settle());
+        events
     }
 
     pub fn key(&mut self, key: &str, code: &str, shift: bool) {
@@ -175,4 +187,67 @@ fn a_wheel_over_a_nested_scroll_area_scrolls_that_area_first() {
     let tab = rig.tab;
     rig.send(EngineCommand::PageWheel { tab, x: 50.0, y: 50.0, dy: 120.0 });
     assert_eq!(rig.scroll(), 0.0, "the page does not move while the inner area can scroll");
+}
+
+/// A link block at the top left, 40 px high.
+fn link_page(href: &str, target: &str) -> String {
+    tall_page(&format!("<a id='l' href='{href}' target='{target}' style='display:block;height:40px;width:200px'>link</a>"))
+}
+
+fn navigations(events: &[EngineEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            EngineEvent::PageNavigation { url, .. } => Some(url.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_click_on_a_link_follows_it() {
+    let mut rig = Rig::new(&link_page("/next", ""));
+    let events = rig.click(10.0, 10.0);
+    let urls = navigations(&events);
+    assert!(urls.iter().any(|u| u.ends_with("/next")), "the link navigates, got {urls:?}");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_link_with_target_blank_asks_for_a_new_tab() {
+    let mut rig = Rig::new(&link_page("/blank", "_blank"));
+    let events = rig.click(10.0, 10.0);
+    let opened = events.iter().any(|e| matches!(e, EngineEvent::OpenTabRequested { url, .. } if url.ends_with("/blank")));
+    assert!(opened, "target=_blank opens a tab, got {:?}", navigations(&events));
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_middle_click_reports_the_press_for_a_background_tab() {
+    let mut rig = Rig::new(&link_page("/next", ""));
+    let tab = rig.tab;
+    let events = rig.send(EngineCommand::PagePointerDown { tab, x: 10.0, y: 10.0, button: 1, clicks: 1 });
+    assert!(events.iter().any(|e| matches!(e, EngineEvent::MiddlePressed { prevented: false, .. })));
+    rig.send(EngineCommand::PagePointerUp { tab, x: 10.0, y: 10.0, button: 1 });
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_drag_that_starts_on_a_link_is_not_a_click() {
+    let mut rig = Rig::new(&link_page("/next", ""));
+    let tab = rig.tab;
+    rig.send(EngineCommand::PagePointerDown { tab, x: 10.0, y: 10.0, button: 0, clicks: 1 });
+    rig.send(EngineCommand::PagePointerMove { tab, x: 120.0, y: 300.0 });
+    let events = rig.send(EngineCommand::PagePointerUp { tab, x: 120.0, y: 300.0, button: 0 });
+    assert!(navigations(&events).is_empty(), "a drag does not follow the link");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn an_in_page_anchor_moves_without_loading() {
+    let mut rig = Rig::new(&link_page("#sec", ""));
+    let events = rig.click(10.0, 10.0);
+    let urls = navigations(&events);
+    assert!(urls.iter().any(|u| u.ends_with("#sec")), "the anchor is followed in place, got {urls:?}");
 }
