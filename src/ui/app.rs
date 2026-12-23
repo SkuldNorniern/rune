@@ -240,6 +240,7 @@ impl App {
             resizing: false,
             focus: None,
             tab_press: None,
+            window_press: None,
             details_open: false,
             settings_open: false,
             button_press: None,

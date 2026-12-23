@@ -165,6 +165,8 @@ pub struct Shell {
     focus: Option<Hit>,
     /// A tab pressed with the pointer: a drag reorders it once the pointer moves.
     tab_press: Option<TabPress>,
+    /// A press on the top band, where the pointer drags the window once it moves `DRAG_START` pixels.
+    window_press: Option<(f32, f32)>,
     /// Whether an error page shows its technical detail.
     details_open: bool,
     /// The settings card is open over the window.
@@ -704,12 +706,17 @@ impl Shell {
     /// Handles one window event. Returns whether to redraw.
     fn event(&mut self, event: &WindowEvent) -> bool {
         self.sync_page_scheme();
+        // A release, anywhere, ends a press that was waiting to become a window move.
+        if matches!(event, WindowEvent::MouseButton { button: MouseButton::Left, pressed: false, .. }) {
+            self.window_press = None;
+        }
         // Losing the window closes its popups.
         if matches!(event, WindowEvent::Unfocused | WindowEvent::Minimized) {
             let open = self.menu.is_some();
             // The release of a held button may never arrive once the window is left.
             self.resizing = false;
             self.tab_press = None;
+            self.window_press = None;
             self.button_press = None;
             if let Some(button) = self.page_press.take() {
                 // Off the page, so nothing is clicked.
@@ -779,13 +786,23 @@ impl Shell {
             WindowEvent::MouseMove { x, y, .. } => {
                 let before = self.hits.at(self.mouse);
                 self.mouse = (*x as f32, *y as f32);
+                if let Some(origin) = self.window_press {
+                    let (dx, dy) = (self.mouse.0 - origin.0, self.mouse.1 - origin.1);
+                    if (dx * dx + dy * dy).sqrt() >= DRAG_START {
+                        self.window_press = None;
+                        if let Some(window) = &self.window {
+                            let _ = window.start_move();
+                        }
+                        return true;
+                    }
+                }
                 if self.resizing {
                     self.drag_sidebar(self.mouse.0);
                     return true;
                 }
                 if let Some(press) = self.tab_press.as_mut() {
                     let (dx, dy) = (self.mouse.0 - press.origin.0, self.mouse.1 - press.origin.1);
-                    if !press.active && (dx * dx + dy * dy).sqrt() > 6.0 {
+                    if !press.active && (dx * dx + dy * dy).sqrt() >= DRAG_START {
                         press.active = true;
                     }
                     return press.active;
@@ -1411,15 +1428,17 @@ impl Shell {
             return self.command(Command::OpenBackgroundTab { url }) || was_editing;
         }
         // The window's own caption buttons, and the top band to drag the window by.
-        if button == MouseButton::Left && self.window.is_some() {
-            if let Some(caption) = view::caption_at(self.size, self.mouse) {
+        if button == MouseButton::Left {
+            if self.window.is_some()
+                && let Some(caption) = view::caption_at(self.size, self.mouse)
+            {
                 return self.caption_pressed(caption);
             }
             if hit.is_none() && self.mouse.1 < view::TOOLBAR {
                 if clicks >= 2 {
                     self.toggle_maximized();
-                } else if let Some(window) = &self.window {
-                    let _ = window.start_move();
+                } else {
+                    self.window_press = Some(self.mouse);
                 }
                 return was_editing;
             }
@@ -2166,6 +2185,7 @@ impl Shell {
             resizing: false,
             focus: None,
             tab_press: None,
+            window_press: None,
             details_open: false,
             settings_open: false,
             button_press: None,
@@ -2729,6 +2749,9 @@ fn snapshot_is_new_tab(shell: &Shell) -> bool {
     shell.controller.snapshot().selected_tab().is_some_and(|t| t.state == LoadState::Internal)
 }
 
+/// Pointer travel, in pixels, before a press becomes a drag: a window, a tab or a sidebar edge.
+pub(super) const DRAG_START: f32 = 4.0;
+
 /// A tab pressed on: whether it has moved far enough to count as a drag.
 #[derive(Clone, Copy, Debug)]
 struct TabPress {
@@ -2863,6 +2886,48 @@ mod interaction_tests {
         let (x, y) = menu.item_center(shell.size, 0);
         shell.event(&pointer(MouseButton::Left, true, (x, y)));
         assert_eq!(shell.controller.snapshot().workspace, first);
+    }
+
+    fn move_to(at: (f32, f32)) -> WindowEvent {
+        WindowEvent::MouseMove { x: at.0 as _, y: at.1 as _, buttons: Default::default(), modifiers: Default::default(), pointer: aurea::window::PointerKind::Mouse, time: std::time::Duration::ZERO }
+    }
+
+    #[test]
+    fn a_top_band_press_becomes_a_window_move_only_after_the_drag_threshold() {
+        let mut shell = shell(2);
+        lay_out(&mut shell);
+        let empty = (0..1200).map(|x| x as f32).find(|&x| shell.hits.at((x, 8.0)).is_none()).expect("an empty spot on the top band");
+        shell.event(&pointer(MouseButton::Left, true, (empty, 8.0)));
+        assert!(shell.window_press.is_some(), "the press waits");
+        shell.event(&move_to((empty + 2.0, 8.0)));
+        assert!(shell.window_press.is_some(), "two pixels is still a click");
+        shell.event(&move_to((empty + 5.0, 8.0)));
+        assert!(shell.window_press.is_none(), "past the threshold the window move starts");
+    }
+
+    #[test]
+    fn a_release_ends_a_window_press_before_it_moves() {
+        let mut shell = shell(2);
+        lay_out(&mut shell);
+        shell.event(&pointer(MouseButton::Left, true, (600.0, 8.0)));
+        shell.event(&pointer(MouseButton::Left, false, (600.0, 8.0)));
+        shell.event(&move_to((640.0, 8.0)));
+        assert!(shell.window_press.is_none(), "a plain click never becomes a move");
+    }
+
+    #[test]
+    fn a_tab_needs_the_same_threshold_to_become_a_drag() {
+        let mut shell = shell(3);
+        lay_out(&mut shell);
+        let snapshot = shell.controller.snapshot();
+        let tab = snapshot.tabs[1].id;
+        let area = view::focus_area(Hit::Tab(tab), &snapshot, WINDOW, shell.sidebar_w(), 0.0, &[], 0).expect("the tab is on screen");
+        let (x, y) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        shell.event(&pointer(MouseButton::Left, true, (x, y)));
+        shell.event(&move_to((x + 3.0, y)));
+        assert!(!shell.tab_press.is_some_and(|p| p.active), "three pixels is still a click");
+        shell.event(&move_to((x + 5.0, y)));
+        assert!(shell.tab_press.is_some_and(|p| p.active), "past four pixels the tab drags");
     }
 
     #[test]
