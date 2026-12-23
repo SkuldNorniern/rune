@@ -705,3 +705,22 @@ fn memory_stop_marks_the_tab_until_it_navigates_again() {
     c.handle_event(EngineEvent::NavigationStarted { tab, generation: next });
     assert!(!c.snapshot().tabs[0].stopped_for_memory);
 }
+
+#[test]
+fn closing_a_page_opened_tab_goes_back_to_its_opener_first() {
+    let (mut c, _log) = controller();
+    let first = selected(&c);
+    c.dispatch(Command::OpenTab { input: None });
+    let other = selected(&c);
+    c.dispatch(Command::SelectTab(first));
+    // The page opens a tab from the first one: it lands next to it, before `other`.
+    assert!(c.handle_event(EngineEvent::OpenTabRequested {
+        tab: first,
+        url: "https://example.com/child".to_string(),
+        background: false,
+    }));
+    let child = selected(&c);
+    assert_eq!(c.snapshot().tabs.iter().map(|t| t.id).collect::<Vec<_>>(), vec![first, child, other]);
+    c.dispatch(Command::CloseTab(child));
+    assert_eq!(selected(&c), first, "the opener comes back before the neighbour");
+}

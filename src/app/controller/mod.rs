@@ -624,10 +624,14 @@ impl AppController {
                 log::debug!(target: "controller", "refused new tab request: {:?}", event);
                 return false;
             }
-            if *background {
-                self.open_background_tab(url.clone());
+            let opened = if *background {
+                self.open_background_tab(url.clone())
             } else {
                 self.open_tab(Some(url.clone()));
+                self.selected
+            };
+            if let Some(id) = opened {
+                self.set_opener(id, *tab);
             }
             return true;
         }
@@ -752,10 +756,17 @@ impl AppController {
 
     /// Adds a tab after the selected one without selecting it. It stays
     /// unloaded until the user selects it.
-    fn open_background_tab(&mut self, url: String) {
+    fn open_background_tab(&mut self, url: String) -> Option<TabId> {
         let id = self.next_tab_id();
         let index = self.tab_insert_index();
         self.tabs.insert(index, Tab::restored(id, self.current, &url, "", false));
+        Some(id)
+    }
+
+    fn set_opener(&mut self, id: TabId, opener: TabId) {
+        if let Some(tab) = self.tabs.iter_mut().find(|t| t.id() == id) {
+            tab.set_opener(opener);
+        }
     }
 
     /// Takes a tab out of the tab list, closing its view. Selection and an
@@ -789,7 +800,12 @@ impl AppController {
         let Some(workspace) = self.tab(id).map(Tab::workspace) else {
             return false;
         };
-        let next = self.neighbour(id);
+        // The tab that opened this one comes back first, if it is still open here.
+        let opener = self
+            .tab(id)
+            .and_then(Tab::opener)
+            .filter(|o| self.tab(*o).is_some_and(|t| t.workspace() == workspace));
+        let next = opener.or_else(|| self.neighbour(id));
         if self.selected == Some(id) {
             self.selected = None;
         }

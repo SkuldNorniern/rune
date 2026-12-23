@@ -92,6 +92,8 @@ pub struct Tab {
     favicon: Option<Favicon>,
     /// The page's scripts were stopped for memory; cleared by the next navigation.
     stopped_for_memory: bool,
+    /// The tab that opened this one from a page, while that tab is open.
+    opener: Option<TabId>,
 }
 
 impl Tab {
@@ -109,6 +111,7 @@ impl Tab {
             position: 0,
             favicon: None,
             stopped_for_memory: false,
+            opener: None,
         }
     }
 
@@ -138,6 +141,7 @@ impl Tab {
             position: 0,
             favicon: None,
             stopped_for_memory: false,
+            opener: None,
         }
     }
 
@@ -203,6 +207,14 @@ impl Tab {
 
     pub(crate) fn set_pinned(&mut self, pinned: bool) {
         self.pinned = pinned;
+    }
+
+    pub fn opener(&self) -> Option<TabId> {
+        self.opener
+    }
+
+    pub(crate) fn set_opener(&mut self, opener: TabId) {
+        self.opener = Some(opener);
     }
 
     pub fn stopped_for_memory(&self) -> bool {
