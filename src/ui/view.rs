@@ -48,7 +48,7 @@ fn highlight(
 pub const TOOLBAR: f32 = 46.0;
 const BUTTON: f32 = 32.0;
 /// Pitch of the tab rows; each row is two pixels shorter.
-const ROW: f32 = 34.0;
+pub const ROW: f32 = 34.0;
 const WORKSPACES_TOP: f32 = 40.0;
 const CHIP: f32 = 28.0;
 const NEW_TAB_TOP: f32 = 76.0;
@@ -74,6 +74,12 @@ pub enum Hit {
     NewWorkspace,
     Profile,
     Download(u64),
+    /// A remembered page on the new tab page, by its place in the grid.
+    Tile(usize),
+    /// The buttons of an error page.
+    ErrorReload,
+    ErrorBack,
+    ErrorDetails,
     /// The main menu button.
     Menu,
     /// The button that collapses the sidebar.
@@ -130,7 +136,7 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
 }
 
 /// Tab row `index` as it sits when the list is scrolled down by `scroll`.
-fn row(index: usize, scroll: f32, sb: f32) -> Area {
+pub fn row(index: usize, scroll: f32, sb: f32) -> Area {
     Area::new(
         8.0,
         ROWS_TOP + index as f32 * ROW - scroll,
@@ -190,11 +196,11 @@ pub fn sidebar_toggle(sb: f32) -> Area {
     }
 }
 
-fn profile_area(sb: f32) -> Area {
+pub fn profile_area(sb: f32) -> Area {
     Area::new(8.0, 4.0, (sb - 44.0).max(0.0), 32.0)
 }
 
-fn chip(index: usize) -> Area {
+pub fn chip(index: usize) -> Area {
     Area::new(
         16.0 + index as f32 * (CHIP + 6.0),
         WORKSPACES_TOP,
@@ -387,6 +393,15 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     suggestions(ctx, &l, &snapshot, shell, &ui, &theme)?;
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
     caption_bar(ctx, shell, &theme)?;
+    // Keyboard focus: a ring with a soft accent glow. The omnibox shows its own while typing.
+    if let Some(hit) = shell.focus.filter(|h| !(*h == Hit::Omnibox && shell.editing)) {
+        let tiles = shell.history.most_visited(snapshot.profile, 8).len();
+        if let Some(area) = focus_area(hit, &snapshot, size, sb, shell.tab_scroll, shell.downloads.items(), tiles) {
+            let glow = Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 110);
+            draw::shadow(ctx, area, RADIUS, glow)?;
+            draw::round_outline(ctx, area, RADIUS, FOCUS_RING, theme.accent)?;
+        }
+    }
     if let Some(window) = &shell.window {
         let max = caption_buttons(size.0)[1].1;
         window.set_maximize_area(Some(max.rect()))?;
@@ -1746,4 +1761,44 @@ pub fn drop_index(y: f32, scroll: f32, count: usize) -> usize {
     }
     let at = ((y - ROWS_TOP + scroll) / ROW + 0.5).floor();
     at.clamp(0.0, (count - 1) as f32) as usize
+}
+
+/// Where keyboard focus shows on `hit`, for the current window state. `None`
+/// when the control is not on screen.
+pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_scroll: f32, downloads: &[Download], tiles: usize) -> Option<Area> {
+    let l = layout(size, false, sb);
+    let list = tab_list(size.1, downloads, sb);
+    let new_tab = snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal);
+    let index_of = |id: TabId| snapshot.tabs.iter().position(|t| t.id == id);
+    let area = match hit {
+        Hit::Back => l.back,
+        Hit::Forward => l.forward,
+        Hit::Reload => l.reload,
+        Hit::Menu => l.menu,
+        Hit::Omnibox if new_tab => new_tab_field(l.page),
+        Hit::Omnibox => l.omnibox,
+        Hit::Sidebar => sidebar_toggle(sb),
+        Hit::Profile if !is_collapsed(sb) => profile_area(sb),
+        Hit::NewTab => l.new_tab,
+        Hit::Workspace(id) => {
+            let i = snapshot.workspaces.iter().position(|w| w.id == id)?;
+            chip(i)
+        }
+        Hit::NewWorkspace if !is_collapsed(sb) => chip(snapshot.workspaces.len()),
+        Hit::Tab(id) => {
+            let i = index_of(id)?;
+            let full = row(i, tab_scroll, sb);
+            let visible = full.clipped(list);
+            if visible.h <= 0.0 {
+                return None;
+            }
+            visible
+        }
+        Hit::Tile(i) if i < tiles => *new_tab_tiles(l.page, tiles).get(i)?,
+        Hit::ErrorReload => error_controls(l.page).reload,
+        Hit::ErrorBack => error_controls(l.page).back,
+        Hit::ErrorDetails => error_controls(l.page).details,
+        _ => return None,
+    };
+    Some(area)
 }

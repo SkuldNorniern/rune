@@ -149,6 +149,8 @@ pub struct Shell {
     tip: Option<(Hit, std::time::Instant)>,
     /// The sidebar edge is being dragged to a new width.
     resizing: bool,
+    /// The control keyboard focus is on, if any.
+    focus: Option<Hit>,
     /// A tab pressed with the pointer: a drag reorders it once the pointer moves.
     tab_press: Option<TabPress>,
     /// Whether an error page shows its technical detail.
@@ -605,6 +607,25 @@ impl Shell {
             let open = self.menu.is_some();
             self.close_popups();
             return open;
+        }
+        // Keyboard focus: Tab moves it, Enter and Space press the focused control.
+        if let WindowEvent::KeyInput { key, pressed: true, modifiers } = event
+            && !self.page_focus
+            && self.rename.is_none()
+            && self.find.is_none()
+            && self.menu.is_none()
+        {
+            if *key == KeyCode::Tab {
+                return self.move_focus(!modifiers.shift);
+            }
+            if self.focus.is_some() && !self.editing && matches!(key, KeyCode::Enter | KeyCode::Space) {
+                let hit = self.focus.take();
+                return hit.is_some_and(|hit| self.activate(hit));
+            }
+            if *key == KeyCode::Escape && self.focus.is_some() && !self.editing {
+                self.focus = None;
+                return true;
+            }
         }
         if self.menu.is_some()
             && let Some(redraw) = self.menu_event(event)
@@ -1132,6 +1153,8 @@ impl Shell {
     }
 
     fn click(&mut self, button: MouseButton, modifiers: aurea::Modifiers, clicks: u32) -> bool {
+        // A pointer press moves keyboard focus off the controls.
+        self.focus = None;
         if let Some(rename) = &self.rename {
             if view::rename_area(rename.target, self.sidebar_w()).contains(self.mouse) {
                 return false;
@@ -1575,6 +1598,83 @@ impl Shell {
         true
     }
 
+    /// Every control Tab reaches, in order, for the current page.
+    fn focus_order(&mut self) -> Vec<Hit> {
+        let snapshot = self.controller.snapshot();
+        let sb = self.sidebar_w();
+        let mut order = vec![Hit::Back, Hit::Forward, Hit::Reload, Hit::Omnibox, Hit::Menu];
+        match snapshot.selected_tab().map(|t| t.state.clone()) {
+            Some(LoadState::Internal) => {
+                let tiles = self.history.most_visited(snapshot.profile, 8).len();
+                order.extend((0..tiles).map(Hit::Tile));
+            }
+            Some(LoadState::Failed(_) | LoadState::Crashed) => {
+                order.extend([Hit::ErrorReload, Hit::ErrorBack, Hit::ErrorDetails]);
+            }
+            _ => {}
+        }
+        order.push(Hit::Sidebar);
+        if !view::is_collapsed(sb) {
+            order.push(Hit::Profile);
+            order.extend(snapshot.workspaces.iter().map(|w| Hit::Workspace(w.id)));
+            order.push(Hit::NewWorkspace);
+        }
+        order.push(Hit::NewTab);
+        order.extend(snapshot.tabs.iter().map(|t| Hit::Tab(t.id)));
+        order
+    }
+
+    /// Moves keyboard focus to the next (or previous) control, and keeps a tab row in view.
+    fn move_focus(&mut self, forward: bool) -> bool {
+        let order = self.focus_order();
+        if order.is_empty() {
+            return false;
+        }
+        let len = order.len();
+        let at = self.focus.and_then(|f| order.iter().position(|h| *h == f));
+        let next = match (at, forward) {
+            (None, true) => 0,
+            (None, false) => len - 1,
+            (Some(i), true) => (i + 1) % len,
+            (Some(i), false) => (i + len - 1) % len,
+        };
+        let hit = order[next];
+        self.editing = false;
+        self.focus = Some(hit);
+        if hit == Hit::Omnibox {
+            self.focus_omnibox();
+        }
+        if let Hit::Tab(id) = hit {
+            let snapshot = self.controller.snapshot();
+            if let Some(i) = snapshot.tabs.iter().position(|t| t.id == id) {
+                let sb = self.sidebar_w();
+                let list = view::tab_list(self.size.1, self.downloads.items(), sb);
+                let top = i as f32 * view::ROW;
+                if top < self.tab_scroll {
+                    self.tab_scroll = top;
+                } else if top + view::ROW > self.tab_scroll + list.h {
+                    self.tab_scroll = top + view::ROW - list.h;
+                }
+            }
+        }
+        true
+    }
+
+    /// Does what a click on `hit` does, for a control with keyboard focus.
+    fn activate(&mut self, hit: Hit) -> bool {
+        let snapshot = self.controller.snapshot();
+        let tiles = self.history.most_visited(snapshot.profile, 8).len();
+        let Some(area) = view::focus_area(hit, &snapshot, self.size, self.sidebar_w(), self.tab_scroll, self.downloads.items(), tiles) else {
+            return false;
+        };
+        let saved = self.mouse;
+        self.mouse = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        let changed = self.click(MouseButton::Left, aurea::Modifiers::default(), 1);
+        self.mouse = saved;
+        self.tab_press = None;
+        changed
+    }
+
     /// The sidebar's width now: its saved width, or the icon strip when collapsed.
     pub fn sidebar_w(&self) -> f32 {
         let settings = self.registry.borrow().settings();
@@ -1768,6 +1868,7 @@ impl Shell {
             saved_revision: None,
             tip: None,
             resizing: false,
+            focus: None,
             tab_press: None,
             details_open: false,
             window: None,
@@ -2306,4 +2407,50 @@ struct TabPress {
     tab: TabId,
     origin: (f32, f32),
     active: bool,
+}
+
+#[cfg(test)]
+mod keyboard_tests {
+    use super::*;
+
+    fn press(key: KeyCode, shift: bool) -> WindowEvent {
+        WindowEvent::KeyInput {
+            key,
+            pressed: true,
+            modifiers: aurea::Modifiers { shift, ..Default::default() },
+        }
+    }
+
+    #[test]
+    fn tab_walks_the_toolbar_and_enter_presses_the_focused_control() {
+        let (mut shell, _log) = Shell::for_test(Default::default(), Lang::En);
+        shell.editing = false;
+        shell.event(&press(KeyCode::Tab, false));
+        assert_eq!(shell.focus, Some(Hit::Back));
+        shell.event(&press(KeyCode::Tab, false));
+        assert_eq!(shell.focus, Some(Hit::Forward));
+        shell.event(&press(KeyCode::Tab, true));
+        assert_eq!(shell.focus, Some(Hit::Back));
+        // Tab past the omnibox: it starts editing, and the next Tab leaves it.
+        shell.focus = Some(Hit::Reload);
+        shell.event(&press(KeyCode::Tab, false));
+        assert_eq!(shell.focus, Some(Hit::Omnibox));
+        assert!(shell.editing);
+        shell.event(&press(KeyCode::Tab, false));
+        assert_eq!(shell.focus, Some(Hit::Menu));
+        assert!(!shell.editing);
+        // Enter on the menu button opens the main menu.
+        shell.event(&press(KeyCode::Enter, false));
+        assert!(shell.menu.is_some());
+        assert_eq!(shell.focus, None);
+    }
+
+    #[test]
+    fn escape_drops_focus() {
+        let (mut shell, _log) = Shell::for_test(Default::default(), Lang::En);
+        shell.editing = false;
+        shell.event(&press(KeyCode::Tab, false));
+        shell.event(&press(KeyCode::Escape, false));
+        assert_eq!(shell.focus, None);
+    }
 }

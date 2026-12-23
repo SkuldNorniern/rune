@@ -227,6 +227,7 @@ impl App {
             saved_revision: None,
             tip: None,
             resizing: false,
+            focus: None,
             tab_press: None,
             details_open: false,
             window: Some(Rc::clone(&window)),
