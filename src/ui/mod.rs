@@ -1588,7 +1588,7 @@ impl Shell {
                     let action = if sites { MenuAction::SetSitesEdge(edge) } else { MenuAction::SetBarEdge(edge) };
                     items.push((self.lang.text(text).to_string(), action));
                 }
-                self.menu = menu::Menu::new(settings::menu_at(size, self.settings_scroll, item), items);
+                self.menu = menu::Menu::anchored(settings::menu_at(size, self.settings_scroll, item), items);
                 self.anim.set(view::Anim::Menu, 0.0);
             }
             Some(settings::Item::Floating) => {
@@ -1626,7 +1626,7 @@ impl Shell {
                     .into_iter()
                     .map(|(choice, text)| (self.lang.text(text).to_string(), MenuAction::SetLanguage(choice)))
                     .collect();
-                self.menu = menu::Menu::new(settings::menu_at(size, self.settings_scroll, settings::Item::Language), items);
+                self.menu = menu::Menu::anchored(settings::menu_at(size, self.settings_scroll, settings::Item::Language), items);
                 self.anim.set(view::Anim::Menu, 0.0);
             }
             Some(settings::Item::Done) => self.settings_open = false,

@@ -85,7 +85,7 @@ impl Menu {
     pub fn area(&self, size: (f32, f32)) -> Area {
         let h = self.height_of(self.items.len()) + 2.0 * PAD;
         let y = self.at.1.min(size.1 - h - 4.0).max(4.0);
-        let x = if self.anchored {
+        let x = if self.anchored || super::dock::active() {
             self.at.0.min(size.0 - WIDTH - 4.0).max(4.0)
         } else {
             8.0
