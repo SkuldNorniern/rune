@@ -962,6 +962,14 @@ impl Shell {
                 self.settings_scroll = (self.settings_scroll - scroll.delta_y as f32).clamp(0.0, max);
                 self.settings_scroll != before
             }
+            WindowEvent::Scroll(scroll) if self.sites_under_pointer().is_some() => {
+                // The wheel over the site cells scrolls them when they do not all fit.
+                let Some((region, vertical, count)) = self.sites_under_pointer() else { return false };
+                let max = dock::max_site_scroll(region, vertical, count);
+                let before = self.site_scroll;
+                self.site_scroll = (self.site_scroll - scroll.delta_y as f32).clamp(0.0, max);
+                self.site_scroll != before
+            }
             WindowEvent::Scroll(scroll) if scroll.modifiers.command() => {
                 // Ctrl with the wheel zooms the page and never reaches it.
                 self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
@@ -2179,6 +2187,15 @@ impl Shell {
             self.command(Command::SelectTab(tab));
         }
         true
+    }
+
+    /// The site cells' region under the pointer, with its direction and site count.
+    fn sites_under_pointer(&self) -> Option<(Area, bool, usize)> {
+        let st = dock::state()?;
+        let (frame, controls) = dock::controls(self.size)?;
+        let region = controls.iter().find(|(c, a)| matches!(c, dock::Control::Sites) && a.contains(self.mouse)).map(|(_, a)| *a)?;
+        let vertical = if frame.fused { dock::is_vertical(st.settings.bar_edge) } else { dock::is_vertical(st.settings.sites_edge) };
+        Some((region, vertical, st.sites))
     }
 
     /// Moves the open site's selection to its next or previous page.
