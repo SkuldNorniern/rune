@@ -29,6 +29,8 @@ pub enum Anim {
     TabIn(TabId),
     /// A tab just closed: its row fades out where it was.
     Ghost(u64),
+    /// The window's caption buttons, fading in while the pointer is near them.
+    Caption,
 }
 
 /// The hover highlight of `hit`, eased: 0 untouched, 1 under the pointer.
@@ -528,7 +530,8 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
-    caption_bar(ctx, shell, &theme)?;
+    let shown = caption_shown(shell);
+    caption_bar(ctx, shell, &theme, shown)?;
     // Keyboard focus: an accent ring. The omnibox shows its own while typing.
     if let Some(hit) = shell.focus.filter(|h| !(*h == Hit::Omnibox && shell.editing)) {
         let tiles = shell.history.most_visited(snapshot.profile, 8).len();
@@ -585,13 +588,32 @@ pub fn caption_buttons(size: (f32, f32)) -> Vec<(Caption, Area)> {
         .collect()
 }
 
+/// How far the caption buttons have faded in, 0 hidden to 1 shown. They fade in over
+/// `DURATION` while the pointer is in the corner beside them and out once it leaves;
+/// the timer runs only during the fade, so an idle window keeps no frames busy.
+fn caption_shown(shell: &mut Shell) -> f32 {
+    let buttons = caption_buttons(shell.size);
+    let near = match (buttons.first(), buttons.last()) {
+        (Some((_, first)), Some((_, last))) => {
+            let zone = Area::new(first.x - CAPTION_NEAR_X, 0.0, last.right() - first.x + CAPTION_NEAR_X, first.bottom() + CAPTION_NEAR_Y);
+            zone.contains(shell.mouse)
+        }
+        _ => false,
+    };
+    shell.anim.to(Anim::Caption, if near { 1.0 } else { 0.0 })
+}
+
+/// How far left of and below the caption buttons the pointer still reveals them.
+const CAPTION_NEAR_X: f32 = 96.0;
+const CAPTION_NEAR_Y: f32 = 24.0;
+
 /// The caption button under `point`, if any.
 pub fn caption_at(size: (f32, f32), point: (f32, f32)) -> Option<Caption> {
     caption_buttons(size).into_iter().find(|(_, a)| a.contains(point)).map(|(c, _)| c)
 }
 
 /// The window's caption buttons: a hover fill (red for close) and their icons.
-fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme) -> AureaResult<()> {
+fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme, shown: f32) -> AureaResult<()> {
     let maximized = shell.window.as_ref().is_some_and(|w| w.is_maximized());
     // A blended window band takes the page colour; the island of a floating dock keeps the theme.
     let blend = super::dock_view::blended(shell, shell.size).filter(|_| !super::dock::floating_island());
@@ -607,14 +629,19 @@ fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme) -> Au
         None => *theme,
     };
     for (caption, a) in buttons {
+        if shown <= 0.0 {
+            break;
+        }
         let hot = a.contains(shell.mouse);
         let (fill, ink) = match caption {
             Caption::Close if hot => (Color::rgb(196, 43, 28), Color::rgb(255, 255, 255)),
             _ if hot => (theme.hover, theme.text),
             _ => (theme.surface, theme.dim),
         };
+        // Fill and ink fade from the surface behind them.
+        let ink = draw::mix(theme.surface, ink, shown);
         if hot {
-            draw::fill(ctx, a, fill)?;
+            draw::fill(ctx, a, draw::mix(theme.surface, fill, shown))?;
         }
         let icon = match caption {
             Caption::Minimize => Icon::Minimize,
