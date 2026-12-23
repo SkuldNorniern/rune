@@ -254,6 +254,12 @@ pub struct Hits {
 
 impl Hits {
     fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
+        if super::line::active(sb) {
+            let l = layout(size, false, sb);
+            let mut regions = vec![(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)];
+            regions.extend(super::line::hits(size, snapshot, tab_scroll));
+            return Self { regions };
+        }
         let l = layout(size, false, sb);
         let mut regions = vec![
             (l.back, Hit::Back),
@@ -350,16 +356,28 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
     let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
-    let list = tab_list(size.1, shell.downloads.items(), sb);
-    reveal(shell, &snapshot, list);
-    shell.tab_scroll = shell
-        .tab_scroll
-        .clamp(0.0, max_tab_scroll(size.1, shell.downloads.items(), snapshot.tabs.len(), sb));
+    let one_line = super::line::active(sb);
+    if one_line {
+        // Along the line, the scroll follows the selection only when the selection changes.
+        if shell.revealed != snapshot.selected {
+            shell.revealed = snapshot.selected;
+            let selected = snapshot.selected.and_then(|id| snapshot.tabs.iter().position(|t| t.id == id));
+            shell.tab_scroll = super::line::reveal(size, snapshot.tabs.len(), selected, shell.tab_scroll);
+        }
+    } else {
+        let list = tab_list(size.1, shell.downloads.items(), sb);
+        reveal(shell, &snapshot, list);
+    }
+    shell.tab_scroll = shell.tab_scroll.clamp(0.0, shell.max_tab_scroll_now(snapshot.tabs.len()));
     shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll, sb);
     let hovered = shell.hits.at(shell.mouse);
 
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
-    sidebar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    if one_line {
+        super::line::draw(ctx, size, &snapshot, shell, hovered, &ui, &theme)?;
+    } else {
+        sidebar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    }
     toolbar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
     if let Some(caret) = rename_field(ctx, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
@@ -370,7 +388,9 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     {
         shell.ime_area = Some(caret);
     }
-    zoom_indicator(ctx, &l, shell, hovered, &ui, &theme)?;
+    if !one_line {
+        zoom_indicator(ctx, &l, shell, hovered, &ui, &theme)?;
+    }
     // A focused page field places the input method's candidate window beside it.
     #[cfg(feature = "celeris")]
     if shell.page_focus
@@ -983,7 +1003,7 @@ fn downloads(
 
 /// A tab's favicon. Until it arrives, a loading ring while the page loads
 /// (still when reduced motion is on), and a globe otherwise.
-fn site_icon(
+pub(super) fn site_icon(
     ctx: &mut dyn DrawingContext,
     a: Area,
     tab: &TabSnapshot,
@@ -1081,7 +1101,7 @@ fn loading_bar(
     Ok(())
 }
 
-fn tab_label(shell: &Shell, tab: &TabSnapshot) -> String {
+pub(super) fn tab_label(shell: &Shell, tab: &TabSnapshot) -> String {
     if tab.state == LoadState::Internal {
         shell.lang.text(Text::NewTabTitle).to_string()
     } else {
@@ -1113,7 +1133,7 @@ fn toolbar(
     let t = hover(shell, Hit::Menu, hovered);
     button(ctx, l.menu, Icon::Menu, true, t, theme)?;
     // While editing, the address is typed in the panel (see `suggestions`).
-    if !shell.editing {
+    if !shell.editing && !super::line::active(l.sidebar.w) {
         title_button(ctx, l, snapshot, shell, hovered, ui, theme)?;
     }
     Ok(None)

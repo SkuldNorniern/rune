@@ -8,6 +8,7 @@ mod icons;
 mod images;
 mod lang;
 mod menu;
+mod line;
 mod motion;
 mod settings;
 #[cfg(test)]
@@ -567,9 +568,22 @@ impl Shell {
     }
 
     /// Scrolls the tab list by `dy` pixels, within its ends. True when it moved.
+    /// How far the tab list scrolls: down the sidebar, or along the one line.
+    pub(super) fn max_tab_scroll_now(&self, count: usize) -> f32 {
+        let sb = self.sidebar_w();
+        if line::active(sb) {
+            let selected = self.controller.snapshot().selected.and_then(|id| {
+                self.controller.snapshot().tabs.iter().position(|t| t.id == id)
+            });
+            line::max_scroll(self.size, count, selected)
+        } else {
+            view::max_tab_scroll(self.size.1, self.downloads.items(), count, sb)
+        }
+    }
+
     fn scroll_tabs(&mut self, dy: f32) -> bool {
         let count = self.controller.snapshot().tabs.len();
-        let max = view::max_tab_scroll(self.size.1, self.downloads.items(), count, self.sidebar_w());
+        let max = self.max_tab_scroll_now(count);
         let before = self.tab_scroll;
         self.tab_scroll = (self.tab_scroll + dy).clamp(0.0, max);
         self.tab_scroll != before
@@ -1758,7 +1772,9 @@ impl Shell {
     /// The sidebar's width now: its saved width, or the icon strip when collapsed.
     pub fn sidebar_w(&self) -> f32 {
         let settings = self.registry.borrow().settings();
-        if settings.sidebar_collapsed {
+        if settings.tabs == crate::storage::settings::TabLayout::OneLine {
+            0.0
+        } else if settings.sidebar_collapsed {
             view::COLLAPSED
         } else {
             settings.sidebar_width as f32

@@ -34,7 +34,7 @@ pub enum Item {
 }
 
 /// The tab layouts the card offers.
-const TAB_CHOICES: [TabLayout; 1] = [TabLayout::Sidebar];
+const TAB_CHOICES: [TabLayout; 2] = [TabLayout::Sidebar, TabLayout::OneLine];
 
 /// The card's place in a window of `size`, centred.
 pub fn card(size: (f32, f32)) -> Area {
@@ -161,7 +161,7 @@ pub fn draw(
     }
 
     let layout = shell.registry.borrow().settings().tabs;
-    let tab_names = [(TabLayout::Sidebar, Text::TabsSidebar)];
+    let tab_names = [(TabLayout::Sidebar, Text::TabsSidebar), (TabLayout::OneLine, Text::TabsOneLine)];
     for (area, layout_choice) in tile_row(tabs, TAB_CHOICES.len()).into_iter().zip(TAB_CHOICES) {
         let text = tab_names.iter().find(|(l, _)| *l == layout_choice).map_or(Text::TabsSidebar, |(_, t)| *t);
         let item = Item::Tabs(layout_choice);
