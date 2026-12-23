@@ -935,3 +935,49 @@ fn a_click_on_a_select_asks_for_its_popup_and_a_choice_sets_it() {
     });
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
+
+#[test]
+fn a_secondary_click_in_a_text_field_reports_the_field_for_the_menu() {
+    let (url, server) = serve("<html><body style='margin:0'><input value='abc' style='display:block;margin:0;width:200px;height:30px'></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y) = (20.0, 15.0);
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 2, clicks: 1 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 2 });
+    engine.handle(EngineCommand::PageContextMenu { tab: TAB, x, y });
+    match next_event(&events, |e| matches!(e, EngineEvent::ContextMenu { .. })) {
+        EngineEvent::ContextMenu { field, selection, .. } => {
+            assert!(field, "the field under the pointer is reported");
+            assert!(selection.is_empty(), "a field's selection is not page text");
+        }
+        _ => unreachable!(),
+    }
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
+#[test]
+fn a_secondary_click_on_selected_page_text_reports_the_selection() {
+    let (url, server) = serve("<html><body style='margin:0'><p style='margin:0;font-size:20px'>hello world</p></body></html>".into());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 400);
+    navigate(&mut engine, 1, url);
+    finished(&events, 1);
+    server.join().unwrap();
+    let (x, y) = (12.0, 12.0);
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0, clicks: 2 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 0 });
+    engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 2, clicks: 1 });
+    engine.handle(EngineCommand::PagePointerUp { tab: TAB, x, y, button: 2 });
+    engine.handle(EngineCommand::PageContextMenu { tab: TAB, x, y });
+    match next_event(&events, |e| matches!(e, EngineEvent::ContextMenu { .. })) {
+        EngineEvent::ContextMenu { field, selection, .. } => {
+            assert!(!field);
+            assert_eq!(selection, "hello");
+        }
+        _ => unreachable!(),
+    }
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}

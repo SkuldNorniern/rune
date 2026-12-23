@@ -230,8 +230,8 @@ impl Shell {
                     Some(text) => self.command(Command::PageText(text)),
                     None => false,
                 },
-                EngineEvent::ContextMenu { tab, prevented, link } => {
-                    self.context_menu_answer(tab, prevented, link)
+                EngineEvent::ContextMenu { tab, prevented, link, selection, field } => {
+                    self.context_menu_answer(tab, prevented, link, selection, field)
                 }
                 EngineEvent::MiddlePressed { tab, x, y, prevented } => {
                     self.middle_pressed(tab, x, y, prevented)
@@ -1126,7 +1126,7 @@ impl Shell {
 
     /// The page answered a right click: unless it drew its own menu, show Rune's,
     /// with the link from the page when there is one.
-    fn context_menu_answer(&mut self, tab: TabId, prevented: bool, link: Option<String>) -> bool {
+    fn context_menu_answer(&mut self, tab: TabId, prevented: bool, link: Option<String>, selection: String, field: bool) -> bool {
         let at = self.pending_menu_at.take();
         if prevented || self.selected() != Some(tab) {
             return false;
@@ -1136,7 +1136,8 @@ impl Shell {
         let url = link.and_then(|href| crate::browser::navigation::resolve_link(&base, &href));
         let at = at.unwrap_or(self.mouse);
         let image = if url.is_none() { self.image_under(tab, at).and_then(|src| crate::browser::navigation::resolve_link(&base, &src)) } else { None };
-        self.open_page_menu(at, url, image)
+        let selection = (!selection.is_empty()).then_some(selection);
+        self.open_page_menu(at, url, image, selection, field)
     }
 
     /// The command for a Ctrl or Shift click on a link at `point` of the selected page: Ctrl
@@ -1198,12 +1199,42 @@ impl Shell {
         None
     }
 
-    fn open_page_menu(&mut self, at: (f32, f32), link: Option<String>, image: Option<String>) -> bool {
+    fn open_page_menu(
+        &mut self,
+        at: (f32, f32),
+        link: Option<String>,
+        image: Option<String>,
+        selection: Option<String>,
+        field: bool,
+    ) -> bool {
         let Some(tab) = self.selected() else { return false };
+        if field {
+            // In a text field the page's own editing keys do the work: the menu sends them.
+            let items = vec![
+                (self.lang.text(Text::MenuUndo).to_string(), MenuAction::Command(page_chord("z", "KeyZ", false))),
+                (self.lang.text(Text::MenuRedo).to_string(), MenuAction::Command(page_chord("y", "KeyY", false))),
+                (String::new(), MenuAction::Separator),
+                (self.lang.text(Text::MenuCut).to_string(), MenuAction::Command(page_chord("x", "KeyX", false))),
+                (self.lang.text(Text::MenuCopy).to_string(), MenuAction::Command(page_chord("c", "KeyC", false))),
+                (self.lang.text(Text::MenuPaste).to_string(), MenuAction::Command(page_chord("v", "KeyV", false))),
+                (String::new(), MenuAction::Separator),
+                (self.lang.text(Text::MenuSelectAll).to_string(), MenuAction::Command(page_chord("a", "KeyA", false))),
+            ];
+            self.menu = menu::Menu::anchored(at, items);
+            return self.menu.is_some();
+        }
         let snapshot = self.controller.snapshot();
         let can_back = snapshot.selected_tab().is_some_and(|t| t.can_go_back);
         let can_forward = snapshot.selected_tab().is_some_and(|t| t.can_go_forward);
         let mut items = Vec::new();
+        if let Some(text) = selection {
+            // Copy and search take the selection; the search opens in a new tab.
+            let shown = short_label(&text);
+            let search = self.lang.text(Text::MenuSearchFor).replace("{}", &shown);
+            items.push((self.lang.text(Text::MenuCopy).to_string(), MenuAction::Copy(text.clone())));
+            items.push((search, MenuAction::Command(Command::OpenTab { input: Some(text) })));
+            items.push((String::new(), MenuAction::Separator));
+        }
         if let Some(url) = link {
             items.push((
                 self.lang.text(Text::MenuOpenLinkNewTab).to_string(),
@@ -2767,7 +2798,7 @@ mod pointer_tests {
         let (mut shell, _log) = shell();
         let tab = shell.selected().expect("a tab is selected");
         shell.pending_menu_at = Some((100.0, 100.0));
-        assert!(!shell.context_menu_answer(tab, true, Some("https://example.com/".into())));
+        assert!(!shell.context_menu_answer(tab, true, Some("https://example.com/".into()), String::new(), false));
         assert!(shell.menu.is_none());
     }
 
@@ -2776,16 +2807,46 @@ mod pointer_tests {
         let (mut shell, _log) = shell();
         let tab = shell.selected().expect("a tab is selected");
         shell.pending_menu_at = Some((100.0, 100.0));
-        assert!(shell.context_menu_answer(tab, false, Some("https://example.com/x".into())));
+        assert!(shell.context_menu_answer(tab, false, Some("https://example.com/x".into()), String::new(), false));
         let labels = shell.menu.as_ref().expect("the menu opens").labels();
         assert_eq!(labels.len(), 3);
         assert_eq!(labels[2], "Copy link address");
     }
 
     #[test]
+    fn a_page_context_menu_over_selected_text_offers_copy_and_search_first() {
+        let (mut shell, _log) = shell();
+        shell.open_page_menu((100.0, 100.0), None, None, Some("rust borrow".into()), false);
+        let labels = shell.menu.as_ref().expect("the menu opens").labels();
+        assert_eq!(labels[0], "Copy");
+        assert_eq!(labels[1], "Search for \"rust borrow\"");
+    }
+
+    #[test]
+    fn a_long_selection_is_shortened_in_the_search_label() {
+        let (mut shell, _log) = shell();
+        let long = "x".repeat(80);
+        shell.open_page_menu((100.0, 100.0), None, None, Some(long), false);
+        let labels = shell.menu.as_ref().expect("the menu opens").labels();
+        assert!(labels[1].chars().count() < 60, "the label stays short: {}", labels[1]);
+    }
+
+    #[test]
+    fn a_page_field_menu_offers_the_editing_commands_in_english_and_korean() {
+        let (mut shell, _log) = shell();
+        shell.open_page_menu((100.0, 100.0), None, None, None, true);
+        let labels: Vec<String> = shell.menu.as_ref().expect("the menu opens").labels().into_iter().filter(|l| !l.is_empty()).map(str::to_string).collect();
+        assert_eq!(labels, ["Undo", "Redo", "Cut", "Copy", "Paste", "Select all"]);
+        shell.lang = Lang::Ko;
+        shell.open_page_menu((100.0, 100.0), None, None, None, true);
+        let labels: Vec<String> = shell.menu.as_ref().expect("the menu opens").labels().into_iter().filter(|l| !l.is_empty()).map(str::to_string).collect();
+        assert_eq!(labels, ["실행 취소", "다시 실행", "잘라내기", "복사", "붙여넣기", "모두 선택"]);
+    }
+
+    #[test]
     fn a_page_context_menu_on_an_image_offers_the_image_first() {
         let (mut shell, _log) = shell();
-        shell.open_page_menu((100.0, 100.0), None, Some("https://img.example/a.png".into()));
+        shell.open_page_menu((100.0, 100.0), None, Some("https://img.example/a.png".into()), None, false);
         let labels = shell.menu.as_ref().expect("the menu opens").labels();
         assert_eq!(labels[0], "Open image in new tab");
         assert_eq!(labels[1], "Copy image address");
@@ -2796,10 +2857,31 @@ mod pointer_tests {
     fn a_page_context_menu_elsewhere_offers_navigation_and_zoom() {
         let (mut shell, _log) = shell();
         let tab = shell.selected().expect("a tab is selected");
-        assert!(shell.context_menu_answer(tab, false, None));
+        assert!(shell.context_menu_answer(tab, false, None, String::new(), false));
         let labels = shell.menu.as_ref().expect("the menu opens").labels();
         assert_eq!(labels, vec!["Reload", "Reset zoom"]);
     }
+}
+
+/// A Ctrl chord for the page, sent as the keyboard sends it: the editing commands of a text field menu.
+fn page_chord(key: &str, code: &str, shift: bool) -> Command {
+    Command::PageKey {
+        key: key.to_string(),
+        code: code.to_string(),
+        modifiers: crate::engine::KeyModifiers { alt: false, ctrl: true, meta: false, shift },
+        pressed: true,
+    }
+}
+
+/// A selection as a menu label: its words joined by single spaces, the first 32 characters and an ellipsis.
+fn short_label(text: &str) -> String {
+    const MAX: usize = 32;
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut out: String = words.chars().take(MAX).collect();
+    if words.chars().count() > MAX {
+        out.push('\u{2026}');
+    }
+    out
 }
 
 /// Whether the selected tab shows the new tab page.

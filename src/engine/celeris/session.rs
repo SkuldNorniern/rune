@@ -489,7 +489,9 @@ async fn run(
             Command::ContextMenu { x, y } => {
                 if let Some(document) = page.as_mut() {
                     let outcome = document.browser.context_menu(x, y);
-                    context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link });
+                    let field = document.browser.text_field_focused();
+                    let selection = if field { String::new() } else { document.browser.selected_text() };
+                    context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link, selection, field });
                 }
             }
             Command::PointerMove { mut x, mut y } => {

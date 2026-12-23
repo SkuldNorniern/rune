@@ -248,10 +248,14 @@ pub enum EngineEvent {
     },
     /// The page's context menu request was answered. `prevented` means the page
     /// drew its own menu, so Rune shows none; `link` is the link under the pointer.
+    /// `selection` is the page's selected text (empty when none) and `field` says the
+    /// pointer is in a text field.
     ContextMenu {
         tab: TabId,
         prevented: bool,
         link: Option<String>,
+        selection: String,
+        field: bool,
     },
     /// The middle button went down on the page at (x, y). Rune opens the link
     /// under it in a background tab unless the page prevented the press.
