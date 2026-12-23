@@ -29,6 +29,14 @@ pub fn link_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
     })
 }
 
+/// The source of the image under `point` in a frame, if any.
+pub fn image_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
+    list.items().iter().rev().find_map(|item| match item {
+        DisplayItem::Image { url, x, y, width, height, .. } if Area::new(*x, *y, *width, *height).contains(point) => Some(url.as_str()),
+        _ => None,
+    })
+}
+
 /// A form control of the page, from the frame the engine drew.
 #[derive(Clone, Debug)]
 pub struct Control {

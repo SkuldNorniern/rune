@@ -1119,11 +1119,11 @@ impl Shell {
             return false;
         }
         let snapshot = self.controller.snapshot();
-        let url = link.and_then(|href| {
-            let base = snapshot.selected_tab()?.url.clone();
-            crate::browser::navigation::resolve_link(&base, &href)
-        });
-        self.open_page_menu(at.unwrap_or(self.mouse), url)
+        let base = snapshot.selected_tab().map(|t| t.url.clone()).unwrap_or_default();
+        let url = link.and_then(|href| crate::browser::navigation::resolve_link(&base, &href));
+        let at = at.unwrap_or(self.mouse);
+        let image = if url.is_none() { self.image_under(tab, at).and_then(|src| crate::browser::navigation::resolve_link(&base, &src)) } else { None };
+        self.open_page_menu(at, url, image)
     }
 
     /// The command for a Ctrl or Shift click on a link at `point` of the selected page: Ctrl
@@ -1172,7 +1172,20 @@ impl Shell {
 
     /// The menu for a right click on the page: link actions on a link,
     /// navigation and zoom elsewhere.
-    fn open_page_menu(&mut self, at: (f32, f32), link: Option<String>) -> bool {
+    /// The source of the image at `at` (window coordinates) on the page of `tab`, if any.
+    #[cfg(feature = "celeris")]
+    fn image_under(&self, tab: TabId, at: (f32, f32)) -> Option<String> {
+        let point = self.page_point_at(at)?;
+        let frame = self.surfaces.as_ref()?.frame(tab)?;
+        page::image_at(&frame, point).map(str::to_string)
+    }
+
+    #[cfg(not(feature = "celeris"))]
+    fn image_under(&self, _tab: TabId, _at: (f32, f32)) -> Option<String> {
+        None
+    }
+
+    fn open_page_menu(&mut self, at: (f32, f32), link: Option<String>, image: Option<String>) -> bool {
         let Some(tab) = self.selected() else { return false };
         let snapshot = self.controller.snapshot();
         let can_back = snapshot.selected_tab().is_some_and(|t| t.can_go_back);
@@ -1189,6 +1202,14 @@ impl Shell {
             ));
             items.push((self.lang.text(Text::MenuCopyLink).to_string(), MenuAction::Copy(url)));
         } else {
+            if let Some(src) = image {
+                items.push((
+                    self.lang.text(Text::MenuOpenImageNewTab).to_string(),
+                    MenuAction::Command(Command::OpenTab { input: Some(src.clone()) }),
+                ));
+                items.push((self.lang.text(Text::MenuCopyImageAddress).to_string(), MenuAction::Copy(src)));
+                items.push((String::new(), MenuAction::Separator));
+            }
             if can_back {
                 items.push((self.lang.text(Text::MenuBack).to_string(), MenuAction::Command(Command::Back(tab))));
             }
@@ -2745,6 +2766,16 @@ mod pointer_tests {
         let labels = shell.menu.as_ref().expect("the menu opens").labels();
         assert_eq!(labels.len(), 3);
         assert_eq!(labels[2], "Copy link address");
+    }
+
+    #[test]
+    fn a_page_context_menu_on_an_image_offers_the_image_first() {
+        let (mut shell, _log) = shell();
+        shell.open_page_menu((100.0, 100.0), None, Some("https://img.example/a.png".into()));
+        let labels = shell.menu.as_ref().expect("the menu opens").labels();
+        assert_eq!(labels[0], "Open image in new tab");
+        assert_eq!(labels[1], "Copy image address");
+        assert!(labels.contains(&"Reload"), "the page's own entries follow");
     }
 
     #[test]
