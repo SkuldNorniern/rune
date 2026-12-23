@@ -23,6 +23,14 @@ pub const COLLAPSED: f32 = 48.0;
 pub enum Anim {
     Hover(Hit),
     Menu,
+    /// The selection marker, sliding to the selected tab.
+    Marker,
+    /// The suggestion popup, fading in.
+    Popup,
+    /// A tab just added: its title fades in.
+    TabIn(TabId),
+    /// A tab just closed: its row fades out where it was.
+    Ghost(u64),
 }
 
 /// The hover highlight of `hit`, eased: 0 untouched, 1 under the pointer.
@@ -349,6 +357,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let l = layout(size, shell.console_open, sb);
     shell.sync_viewport(l.page);
     let snapshot = shell.controller.snapshot();
+    track_tabs(shell, &snapshot);
     shell.images.retain(&snapshot.tabs);
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
@@ -393,12 +402,10 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     suggestions(ctx, &l, &snapshot, shell, &ui, &theme)?;
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
     caption_bar(ctx, shell, &theme)?;
-    // Keyboard focus: a ring with a soft accent glow. The omnibox shows its own while typing.
+    // Keyboard focus: an accent ring. The omnibox shows its own while typing.
     if let Some(hit) = shell.focus.filter(|h| !(*h == Hit::Omnibox && shell.editing)) {
         let tiles = shell.history.most_visited(snapshot.profile, 8).len();
         if let Some(area) = focus_area(hit, &snapshot, size, sb, shell.tab_scroll, shell.downloads.items(), tiles) {
-            let glow = Color::rgba(theme.accent.r, theme.accent.g, theme.accent.b, 110);
-            draw::shadow(ctx, area, RADIUS, glow)?;
             draw::round_outline(ctx, area, RADIUS, FOCUS_RING, theme.accent)?;
         }
     }
@@ -768,7 +775,10 @@ fn sidebar(
     let list = tab_list(l.sidebar.h, shell.downloads.items(), sb);
     ctx.save()?;
     ctx.clip_rect(list.rect())?;
-    let result = tab_rows(ctx, &list, snapshot, shell, hovered, ui, theme);
+    let sb_now = shell.sidebar_w();
+    let result = tab_rows(ctx, &list, snapshot, shell, hovered, ui, theme).and_then(|_| {
+        if is_collapsed(sb_now) { Ok(()) } else { ghost_rows(ctx, shell, shell.tab_scroll, sb_now, ui, theme) }
+    });
     let restored = ctx.restore();
     result?;
     restored?;
@@ -784,6 +794,54 @@ fn sidebar(
     } else {
         downloads(sb, ctx, l.sidebar.h, shell, hovered, ui, theme)
     }
+}
+
+/// Remembers the tab list between frames. A tab that appears fades its title
+/// in; a tab that is closed leaves a row that fades out where it was.
+fn track_tabs(shell: &mut Shell, snapshot: &Snapshot) {
+    let now: Vec<(TabId, String)> = snapshot.tabs.iter().map(|t| (t.id, t.label().to_string())).collect();
+    if let Some(before) = shell.known_tabs.take() {
+        for (id, _) in &now {
+            if !before.iter().any(|(b, _)| b == id) {
+                shell.anim.set(Anim::TabIn(*id), 0.0);
+            }
+        }
+        for (row, (id, title)) in before.iter().enumerate() {
+            if !now.iter().any(|(n, _)| n == id) {
+                let key = shell.next_ghost;
+                shell.next_ghost += 1;
+                shell.anim.set(Anim::Ghost(key), 1.0);
+                shell.ghosts.push((key, row, title.clone()));
+            }
+        }
+    }
+    shell.known_tabs = Some(now);
+}
+
+/// The fading rows of closed tabs; a row is dropped once it has faded out.
+fn ghost_rows(
+    ctx: &mut dyn DrawingContext,
+    shell: &mut Shell,
+    scroll: f32,
+    sb: f32,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let ghosts = std::mem::take(&mut shell.ghosts);
+    let mut kept = Vec::new();
+    for (key, row, title) in ghosts {
+        let alpha = shell.anim.to(Anim::Ghost(key), 0.0);
+        if alpha <= 0.01 {
+            continue;
+        }
+        let area = Area::new(8.0, ROWS_TOP + row as f32 * ROW - scroll, sb - 16.0, ROW - 2.0);
+        let label = Area::new(area.x + TEXT_LEFT, area.y, area.w - TEXT_LEFT - 8.0, area.h);
+        draw::label(ctx, &title, label, ui, draw::mix(theme.surface, theme.text, alpha))?;
+        kept.push((key, row, title));
+    }
+    shell.ghosts = kept;
+    shell.anim.keep_busy();
+    Ok(())
 }
 
 /// The tab rows that fall inside `list`; the caller clips to it.
@@ -827,7 +885,8 @@ fn tab_rows(
         let shown_close = selected || hot;
         let close_w = if shown_close { CLOSE + 4.0 } else { 0.0 };
         let label = Area::new(full.x + text_left, full.y, full.w - text_left - close_w - 4.0, full.h);
-        draw::label(ctx, &tab_label(shell, tab), label, ui, theme.text)?;
+        let k = shell.anim.to(Anim::TabIn(tab.id), 1.0);
+        draw::label(ctx, &tab_label(shell, tab), label, ui, draw::mix(theme.surface, theme.text, k))?;
         if shown_close {
             let close = close_button(full);
             let t = hover(shell, Hit::CloseTab(tab.id), hovered);

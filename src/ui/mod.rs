@@ -118,6 +118,11 @@ pub struct Shell {
     console_open: bool,
     /// Eased values for hover, menus and loading.
     anim: motion::Motion<view::Anim>,
+    /// The tab list as last drawn: id and title, to notice tabs added or closed.
+    known_tabs: Option<Vec<(TabId, String)>>,
+    /// Rows of closed tabs, fading out where they were: a key, the row, and the title.
+    ghosts: Vec<(u64, usize, String)>,
+    next_ghost: u64,
     /// The pointer shape the window should show.
     cursor: aurea::CursorIcon,
     /// Page script messages per tab, newest last.
@@ -1851,6 +1856,9 @@ impl Shell {
             console_open: false,
             cursor: aurea::CursorIcon::Default,
             anim: motion::Motion::new(),
+            known_tabs: None,
+            ghosts: Vec::new(),
+            next_ghost: 0,
             console: HashMap::new(),
             downloads: Default::default(),
             images: Default::default(),

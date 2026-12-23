@@ -205,6 +205,9 @@ impl App {
             requests: Vec::new(),
             console_open: kind == WindowKind::EngineTest,
             cursor: aurea::CursorIcon::Default,
+            known_tabs: None,
+            ghosts: Vec::new(),
+            next_ghost: 0,
             anim: {
                 let mut anim = super::motion::Motion::new();
                 anim.set_instant(reduced_motion);
