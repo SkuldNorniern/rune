@@ -47,6 +47,18 @@ impl<K: Hash + Eq + Copy> Motion<K> {
         self.instant = instant;
     }
 
+    /// The clock at the start of the frame.
+    #[cfg(test)]
+    pub fn now(&self) -> Instant {
+        self.now
+    }
+
+    /// The value of `key` at the frame start.
+    #[cfg(test)]
+    pub fn get(&self, key: K) -> Option<f32> {
+        self.value_at(key, self.now)
+    }
+
     /// Starts a frame: reads the clock and forgets transitions that have ended.
     pub fn frame(&mut self) {
         self.now = Instant::now();
