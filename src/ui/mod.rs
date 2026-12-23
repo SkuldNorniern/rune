@@ -8,6 +8,7 @@ mod icons;
 mod images;
 mod lang;
 mod menu;
+mod motion;
 #[cfg(test)]
 mod shots;
 mod suggest;
@@ -116,7 +117,7 @@ pub struct Shell {
     /// Whether the console panel under the page is showing.
     console_open: bool,
     /// Eased values for hover, menus and loading.
-    anim: aurea::animation::Tweens<view::Anim>,
+    anim: motion::Motion<view::Anim>,
     /// The pointer shape the window should show.
     cursor: aurea::CursorIcon,
     /// Page script messages per tab, newest last.
@@ -1599,7 +1600,7 @@ impl Shell {
             requests: Vec::new(),
             console_open: false,
             cursor: aurea::CursorIcon::Default,
-            anim: aurea::animation::Tweens::new(),
+            anim: motion::Motion::new(),
             console: HashMap::new(),
             downloads: Default::default(),
             images: Default::default(),

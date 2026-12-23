@@ -206,7 +206,7 @@ impl App {
             console_open: kind == WindowKind::EngineTest,
             cursor: aurea::CursorIcon::Default,
             anim: {
-                let mut anim = aurea::animation::Tweens::new();
+                let mut anim = super::motion::Motion::new();
                 anim.set_instant(reduced_motion);
                 anim
             },

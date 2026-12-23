@@ -15,9 +15,7 @@ use crate::browser::{LoadState, ProfileId, TabId, WorkspaceId};
 
 pub const SIDEBAR: f32 = 232.0;
 /// How fast hover highlights fade in and out, per second.
-const HOVER_RATE: f32 = 18.0;
 /// How fast the context menu settles in.
-const MENU_RATE: f32 = 22.0;
 
 /// What eases on screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -29,7 +27,7 @@ pub enum Anim {
 /// The hover highlight of `hit`, eased: 0 untouched, 1 under the pointer.
 fn hover(shell: &mut Shell, hit: Hit, hovered: Option<Hit>) -> f32 {
     let target = if hovered == Some(hit) { 1.0 } else { 0.0 };
-    shell.anim.to(Anim::Hover(hit), target, HOVER_RATE)
+    shell.anim.to(Anim::Hover(hit), target)
 }
 
 /// Fills `area` with the hover colour faded in by `t`, over `under`.
@@ -363,7 +361,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         window.set_maximize_area(Some(max.rect()))?;
     }
     if shell.menu.is_some() {
-        let t = shell.anim.to(Anim::Menu, 1.0, MENU_RATE);
+        let t = shell.anim.to(Anim::Menu, 1.0);
         if let Some(menu) = &shell.menu {
             menu.draw(ctx, size, shell.mouse, &ui, t, &theme)?;
         }
