@@ -17,6 +17,9 @@ pub enum Icon {
     Forward,
     Reload,
     Stop,
+    Minimize,
+    Maximize,
+    Restore,
     Close,
     Plus,
     ChevronDown,
@@ -70,6 +73,12 @@ fn shapes(icon: Icon) -> Vec<Stroke> {
         }
         Icon::Stop => vec![open(&[(4.5, 4.5), (11.5, 11.5)]), open(&[(11.5, 4.5), (4.5, 11.5)])],
         Icon::Close => vec![open(&[(4.0, 4.0), (12.0, 12.0)]), open(&[(12.0, 4.0), (4.0, 12.0)])],
+        Icon::Minimize => vec![open(&[(3.5, 8.5), (12.5, 8.5)])],
+        Icon::Maximize => vec![closed(&[(3.5, 3.5), (12.5, 3.5), (12.5, 12.5), (3.5, 12.5)])],
+        Icon::Restore => vec![
+            open(&[(5.5, 3.5), (12.5, 3.5), (12.5, 10.5)]),
+            closed(&[(3.5, 5.5), (10.5, 5.5), (10.5, 12.5), (3.5, 12.5)]),
+        ],
         Icon::Plus => vec![open(&[(8.0, 3.5), (8.0, 12.5)]), open(&[(3.5, 8.0), (12.5, 8.0)])],
         Icon::ChevronDown => vec![open(&[(4.0, 6.5), (8.0, 10.5), (12.0, 6.5)])],
         Icon::Lock => {

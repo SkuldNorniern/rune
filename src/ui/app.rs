@@ -151,6 +151,10 @@ impl App {
     /// Opens a browser window; `open` goes in a new tab.
     pub fn open_window(&self, kind: WindowKind, open: Option<String>) -> AureaResult<Rc<Window>> {
         let mut window = Window::new(&self.title(kind), (WIDTH as u32, HEIGHT as u32))?;
+        // Windows: the toolbar takes the title bar; the window keeps its buttons over the corner.
+        if cfg!(windows) {
+            window.set_title_bar(aurea::window::TitleBar::Custom)?;
+        }
         let canvas = Canvas::new((WIDTH as u32, HEIGHT as u32), RendererBackend::Cpu)?;
         let dark = aurea::platform::prefers_dark().unwrap_or(false);
         canvas.set_background_color(draw::Theme::of(dark).surface);
@@ -223,6 +227,7 @@ impl App {
             saved_revision: None,
             tip: None,
             details_open: false,
+            window: Some(Rc::clone(&window)),
             history: HistoryStore::new(kind == WindowKind::Normal),
             suggest_highlight: None,
             suggest_hidden: false,

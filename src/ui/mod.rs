@@ -148,6 +148,8 @@ pub struct Shell {
     tip: Option<(Hit, std::time::Instant)>,
     /// Whether an error page shows its technical detail.
     details_open: bool,
+    /// The native window, for moving, maximising and closing it. Tests have none.
+    window: Option<std::rc::Rc<aurea::Window>>,
     /// Remembered pages, for omnibox suggestions and the new tab page.
     history: HistoryStore,
     /// The suggestion the keyboard is on, if any.
@@ -1108,6 +1110,20 @@ impl Shell {
         {
             return self.command(Command::OpenBackgroundTab { url }) || was_editing;
         }
+        // The window's own caption buttons, and the top band to drag the window by.
+        if button == MouseButton::Left && self.window.is_some() {
+            if let Some(caption) = view::caption_at(self.size, self.mouse) {
+                return self.caption_pressed(caption);
+            }
+            if hit.is_none() && self.mouse.1 < view::TOOLBAR {
+                if clicks >= 2 {
+                    self.toggle_maximized();
+                } else if let Some(window) = &self.window {
+                    let _ = window.start_move();
+                }
+                return was_editing;
+            }
+        }
         // A new tab: its large field takes focus, and a tile opens its page.
         if button == MouseButton::Left
             && snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
@@ -1398,6 +1414,25 @@ impl Shell {
         self.command(Command::PageScroll { dy })
     }
 
+    /// Does a caption button: minimise, maximise or restore, or close (through the app's own close).
+    fn caption_pressed(&mut self, caption: view::Caption) -> bool {
+        let Some(window) = self.window.clone() else { return false };
+        match caption {
+            view::Caption::Minimize => {
+                let _ = window.minimize();
+            }
+            view::Caption::Maximize => self.toggle_maximized(),
+            view::Caption::Close => window.request_close(),
+        }
+        true
+    }
+
+    fn toggle_maximized(&mut self) {
+        if let Some(window) = &self.window {
+            let _ = window.set_maximized(!window.is_maximized());
+        }
+    }
+
     /// The suggestions for what is typed in the omnibox; none unless it is being edited.
     fn suggestion_rows(&mut self) -> Vec<Row> {
         if !self.editing || self.suggest_hidden || self.rename.is_some() {
@@ -1584,6 +1619,7 @@ impl Shell {
             saved_revision: None,
             tip: None,
             details_open: false,
+            window: None,
             history: HistoryStore::new(false),
             suggest_highlight: None,
             suggest_hidden: false,

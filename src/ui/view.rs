@@ -46,7 +46,7 @@ fn highlight(
     draw::round(ctx, area, RADIUS, draw::mix(under, theme.hover, t))
 }
 
-const TOOLBAR: f32 = 46.0;
+pub const TOOLBAR: f32 = 46.0;
 const BUTTON: f32 = 32.0;
 /// Pitch of the tab rows; each row is two pixels shorter.
 const ROW: f32 = 34.0;
@@ -115,7 +115,7 @@ pub fn layout((w, h): (f32, f32), console_open: bool) -> Layout {
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
-        omnibox: Area::new(omnibox_x, top, (w - CARD_GAP - omnibox_x).max(0.0), BUTTON),
+        omnibox: Area::new(omnibox_x, top, (w - CARD_GAP - CAPTIONS - omnibox_x).max(0.0), BUTTON),
         page,
         console: console_open.then(|| {
             Area::new(page.x, h - console_h, page.w, (console_h - CARD_GAP).max(0.0))
@@ -357,11 +357,73 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     }
     suggestions(ctx, &l, &snapshot, shell, &ui, &theme)?;
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
+    caption_bar(ctx, shell, &theme)?;
+    if let Some(window) = &shell.window {
+        let max = caption_buttons(size.0)[1].1;
+        window.set_maximize_area(Some(max.rect()))?;
+    }
     if shell.menu.is_some() {
         let t = shell.anim.to(Anim::Menu, 1.0, MENU_RATE);
         if let Some(menu) = &shell.menu {
             menu.draw(ctx, size, shell.mouse, &ui, t, &theme)?;
         }
+    }
+    Ok(())
+}
+
+/// Size of one of the window's own caption buttons, drawn over the top right
+/// corner when the title bar is merged with the toolbar (Windows).
+pub const CAPTION_W: f32 = 46.0;
+pub const CAPTION_H: f32 = 32.0;
+/// Width the caption buttons take from the toolbar's right side.
+pub const CAPTIONS: f32 = if cfg!(windows) { 3.0 * CAPTION_W } else { 0.0 };
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caption {
+    Minimize,
+    Maximize,
+    Close,
+}
+
+/// The caption buttons of a window `width` pixels wide, left to right.
+pub fn caption_buttons(width: f32) -> Vec<(Caption, Area)> {
+    if CAPTIONS == 0.0 {
+        return Vec::new();
+    }
+    let x = width - CAPTIONS;
+    [Caption::Minimize, Caption::Maximize, Caption::Close]
+        .into_iter()
+        .enumerate()
+        .map(|(i, c)| (c, Area::new(x + i as f32 * CAPTION_W, 0.0, CAPTION_W, CAPTION_H)))
+        .collect()
+}
+
+/// The caption button under `point`, if any.
+pub fn caption_at(size: (f32, f32), point: (f32, f32)) -> Option<Caption> {
+    caption_buttons(size.0).into_iter().find(|(_, a)| a.contains(point)).map(|(c, _)| c)
+}
+
+/// The window's caption buttons: a hover fill (red for close) and their icons.
+fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme) -> AureaResult<()> {
+    let maximized = shell.window.as_ref().is_some_and(|w| w.is_maximized());
+    for (caption, a) in caption_buttons(shell.size.0) {
+        let hot = a.contains(shell.mouse);
+        let (fill, ink) = match caption {
+            Caption::Close if hot => (Color::rgb(196, 43, 28), Color::rgb(255, 255, 255)),
+            _ if hot => (theme.hover, theme.text),
+            _ => (theme.surface, theme.dim),
+        };
+        if hot {
+            draw::fill(ctx, a, fill)?;
+        }
+        let icon = match caption {
+            Caption::Minimize => Icon::Minimize,
+            Caption::Maximize if maximized => Icon::Restore,
+            Caption::Maximize => Icon::Maximize,
+            Caption::Close => Icon::Close,
+        };
+        let glyph = Area::new(a.x + (CAPTION_W - icons::SIZE) / 2.0, a.y + (CAPTION_H - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        icons::draw(ctx, glyph, icon, ink)?;
     }
     Ok(())
 }
