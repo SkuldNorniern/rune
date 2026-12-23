@@ -470,7 +470,7 @@ impl Shell {
     /// The resolved URL of the link under the pointer, on a page Rune
     /// draws itself.
     fn link_under_pointer(&self) -> Option<String> {
-        if !self.page.contains(self.mouse) {
+        if !self.on_page(self.mouse) {
             return None;
         }
         #[cfg(feature = "celeris")]
@@ -492,7 +492,7 @@ impl Shell {
 
     /// The form control under the pointer, in the selected page.
     fn control_under_pointer(&self) -> Option<(TabId, page::Control)> {
-        if !self.page.contains(self.mouse) {
+        if !self.on_page(self.mouse) {
             return None;
         }
         #[cfg(feature = "celeris")]
@@ -587,6 +587,39 @@ impl Shell {
         self.page_point_at(self.mouse)
     }
 
+    /// Whether `at` is on the page itself: inside the page area and not on the dock's
+    /// chrome or an open site's panel, which float over the page in a floating layout.
+    fn on_page(&self, at: (f32, f32)) -> bool {
+        self.page.contains(at) && !self.chrome_over(at)
+    }
+
+    /// Whether `at` is on the dock's strips or an open site's panel.
+    fn chrome_over(&self, at: (f32, f32)) -> bool {
+        if let Some((frame, _)) = dock::controls(self.size) {
+            if frame.sites.contains(at) || frame.bar.contains(at) || (frame.caption.w > 0.0 && frame.caption.contains(at)) {
+                return true;
+            }
+        }
+        self.page_panel().is_some_and(|(panel, _)| panel.contains(at))
+    }
+
+    /// Whether `at` is empty bar space: a press there can drag the window and a double click
+    /// there maximises it, and a click focuses the address.
+    fn bar_background(&self, at: (f32, f32)) -> bool {
+        match dock::controls(self.size) {
+            Some((frame, _)) => frame.bar.contains(at) && self.hits.at(at).is_none(),
+            None => false,
+        }
+    }
+
+    /// Whether a press at `at` with no control under it drags the window.
+    fn drag_region(&self, at: (f32, f32)) -> bool {
+        if dock::controls(self.size).is_some() {
+            return self.bar_background(at);
+        }
+        at.1 < view::TOOLBAR
+    }
+
     /// `at` in page content coordinates (scroll included), if a tab is selected.
     fn page_point_at(&self, at: (f32, f32)) -> Option<(f32, f32)> {
         let tab = self.selected()?;
@@ -599,7 +632,7 @@ impl Shell {
         if self.at_sidebar_edge() {
             return aurea::CursorIcon::ResizeHorizontal;
         }
-        if !self.page.contains(self.mouse) {
+        if !self.on_page(self.mouse) {
             return aurea::CursorIcon::Default;
         }
         #[cfg(feature = "celeris")]
@@ -622,12 +655,12 @@ impl Shell {
         // selection follows the pointer past the page's edge.
         if self.page_press == Some(0) {
             if let Some((x, y)) = self.page_point_at(clamp_to_area(self.page, self.mouse)) {
-                self.page_hover = self.page.contains(self.mouse);
+                self.page_hover = self.on_page(self.mouse);
                 self.command(Command::PagePointerMove { x, y });
                 return;
             }
         }
-        let inside = self.page.contains(self.mouse);
+        let inside = self.on_page(self.mouse);
         if !inside && !self.page_hover {
             return;
         }
@@ -734,10 +767,22 @@ impl Shell {
     /// Handles one window event. Returns whether to redraw.
     fn event(&mut self, event: &WindowEvent) -> bool {
         self.sync_page_scheme();
-        // A release, anywhere, ends a press that was waiting to become a window move.
+        // A release, anywhere, ends a press that was waiting to become a window move. A press
+        // on the dock's bar that never moved is a plain click: it focuses the address.
         if matches!(event, WindowEvent::MouseButton { button: MouseButton::Left, pressed: false, .. }) {
+            let plain_bar_click = self.window_press.is_some() && dock::controls(self.size).is_some();
             self.window_press = None;
             self.edge_press = None;
+            if plain_bar_click {
+                self.focus_omnibox();
+                return true;
+            }
+        }
+        // The pointer left the window: nothing under it any more, so hover ends.
+        if matches!(event, WindowEvent::MouseExited) {
+            self.mouse = (-1.0, -1.0);
+            self.send_pointer_move();
+            return true;
         }
         // Losing the window closes its popups.
         if matches!(event, WindowEvent::Unfocused | WindowEvent::Minimized) {
@@ -984,7 +1029,8 @@ impl Shell {
             } if button_code(*button).is_some() && self.page_press == button_code(*button) => {
                 self.mouse = (*x as f32, *y as f32);
                 self.page_press = None;
-                let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
+                // Released off the page, the press clicks nothing: the point is off the page.
+                let (x, y) = if self.on_page(self.mouse) { self.page_point().unwrap_or((-1.0, -1.0)) } else { (-1.0, -1.0) };
                 self.command(Command::PagePointerUp { x, y, button: button_code(*button).unwrap_or(0) })
             }
             WindowEvent::Scroll(scroll) if self.settings_open => {
@@ -1010,7 +1056,7 @@ impl Shell {
             }
             WindowEvent::Scroll(scroll) if scroll.modifiers.command() => {
                 // Ctrl with the wheel zooms the page and never reaches it.
-                self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
+                self.on_page(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
             }
             WindowEvent::Scroll(scroll)
                 if view::tab_list(self.size.1, self.downloads.items(), self.sidebar_w()).contains(self.mouse) =>
@@ -1019,12 +1065,12 @@ impl Shell {
             }
             WindowEvent::Scroll(scroll) => {
                 // Scrolling the page down hides a dock that asks for it; scrolling up brings it back.
-                if self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.registry.borrow().settings().hide_on_scroll {
+                if self.on_page(self.mouse) && scroll.delta_y != 0.0 && self.registry.borrow().settings().hide_on_scroll {
                     let hide = scroll.delta_y < 0.0;
                     self.dock_hidden = hide;
                 }
                 // The engine dispatches the wheel and scrolls unless the page prevents it.
-                if self.page.contains(self.mouse)
+                if self.on_page(self.mouse)
                     && let Some((x, y)) = self.page_point()
                 {
                     self.command(Command::PageWheel { x, y, dy: -scroll.delta_y as f32 });
@@ -1620,7 +1666,12 @@ impl Shell {
         let was_editing = std::mem::replace(&mut self.editing, false);
         // A click outside the open site's panel closes it; the click still goes where it points.
         if self.open_site.is_some() && !matches!(hit, Some(Hit::Site(_) | Hit::SitePage(_) | Hit::CloseTab(_))) {
+            // A press that lands on the page only closes the panel; the page does not see it.
+            let on_page = self.on_page(self.mouse);
             self.open_site = None;
+            if on_page {
+                return true;
+            }
         }
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
@@ -1650,7 +1701,7 @@ impl Shell {
             {
                 return self.caption_pressed(caption);
             }
-            if hit.is_none() && self.mouse.1 < view::TOOLBAR {
+            if hit.is_none() && self.drag_region(self.mouse) {
                 if clicks >= 2 {
                     self.toggle_maximized();
                 } else {
@@ -1709,7 +1760,7 @@ impl Shell {
             }
         }
         match (button, hit) {
-            (MouseButton::Left, None) if self.page.contains(self.mouse) && tab.is_some() => {
+            (MouseButton::Left, None) if self.on_page(self.mouse) && tab.is_some() => {
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 // Ctrl or Shift on a link opens it in a new tab, and the page does not see the click.
                 if let Some(command) = self.modified_link_click((x, y), modifiers) {
@@ -1720,7 +1771,7 @@ impl Shell {
                 self.page_press = Some(0);
                 self.command(Command::PagePointerDown { x, y, button: 0, clicks }) || was_editing
             }
-            (MouseButton::Middle, None) if self.page.contains(self.mouse) && tab.is_some() => {
+            (MouseButton::Middle, None) if self.on_page(self.mouse) && tab.is_some() => {
                 self.page_press = Some(1);
                 let (x, y) = self.page_point().unwrap_or((0.0, 0.0));
                 self.command(Command::PagePointerDown { x, y, button: 1, clicks: 1 }) || was_editing
@@ -1728,7 +1779,7 @@ impl Shell {
             (MouseButton::Left, Some(Hit::Zoom)) => self.set_zoom(1.0),
             (MouseButton::Left, Some(Hit::Sidebar)) => self.toggle_sidebar(),
             (MouseButton::Left, Some(Hit::Menu)) => self.open_main_menu(),
-            (MouseButton::Right, None) if self.page.contains(self.mouse) && tab.is_some() => {
+            (MouseButton::Right, None) if self.on_page(self.mouse) && tab.is_some() => {
                 // The page answers with a ContextMenu event; the menu opens then, unless it drew its own.
                 self.page_press = Some(2);
                 self.pending_menu_at = Some(self.mouse);
@@ -3643,5 +3694,250 @@ mod address_key_tests {
             });
             assert!(shell.editing, "{key:?} should open the address");
         }
+    }
+}
+
+#[cfg(test)]
+mod input_path_tests {
+    use super::*;
+    use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
+    use crate::browser::DEFAULT_PROFILE;
+    use crate::engine::EngineCommand;
+    use crate::storage::settings::{BarStyle, Edge, TabLayout};
+
+    const WINDOW: (f32, f32) = (1280.0, 820.0);
+
+    /// A window of `urls` tabs in the dock, the bar floating at the bottom over the page.
+    fn floating(urls: &[&str]) -> (Shell, crate::engine::fake::FakeLog) {
+        let tabs = urls.iter().map(|u| TabRecord { url: (*u).into(), title: (*u).into(), pinned: false }).collect();
+        let session = Session {
+            workspaces: vec![WorkspaceRecord { name: String::new(), profile: Some(DEFAULT_PROFILE), tabs, selected: Some(0) }],
+            current: 0,
+        };
+        let (mut shell, log) = Shell::for_test(session, Lang::En);
+        shell.registry.borrow_mut().change_settings(|s| {
+            s.tabs = TabLayout::Dock;
+            s.sites_edge = Edge::Bottom;
+            s.bar_edge = Edge::Bottom;
+            s.bar_style = BarStyle::Floating;
+        });
+        shell.size = WINDOW;
+        shell.anim.set_instant(true);
+        let snapshot = shell.controller.snapshot();
+        shell.sync_dock(&snapshot);
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, 0.0, 0.0, None);
+        (shell, log)
+    }
+
+    fn relay(shell: &mut Shell) {
+        let snapshot = shell.controller.snapshot();
+        shell.sync_dock(&snapshot);
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, 0.0, 0.0, shell.open_site.as_deref());
+    }
+
+    /// Empty bar space: a point on the bar where no control is.
+    fn bar_background(shell: &Shell) -> (f32, f32) {
+        let (frame, _) = dock::controls(WINDOW).expect("the dock is laid out");
+        let y = frame.bar.y + frame.bar.h / 2.0;
+        (0..frame.bar.w as i32)
+            .map(|i| (frame.bar.x + i as f32, y))
+            .find(|&p| shell.hits.at(p).is_none())
+            .expect("some empty bar space")
+    }
+
+    fn centre_of(shell: &Shell, hit: Hit) -> (f32, f32) {
+        let (_, controls) = dock::controls(WINDOW).expect("the dock is laid out");
+        let area = controls.iter().find(|(c, _)| view::dock_hit(*c) == Some(hit)).map(|(_, a)| *a).expect("the control is shown");
+        let _ = shell;
+        (area.x + area.w / 2.0, area.y + area.h / 2.0)
+    }
+
+    const PAGE: (f32, f32) = (640.0, 300.0);
+
+    fn move_to(shell: &mut Shell, at: (f32, f32)) {
+        shell.event(&WindowEvent::MouseMove { x: at.0 as _, y: at.1 as _, buttons: Default::default(), modifiers: Default::default(), pointer: aurea::window::PointerKind::Mouse, time: std::time::Duration::ZERO });
+    }
+
+    fn press(shell: &mut Shell, at: (f32, f32), pressed: bool) {
+        shell.event(&WindowEvent::MouseButton {
+            button: MouseButton::Left,
+            pressed,
+            x: at.0 as _,
+            y: at.1 as _,
+            modifiers: Default::default(),
+            click_count: 1,
+            pointer: aurea::window::PointerKind::Mouse,
+            time: std::time::Duration::ZERO,
+        });
+    }
+
+    fn page_commands(log: &crate::engine::fake::FakeLog) -> Vec<EngineCommand> {
+        log.take().into_iter().filter(|c| matches!(c, EngineCommand::PagePointerDown { .. } | EngineCommand::PagePointerUp { .. } | EngineCommand::PagePointerMove { .. } | EngineCommand::PageWheel { .. } | EngineCommand::PageKey { .. })).collect()
+    }
+
+    #[test]
+    fn a_press_on_the_page_released_on_the_bar_clicks_nothing() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        move_to(&mut shell, PAGE);
+        press(&mut shell, PAGE, true);
+        let bar = bar_background(&shell);
+        move_to(&mut shell, bar);
+        press(&mut shell, bar, false);
+        let up = page_commands(&log).into_iter().find_map(|c| match c {
+            EngineCommand::PagePointerUp { x, y, .. } => Some((x, y)),
+            _ => None,
+        });
+        let (x, y) = up.expect("the page hears the release");
+        assert!(x < 0.0 && y < 0.0, "a release off the page clicks nothing, got {x},{y}");
+    }
+
+    #[test]
+    fn a_press_on_a_control_released_elsewhere_does_nothing() {
+        let (mut shell, _log) = floating(&["https://a.example/"]);
+        let menu = centre_of(&shell, Hit::Menu);
+        move_to(&mut shell, menu);
+        press(&mut shell, menu, true);
+        move_to(&mut shell, PAGE);
+        press(&mut shell, PAGE, false);
+        assert!(shell.menu.is_none(), "a control press released elsewhere is cancelled");
+        // The same press released on the control opens it.
+        move_to(&mut shell, menu);
+        press(&mut shell, menu, true);
+        press(&mut shell, menu, false);
+        assert!(shell.menu.is_some(), "released on the control, it opens");
+    }
+
+    #[test]
+    fn the_hover_leaves_the_page_when_the_pointer_moves_onto_the_bar() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        move_to(&mut shell, PAGE);
+        let _ = log.take();
+        let bar = bar_background(&shell);
+        move_to(&mut shell, bar);
+        let last = page_commands(&log).into_iter().rev().find_map(|c| match c {
+            EngineCommand::PagePointerMove { x, y, .. } => Some((x, y)),
+            _ => None,
+        });
+        let (x, y) = last.expect("the page hears the pointer leave");
+        assert!(x < 0.0 && y < 0.0, "the page sees no pointer over the bar");
+        assert_eq!(shell.cursor, aurea::CursorIcon::Default, "the arrow shows over the bar");
+    }
+
+    #[test]
+    fn leaving_the_window_ends_the_hover() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        move_to(&mut shell, PAGE);
+        let _ = log.take();
+        shell.event(&WindowEvent::MouseExited);
+        let last = page_commands(&log).into_iter().rev().find_map(|c| match c {
+            EngineCommand::PagePointerMove { x, y, .. } => Some((x, y)),
+            _ => None,
+        });
+        let (x, y) = last.expect("the page hears the pointer leave the window");
+        assert!(x < 0.0 && y < 0.0);
+        assert_eq!(shell.mouse, (-1.0, -1.0));
+    }
+
+    #[test]
+    fn the_wheel_over_the_bar_does_not_scroll_the_page() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        let bar = bar_background(&shell);
+        move_to(&mut shell, bar);
+        let _ = log.take();
+        shell.event(&WindowEvent::Scroll(aurea::window::ScrollEvent::wheel(0.0, -1.0, 40.0, Default::default())));
+        assert!(!page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PageWheel { .. })), "the page does not scroll");
+        move_to(&mut shell, PAGE);
+        let _ = log.take();
+        shell.event(&WindowEvent::Scroll(aurea::window::ScrollEvent::wheel(0.0, -1.0, 40.0, Default::default())));
+        assert!(page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PageWheel { .. })), "over the page it scrolls");
+    }
+
+    #[test]
+    fn a_click_on_the_bar_background_focuses_the_address_and_not_the_page() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        let bar = bar_background(&shell);
+        move_to(&mut shell, bar);
+        press(&mut shell, bar, true);
+        press(&mut shell, bar, false);
+        assert!(shell.editing, "the address takes the click");
+        assert!(!page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PagePointerDown { .. })));
+    }
+
+    #[test]
+    fn an_outside_press_closes_the_menu_and_does_not_click_the_page() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        assert!(shell.open_main_menu());
+        relay(&mut shell);
+        move_to(&mut shell, PAGE);
+        let _ = log.take();
+        press(&mut shell, PAGE, true);
+        press(&mut shell, PAGE, false);
+        assert!(shell.menu.is_none(), "the menu closes");
+        assert!(!page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PagePointerDown { .. })), "the page is not clicked");
+    }
+
+    #[test]
+    fn an_outside_press_closes_the_site_panel_and_does_not_click_the_page() {
+        let (mut shell, log) = floating(&["https://a.example/1", "https://a.example/2", "https://b.example/"]);
+        shell.open_site = Some("a.example".to_string());
+        relay(&mut shell);
+        move_to(&mut shell, PAGE);
+        let _ = log.take();
+        press(&mut shell, PAGE, true);
+        press(&mut shell, PAGE, false);
+        assert!(shell.open_site.is_none(), "the panel closes");
+        assert!(!page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PagePointerDown { .. })), "the page is not clicked");
+    }
+
+    #[test]
+    fn keys_go_to_the_address_while_it_is_edited_and_to_the_page_otherwise() {
+        let (mut shell, log) = floating(&["https://a.example/"]);
+        shell.focus_omnibox();
+        let _ = log.take();
+        shell.event(&WindowEvent::KeyInput { key: KeyCode::A, pressed: true, modifiers: Default::default() });
+        assert!(!page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PageKey { .. })), "typing in the address reaches no page");
+        shell.editing = false;
+        shell.page_focus = true;
+        let _ = log.take();
+        shell.event(&WindowEvent::KeyInput { key: KeyCode::A, pressed: true, modifiers: Default::default() });
+        assert!(page_commands(&log).iter().any(|c| matches!(c, EngineCommand::PageKey { .. })), "with the page focused, the page gets the key");
+    }
+
+    #[test]
+    fn a_drag_on_empty_bar_space_moves_the_window_and_a_drag_on_a_control_does_not() {
+        let (mut shell, _log) = floating(&["https://a.example/"]);
+        let bar = bar_background(&shell);
+        move_to(&mut shell, bar);
+        press(&mut shell, bar, true);
+        assert!(shell.window_press.is_some(), "a press on empty bar space waits for a drag");
+        press(&mut shell, bar, false);
+        let menu = centre_of(&shell, Hit::Menu);
+        move_to(&mut shell, menu);
+        press(&mut shell, menu, true);
+        assert!(shell.window_press.is_none(), "a press on a control never starts a window move");
+        assert!(shell.button_press.is_some(), "the control takes the press");
+    }
+
+    #[test]
+    fn the_page_is_not_a_drag_region_when_the_bar_is_at_the_bottom() {
+        let (mut shell, _log) = floating(&["https://a.example/"]);
+        // The top of the page is content, not window chrome: a press there starts no window move.
+        move_to(&mut shell, (640.0, 10.0));
+        press(&mut shell, (640.0, 10.0), true);
+        assert!(shell.window_press.is_none());
+    }
+
+    #[test]
+    fn escape_restores_the_address_it_was_editing() {
+        let (mut shell, _log) = floating(&["https://a.example/"]);
+        shell.focus_omnibox();
+        let escape = WindowEvent::KeyInput { key: KeyCode::Escape, pressed: true, modifiers: Default::default() };
+        shell.event(&WindowEvent::KeyInput { key: KeyCode::Z, pressed: true, modifiers: Default::default() });
+        // The first Escape closes the suggestions the typing opened; the second restores the address.
+        shell.event(&escape);
+        assert!(shell.editing, "the first Escape only closes the suggestions");
+        shell.event(&escape);
+        assert!(!shell.editing, "the second Escape leaves the address");
+        assert_eq!(shell.omnibox.text, "", "the typed text is gone");
     }
 }
