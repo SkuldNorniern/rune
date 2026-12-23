@@ -913,7 +913,7 @@ impl Shell {
                 x,
                 y,
                 ..
-            } if self.resizing || self.tab_press.is_some() => {
+            } if self.resizing || self.tab_press.is_some() || self.site_press.is_some() => {
                 self.mouse = (*x as f32, *y as f32);
                 if self.resizing {
                     self.resizing = false;
@@ -3523,6 +3523,101 @@ mod interaction_tests {
         assert!(shell.settings_open);
         shell.event(&key(KeyCode::Escape, false, false));
         assert!(!shell.settings_open);
+    }
+
+    /// A dock window with one tab per URL, laid out with its sites.
+    fn dock_shell(urls: &[&str]) -> Shell {
+        let tabs = urls.iter().map(|u| TabRecord { url: (*u).into(), title: (*u).into(), pinned: false }).collect();
+        let session = Session {
+            workspaces: vec![WorkspaceRecord { name: String::new(), profile: Some(DEFAULT_PROFILE), tabs, selected: Some(0) }],
+            current: 0,
+        };
+        let (mut shell, _) = Shell::for_test(session, Lang::En);
+        shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::Dock);
+        shell.size = WINDOW;
+        shell.anim.set_instant(true);
+        let snapshot = shell.controller.snapshot();
+        shell.sync_dock(&snapshot);
+        lay_out(&mut shell);
+        shell
+    }
+
+    /// The centre of site `index`'s cell in the dock.
+    fn site_point(index: usize) -> (f32, f32) {
+        let (_, controls) = dock::controls(WINDOW).expect("the dock is laid out");
+        let a = controls.iter().find(|(c, _)| *c == dock::Control::Site(index)).map(|(_, a)| *a).expect("the site is on screen");
+        (a.x + a.w / 2.0, a.y + a.h / 2.0)
+    }
+
+    fn tab_order(shell: &Shell) -> Vec<TabId> {
+        shell.controller.snapshot().tabs.iter().map(|t| t.id).collect()
+    }
+
+    const SITE_URLS: [&str; 4] = ["https://a.example/1", "https://a.example/2", "https://b.example/", "https://c.example/"];
+
+    #[test]
+    fn a_site_click_selects_its_first_page() {
+        let mut shell = dock_shell(&SITE_URLS);
+        let before = tab_order(&shell);
+        let at = site_point(1);
+        shell.event(&pointer(MouseButton::Left, true, at));
+        shell.event(&pointer(MouseButton::Left, false, at));
+        let snapshot = shell.controller.snapshot();
+        assert_eq!(snapshot.selected, Some(before[2]), "the site b page is selected");
+        assert_eq!(tab_order(&shell), before, "a click reorders nothing");
+        assert!(shell.site_press.is_none());
+    }
+
+    #[test]
+    fn dragging_a_site_onto_another_moves_its_first_page_there() {
+        let mut shell = dock_shell(&SITE_URLS);
+        let before = tab_order(&shell);
+        let from = site_point(0);
+        shell.event(&pointer(MouseButton::Left, true, from));
+        shell.event(&move_to(site_point(2)));
+        assert!(shell.site_press.is_some_and(|p| p.active), "past the threshold the site drags");
+        shell.event(&pointer(MouseButton::Left, false, site_point(2)));
+        assert!(shell.site_press.is_none(), "the release ends the drag");
+        let after = tab_order(&shell);
+        assert_eq!(after.len(), before.len());
+        assert_ne!(after, before, "the drag reorders the tabs");
+        let pos = |id: TabId| after.iter().position(|t| *t == id).expect("the tab is still open");
+        assert!(pos(before[0]) > pos(before[2]), "site a's first page lands after site b's page");
+    }
+
+    #[test]
+    fn a_drag_released_on_its_own_site_or_on_nothing_moves_no_tab() {
+        let mut shell = dock_shell(&SITE_URLS);
+        let before = tab_order(&shell);
+        let from = site_point(0);
+        shell.event(&pointer(MouseButton::Left, true, from));
+        shell.event(&move_to((from.0 + 40.0, from.1)));
+        shell.event(&pointer(MouseButton::Left, false, from));
+        assert_eq!(tab_order(&shell), before, "dropped on its own site");
+        let empty = (0..WINDOW.0 as i32).map(|x| (x as f32, WINDOW.1 / 2.0)).find(|&p| shell.hits.at(p).is_none()).expect("an empty spot");
+        shell.event(&pointer(MouseButton::Left, true, site_point(1)));
+        shell.event(&move_to(empty));
+        shell.event(&pointer(MouseButton::Left, false, empty));
+        assert_eq!(tab_order(&shell), before, "dropped on nothing");
+        assert!(shell.site_press.is_none());
+    }
+
+    #[test]
+    fn tab_key_walks_the_dock_controls_in_layout_order_and_wraps() {
+        let mut shell = dock_shell(&SITE_URLS);
+        let (_, controls) = dock::controls(WINDOW).expect("the dock is laid out");
+        let expected: Vec<Hit> = controls.iter().filter_map(|(c, _)| view::dock_hit(*c)).collect();
+        assert_eq!(shell.focus_order(), expected);
+        let unique: std::collections::HashSet<_> = expected.iter().collect();
+        assert_eq!(unique.len(), expected.len(), "no control is reached twice");
+        for want in &expected {
+            shell.event(&key(KeyCode::Tab, false, false));
+            assert_eq!(shell.focus, Some(*want));
+        }
+        shell.event(&key(KeyCode::Tab, false, false));
+        assert_eq!(shell.focus, Some(expected[0]), "Tab wraps to the first control");
+        shell.event(&WindowEvent::KeyInput { key: KeyCode::Tab, pressed: true, modifiers: aurea::Modifiers { shift: true, ..Default::default() } });
+        assert_eq!(shell.focus, Some(*expected.last().expect("controls")), "Shift+Tab goes back, wrapping to the last");
     }
 }
 
