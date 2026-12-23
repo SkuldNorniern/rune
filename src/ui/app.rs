@@ -225,6 +225,7 @@ impl App {
             page: Area::default(),
             page_hover: false,
             system_dark: dark,
+            page_dark: false,
             reduced_motion,
             tab_scroll: 0.0,
             revealed: None,

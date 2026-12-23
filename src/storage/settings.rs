@@ -103,6 +103,8 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     pub tabs: TabLayout,
     pub language: LanguageChoice,
+    /// Whether pages are told to prefer a dark colour scheme while Rune is dark.
+    pub dark_pages: bool,
 }
 
 impl Default for Settings {
@@ -114,6 +116,7 @@ impl Default for Settings {
             sidebar_collapsed: false,
             tabs: TabLayout::Sidebar,
             language: LanguageChoice::System,
+            dark_pages: true,
         }
     }
 }
@@ -137,6 +140,7 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
             "sidebar_collapsed" => settings.sidebar_collapsed = value == "1",
             "tabs" => settings.tabs = TabLayout::parse(&value).unwrap_or_default(),
             "language" => settings.language = LanguageChoice::parse(&value).unwrap_or_default(),
+            "dark_pages" => settings.dark_pages = value != "0",
             _ => {}
         }
     }
@@ -152,6 +156,7 @@ pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> 
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sidebar_collapsed', ?1)", params![if settings.sidebar_collapsed { "1" } else { "0" }])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tabs', ?1)", params![settings.tabs.as_str()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('language', ?1)", params![settings.language.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('dark_pages', ?1)", params![if settings.dark_pages { "1" } else { "0" }])?;
     tx.commit()
 }
 
@@ -171,6 +176,7 @@ mod tests {
             sidebar_collapsed: true,
             tabs: TabLayout::OneLine,
             language: LanguageChoice::Korean,
+            dark_pages: false,
         };
         save(&mut conn, &changed).expect("save");
         assert_eq!(load(&conn).expect("load"), changed);

@@ -24,6 +24,8 @@ enum Command {
     Redraw,
     /// The page's zoom factor changed.
     Zoom(f32),
+    /// The page prefers a dark colour scheme (or not).
+    PrefersDark(bool),
     /// Choose option `index` of the open `<select>` popup.
     SelectChoose(usize),
     /// A button went down over the current document (0 primary, 1 middle, 2 secondary).
@@ -135,6 +137,9 @@ impl View {
     }
     pub(super) fn zoom(&self, factor: f32) {
         let _ = self.tx.send(Command::Zoom(factor));
+    }
+    pub(super) fn prefers_dark(&self, dark: bool) {
+        let _ = self.tx.send(Command::PrefersDark(dark));
     }
     pub(super) fn pointer_down(&self, x: f32, y: f32, button: u8, clicks: u32) {
         let _ = self.tx.send(Command::PointerDown { x, y, button, clicks });
@@ -392,6 +397,7 @@ async fn load(
                 | Some(Command::Wheel { .. })
                 | Some(Command::Scroll { .. })
                 | Some(Command::Zoom(_))
+                | Some(Command::PrefersDark(_))
                 | Some(Command::SelectChoose(_))
                 | Some(Command::Key { .. })
                 | Some(Command::Text(_))
@@ -492,6 +498,12 @@ async fn run(
                     // The change handler may navigate; the page's requests go out now.
                     let generation = document.generation;
                     page_requests(context, tab, generation, &mut document.browser);
+                }
+                reflow(context, tab, &mut page, viewport);
+            }
+            Command::PrefersDark(dark) => {
+                if let Some(document) = page.as_mut() {
+                    document.browser.set_prefers_dark(dark);
                 }
                 reflow(context, tab, &mut page, viewport);
             }
@@ -596,6 +608,8 @@ async fn run(
                 };
                 let initial_viewport = viewport;
                 browser.set_zoom(context.surfaces.zoom(tab));
+                let initial_dark = context.surfaces.prefers_dark();
+                browser.set_prefers_dark(initial_dark);
                 browser.set_viewport_size(viewport.0, viewport.1);
                 browser.set_text_measure(context.measure.clone());
                 browser.set_interrupt_flag(Some(interrupt.clone()));
@@ -633,7 +647,12 @@ async fn run(
                         if interrupt.load(Ordering::Relaxed) {
                             continue;
                         }
-                        if viewport != initial_viewport {
+                        // A colour scheme change while the page loaded applies to the loaded page.
+                        let dark = context.surfaces.prefers_dark();
+                        if dark != initial_dark {
+                            browser.set_prefers_dark(dark);
+                        }
+                        if viewport != initial_viewport || dark != initial_dark {
                             browser.set_viewport_size(viewport.0, viewport.1);
                             if let Some(updated) = browser.reflow() {
                                 frame = updated;

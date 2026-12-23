@@ -11,7 +11,7 @@ use super::Shell;
 use crate::storage::settings::{LanguageChoice, TabLayout, ThemeChoice};
 
 pub const CARD_W: f32 = 600.0;
-const CARD_H: f32 = 500.0;
+const CARD_H: f32 = 530.0;
 const HEADER: f32 = 56.0;
 const PAD: f32 = 16.0;
 /// A row of a group: name and note on the left, a control on the right.
@@ -29,6 +29,7 @@ pub enum Item {
     Theme(ThemeChoice),
     Tabs(TabLayout),
     Icons,
+    DarkPages,
     Language,
     Done,
 }
@@ -48,9 +49,9 @@ fn groups(c: Area) -> [Area; 3] {
     let x = c.x + PAD;
     let w = c.w - 2.0 * PAD;
     [
-        Area::new(x, c.y + HEADER + 30.0, w, TILES),
-        Area::new(x, c.y + HEADER + 166.0, w, TILES + ROW),
-        Area::new(x, c.y + HEADER + 366.0, w, ROW),
+        Area::new(x, c.y + HEADER + 30.0, w, TILES + ROW),
+        Area::new(x, c.y + HEADER + 228.0, w, TILES + ROW),
+        Area::new(x, c.y + HEADER + 426.0, w, ROW),
     ]
 }
 
@@ -65,6 +66,11 @@ fn tile_row(group: Area, count: usize) -> Vec<Area> {
 
 fn done_button(c: Area) -> Area {
     Area::new(c.right() - PAD - 84.0, c.y + 14.0, 84.0, 30.0)
+}
+
+/// The row under the theme tiles that sets whether pages prefer a dark scheme.
+fn dark_row(appearance: Area) -> Area {
+    Area::new(appearance.x, appearance.y + TILES, appearance.w, ROW)
 }
 
 /// The switch of the site icons row, and the language dropdown.
@@ -89,6 +95,7 @@ pub fn items(size: (f32, f32)) -> Vec<(Area, Item)> {
     }
     let icons_row = Area::new(tabs.x, tabs.y + TILES, tabs.w, ROW);
     out.push((icons_row, Item::Icons));
+    out.push((dark_row(appearance), Item::DarkPages));
     out.push((Area::new(language.x, language.y, language.w, ROW), Item::Language));
     out.push((done_button(c), Item::Done));
     out
@@ -167,6 +174,14 @@ pub fn draw(
         let item = Item::Tabs(layout_choice);
         tile(ctx, area, hovered == Some(item), layout == layout_choice, Kind::Tabs(layout_choice), shell.lang.text(text), &small, theme)?;
     }
+
+    let dark = dark_row(appearance);
+    if hovered == Some(Item::DarkPages) {
+        draw::round(ctx, dark, RADIUS, theme.hover)?;
+    }
+    let dark_on = shell.registry.borrow().settings().dark_pages;
+    text_pair(ctx, dark, shell.lang.text(Text::DarkPages), shell.lang.text(Text::DarkPagesNote), ui, &small, theme)?;
+    toggle(ctx, switch(dark), dark_on, theme)?;
 
     let icons_row = Area::new(tabs.x, tabs.y + TILES, tabs.w, ROW);
     if hovered == Some(Item::Icons) {

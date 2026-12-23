@@ -115,6 +115,10 @@ pub enum Command {
     },
     /// Choose option `index` of the selected page's open `<select>` popup.
     PageSelectChoose { index: usize },
+    /// Whether pages prefer a dark colour scheme, for every tab.
+    PagePrefersDark {
+        dark: bool,
+    },
     /// Zoom factor of the selected page.
     PageZoom {
         factor: f32,
@@ -540,6 +544,10 @@ impl AppController {
                     self.engine.handle(EngineCommand::PageSelectChoose { tab, index });
                 }
                 false
+            }
+            Command::PagePrefersDark { dark } => {
+                self.engine.handle(EngineCommand::PagePrefersDark { dark });
+                true
             }
             Command::PageZoom { factor } => {
                 if let Some(tab) = self.selected {

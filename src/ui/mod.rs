@@ -143,6 +143,8 @@ pub struct Shell {
     /// The colours the user picked, or the system's.
     /// Whether the system is in dark mode, as last reported.
     system_dark: bool,
+    /// The colour scheme last told to the pages.
+    page_dark: bool,
     /// Whether the system asks for less motion: rings stop turning.
     reduced_motion: bool,
     /// How far the tab list is scrolled down, in pixels.
@@ -606,6 +608,15 @@ impl Shell {
         self.command(Command::PagePointerMove { x, y });
     }
 
+    /// Tells the page whether to prefer a dark colour scheme: Rune is dark and dark pages are on.
+    fn sync_page_scheme(&mut self) {
+        let dark = self.registry.borrow().settings().dark_pages && self.theme().is_dark;
+        if dark != self.page_dark {
+            self.page_dark = dark;
+            self.command(Command::PagePrefersDark { dark });
+        }
+    }
+
     /// The colours to draw with: the user's choice, or the system's.
     fn theme(&self) -> Theme {
         match self.registry.borrow().settings().theme {
@@ -692,6 +703,7 @@ impl Shell {
 
     /// Handles one window event. Returns whether to redraw.
     fn event(&mut self, event: &WindowEvent) -> bool {
+        self.sync_page_scheme();
         // Losing the window closes its popups.
         if matches!(event, WindowEvent::Unfocused | WindowEvent::Minimized) {
             let open = self.menu.is_some();
@@ -896,6 +908,7 @@ impl Shell {
             ),
             WindowEvent::ThemeChanged { dark } => {
                 self.system_dark = *dark;
+                self.sync_page_scheme();
                 true
             }
             _ => false,
@@ -1317,6 +1330,9 @@ impl Shell {
             }
             Some(settings::Item::Icons) => {
                 self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
+            }
+            Some(settings::Item::DarkPages) => {
+                self.registry.borrow_mut().change_settings(|s| s.dark_pages = !s.dark_pages);
             }
             Some(settings::Item::Language) => {
                 let choices = [
@@ -2130,6 +2146,7 @@ impl Shell {
             page: Area::new(0.0, 80.0, 800.0, 520.0),
             page_hover: false,
             system_dark: false,
+            page_dark: false,
             reduced_motion: false,
             tab_scroll: 0.0,
             revealed: None,

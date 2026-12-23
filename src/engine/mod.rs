@@ -115,6 +115,10 @@ pub enum EngineCommand {
         y: f32,
         dy: f32,
     },
+    /// Whether pages prefer a dark colour scheme (`prefers-color-scheme`), for every tab.
+    PagePrefersDark {
+        dark: bool,
+    },
     /// Sets the page's zoom factor (1 is normal size). The engine clamps it.
     PageZoom {
         tab: TabId,
