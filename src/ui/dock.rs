@@ -252,6 +252,11 @@ pub fn near_edge(size: (f32, f32), settings: &Settings, point: (f32, f32)) -> bo
     }
 }
 
+/// Whether the window buttons sit in a floating island now (the dock shows, floating, not hidden).
+pub fn floating_island() -> bool {
+    state().is_some_and(|st| !st.hidden && st.settings.bar_style == BarStyle::Floating)
+}
+
 /// Whether the dock is the layout on screen.
 pub fn active() -> bool {
     state().is_some()
@@ -416,7 +421,7 @@ fn row_controls(bar: Area, sites: Option<usize>, downloads: bool) -> Vec<(Contro
             let start = x + GAP;
             let room = tail - start - CELL - address_min(bar.w) - 2.0 * GAP;
             // Whole cells only: a cell that does not fit is left out, not cut.
-            let region_w = (((count as f32 * CELL).min(room.max(0.0))) / CELL).floor() * CELL;
+            let region_w = whole_cells((count as f32 * CELL).min(room.max(0.0)));
             let cell_y = bar.y + (bar.h - CELL) / 2.0;
             out.push((Control::Sites, Area::new(start, cell_y, region_w, CELL)));
             let plus_x = start + region_w;
@@ -458,7 +463,7 @@ fn column_controls(bar: Area, sites: Option<usize>, downloads: bool) -> Vec<(Con
             let start = y + GAP;
             // The plus and the search button stay below the cells.
             let room = tail - start - CELL - BUTTON - GAP;
-            let region_h = (count as f32 * CELL).min(room.max(0.0));
+            let region_h = whole_cells((count as f32 * CELL).min(room.max(0.0)));
             out.push((Control::Sites, Area::new(cell_x, start, CELL, region_h)));
             let plus_y = start + region_h;
             out.push((Control::Plus, Area::new(cell_x, plus_y, CELL, CELL)));
@@ -468,19 +473,24 @@ fn column_controls(bar: Area, sites: Option<usize>, downloads: bool) -> Vec<(Con
     out
 }
 
+/// `len` cut down to whole cells, so the last cell is never drawn short.
+fn whole_cells(len: f32) -> f32 {
+    (len / CELL).floor() * CELL
+}
+
 /// The controls of a strip that holds only the sites: the cells and the plus.
 pub fn sites_controls(strip: Area, vertical: bool, count: usize) -> Vec<(Control, Area)> {
     if vertical {
         let cell_x = strip.x + (strip.w - CELL) / 2.0;
         let room = strip.h - 2.0 * PAD - CELL;
-        let region_h = (count as f32 * CELL).min(room.max(0.0));
+        let region_h = whole_cells((count as f32 * CELL).min(room.max(0.0)));
         let region = Area::new(cell_x, strip.y + PAD, CELL, region_h);
         let plus = Area::new(cell_x, region.bottom(), CELL, CELL);
         vec![(Control::Sites, region), (Control::Plus, plus)]
     } else {
         let cell_y = strip.y + (strip.h - CELL) / 2.0;
         let room = strip.w - 2.0 * PAD - CELL;
-        let region_w = (count as f32 * CELL).min(room.max(0.0));
+        let region_w = whole_cells((count as f32 * CELL).min(room.max(0.0)));
         let region = Area::new(strip.x + PAD, cell_y, region_w, CELL);
         let plus = Area::new(region.right(), cell_y, CELL, CELL);
         vec![(Control::Sites, region), (Control::Plus, plus)]
@@ -689,6 +699,23 @@ mod tests {
         assert_eq!(end.bar.right(), 2560.0 - BAR_MARGIN);
         let middle = frame((2560.0, 800.0), &settings(Edge::Bottom, Edge::Bottom, BarStyle::Floating, Place::Middle), 3, 0.0);
         assert!((middle.bar.x - (2560.0 - FLOAT_MAX) / 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn site_regions_hold_whole_cells_only() {
+        for width in (480..=2560).step_by(8) {
+            for count in [1, 4, 9] {
+                let bar = Area::new(0.0, 0.0, width as f32, BAR_THICK);
+                let fused = bar_controls(bar, false, Some(count), false);
+                let region = fused.iter().find(|(c, _)| *c == Control::Sites).expect("sites").1;
+                let cells = region.w / CELL;
+                assert!((cells - cells.round()).abs() < 1e-3, "region {region:?} at {width}");
+                let split = sites_controls(Area::new(0.0, 0.0, width as f32, BAR_THICK), false, count);
+                let region = split[0].1;
+                let cells = region.w / CELL;
+                assert!((cells - cells.round()).abs() < 1e-3, "split region {region:?} at {width}");
+            }
+        }
     }
 
     #[test]

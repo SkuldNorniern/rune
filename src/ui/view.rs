@@ -541,7 +541,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         super::settings::draw(ctx, size, shell, hot, &ui, &theme)?;
     }
     if let Some(window) = &shell.window {
-        let max = caption_buttons(size.0)[1].1;
+        let max = caption_buttons(size)[1].1;
         window.set_maximize_area(Some(max.rect()))?;
     }
     if shell.menu.is_some() {
@@ -567,28 +567,33 @@ pub enum Caption {
     Close,
 }
 
-/// The caption buttons of a window `width` pixels wide, left to right.
-pub fn caption_buttons(width: f32) -> Vec<(Caption, Area)> {
+/// The caption buttons of a window of `size`, left to right: in the island of a floating
+/// dock, else in the band at the top right.
+pub fn caption_buttons(size: (f32, f32)) -> Vec<(Caption, Area)> {
     if CAPTIONS == 0.0 {
         return Vec::new();
     }
-    let x = width - CAPTIONS;
+    let island = super::dock::controls(size).map(|(f, _)| f.caption).filter(|a| a.w > 0.0 && super::dock::floating_island());
+    let (x, y, h) = match island {
+        Some(a) => (a.x, a.y, a.h),
+        None => (size.0 - CAPTIONS, 0.0, CAPTION_H),
+    };
     [Caption::Minimize, Caption::Maximize, Caption::Close]
         .into_iter()
         .enumerate()
-        .map(|(i, c)| (c, Area::new(x + i as f32 * CAPTION_W, 0.0, CAPTION_W, CAPTION_H)))
+        .map(|(i, c)| (c, Area::new(x + i as f32 * CAPTION_W, y, CAPTION_W, h)))
         .collect()
 }
 
 /// The caption button under `point`, if any.
 pub fn caption_at(size: (f32, f32), point: (f32, f32)) -> Option<Caption> {
-    caption_buttons(size.0).into_iter().find(|(_, a)| a.contains(point)).map(|(c, _)| c)
+    caption_buttons(size).into_iter().find(|(_, a)| a.contains(point)).map(|(c, _)| c)
 }
 
 /// The window's caption buttons: a hover fill (red for close) and their icons.
 fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme) -> AureaResult<()> {
     let maximized = shell.window.as_ref().is_some_and(|w| w.is_maximized());
-    for (caption, a) in caption_buttons(shell.size.0) {
+    for (caption, a) in caption_buttons(shell.size) {
         let hot = a.contains(shell.mouse);
         let (fill, ink) = match caption {
             Caption::Close if hot => (Color::rgb(196, 43, 28), Color::rgb(255, 255, 255)),
@@ -604,7 +609,7 @@ fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme) -> Au
             Caption::Maximize => Icon::Maximize,
             Caption::Close => Icon::Close,
         };
-        let glyph = Area::new(a.x + (CAPTION_W - icons::SIZE) / 2.0, a.y + (CAPTION_H - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        let glyph = Area::new(a.x + (CAPTION_W - icons::SIZE) / 2.0, a.y + (a.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
         icons::draw(ctx, glyph, icon, ink)?;
     }
     Ok(())
