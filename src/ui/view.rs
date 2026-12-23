@@ -919,7 +919,9 @@ fn tab_rows(
         let close_w = if shown_close { CLOSE + 4.0 } else { 0.0 };
         let label = Area::new(full.x + text_left, full.y, full.w - text_left - close_w - 4.0, full.h);
         let k = shell.anim.to(Anim::TabIn(tab.id), 1.0);
-        draw::label(ctx, &tab_label(shell, tab), label, ui, draw::mix(theme.surface, theme.text, k))?;
+        // The selected title uses the text colour; the others are dim, as on the board.
+        let ink = if selected { theme.text } else { theme.dim };
+        draw::label(ctx, &tab_label(shell, tab), label, ui, draw::mix(theme.surface, ink, k))?;
         if shown_close {
             let close = close_button(full);
             let t = hover(shell, Hit::CloseTab(tab.id), hovered);

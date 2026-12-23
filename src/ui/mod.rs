@@ -1826,6 +1826,10 @@ impl Shell {
         }
         let snapshot = self.controller.snapshot();
         let query = self.omnibox.text.trim().to_string();
+        // The new tab page shows only its field and tiles until something is typed.
+        if query.is_empty() && snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal) {
+            return Vec::new();
+        }
         let tabs: Vec<(TabId, String, String)> = snapshot
             .tabs
             .iter()

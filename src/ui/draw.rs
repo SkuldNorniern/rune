@@ -47,6 +47,8 @@ pub struct Theme {
     pub shadow: Color,
     /// Translucent overlays such as scroll thumbs.
     pub scrim: Color,
+    /// The dimming behind a card (settings): black in both themes.
+    pub dimming: Color,
     /// Whether this is the dark theme.
     pub is_dark: bool,
 }
@@ -70,6 +72,7 @@ impl Theme {
         private: Color::rgb(116, 60, 180),
         shadow: Color::rgba(20, 24, 32, 46),
         scrim: Color::rgba(0, 0, 0, 70),
+        dimming: Color::rgba(0, 0, 0, 97),
         is_dark: false,
     };
 
@@ -91,6 +94,7 @@ impl Theme {
         private: Color::rgb(190, 150, 255),
         shadow: Color::rgba(0, 0, 0, 120),
         scrim: Color::rgba(255, 255, 255, 90),
+        dimming: Color::rgba(0, 0, 0, 97),
         is_dark: true,
     };
 

@@ -124,10 +124,10 @@ pub fn draw(
     let bold = Font::new(shell.lang.font_family(), 15.0).weight(FontWeight::Bold);
     let caption = Font::new(shell.lang.font_family(), 11.0).weight(FontWeight::Bold);
     let small = Font::new(shell.lang.font_family(), 12.0);
-    draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.scrim)?;
+    draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.dimming)?;
     let c = card(size);
     draw::shadow(ctx, c, POPUP_RADIUS, theme.shadow)?;
-    draw::round(ctx, c, POPUP_RADIUS, theme.raised)?;
+    draw::round(ctx, c, POPUP_RADIUS, theme.surface)?;
     draw::round_outline(ctx, c, POPUP_RADIUS, 1.0, theme.border)?;
     let title_y = c.y + (HEADER - bold.size) / 2.0 - 2.0;
     draw::text(ctx, shell.lang.text(Text::SettingsTitle), c.x + 24.0, title_y, &bold, theme.text)?;
@@ -145,7 +145,7 @@ pub fn draw(
     ];
     for (text, group) in captions {
         draw::text(ctx, shell.lang.text(text), group.x + 4.0, group.y - 22.0, &caption, theme.dim)?;
-        draw::round(ctx, group, RADIUS, theme.surface)?;
+        draw::round(ctx, group, RADIUS, theme.raised)?;
         draw::round_outline(ctx, group, RADIUS, 1.0, theme.border)?;
     }
 
