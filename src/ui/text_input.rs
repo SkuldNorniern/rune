@@ -246,4 +246,11 @@ mod tests {
         assert_eq!(input.text, "안녕하세요
 x");
     }
+
+    #[test]
+    fn a_pasted_line_break_becomes_a_space_in_a_one_line_field() {
+        let mut input = TextInput::at_end("go ");
+        input.event(&typed("first\r\nsecond\nthird"));
+        assert_eq!(input.text, "go first second third");
+    }
 }
