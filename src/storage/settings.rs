@@ -1,5 +1,7 @@
 //! App-wide settings, kept in the registry database as key and value pairs.
 
+use std::collections::BTreeMap;
+
 use rusqlite::{Connection, params};
 
 /// Which tab layout the window uses: the sidebar, or one line under the toolbar.
@@ -147,6 +149,32 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
     Ok(settings)
 }
 
+/// The page zoom each site keeps, in percent, by host. Kept as `zoom:<host>` rows.
+pub fn load_site_zooms(conn: &Connection) -> rusqlite::Result<BTreeMap<String, u32>> {
+    let mut query = conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'zoom:%'")?;
+    let rows = query
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(key, value)| {
+            let host = key.strip_prefix("zoom:")?.to_string();
+            let percent = value.parse::<u32>().ok()?;
+            (25..=500).contains(&percent).then_some((host, percent))
+        })
+        .collect())
+}
+
+/// Replaces the stored per-site zoom with `zooms`.
+pub fn save_site_zooms(conn: &mut Connection, zooms: &BTreeMap<String, u32>) -> rusqlite::Result<()> {
+    let tx = conn.transaction()?;
+    tx.execute("DELETE FROM settings WHERE key LIKE 'zoom:%'", [])?;
+    for (host, percent) in zooms {
+        tx.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", params![format!("zoom:{host}"), percent.to_string()])?;
+    }
+    tx.commit()
+}
+
 /// Writes every setting in one transaction.
 pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
@@ -186,5 +214,21 @@ mod tests {
     fn unknown_theme_names_fall_back_to_system() {
         assert_eq!(ThemeChoice::parse("neon"), None);
         assert_eq!(ThemeChoice::parse("light"), Some(ThemeChoice::Light));
+    }
+}
+
+#[cfg(test)]
+mod site_zoom_tests {
+    use super::*;
+
+    #[test]
+    fn site_zoom_survives_a_save_and_drops_values_out_of_range() {
+        let mut conn = Connection::open_in_memory().expect("memory db");
+        conn.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);").expect("schema");
+        let zooms = BTreeMap::from([("example.com".to_string(), 150), ("rust-lang.org".to_string(), 80)]);
+        save_site_zooms(&mut conn, &zooms).expect("save");
+        assert_eq!(load_site_zooms(&conn).expect("load"), zooms);
+        conn.execute("INSERT INTO settings (key, value) VALUES ('zoom:huge.example', '9000')", []).expect("insert");
+        assert!(!load_site_zooms(&conn).expect("load").contains_key("huge.example"));
     }
 }

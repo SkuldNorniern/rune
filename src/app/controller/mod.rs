@@ -1,5 +1,7 @@
 mod workspaces;
 
+use std::collections::BTreeMap;
+
 use crate::browser::navigation::{DEFAULT_SEARCH, is_internal, resolve_input};
 use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
 use crate::browser::{LoadState, ProfileId, Tab, TabId, WorkspaceId};
@@ -235,6 +237,8 @@ pub struct AppController {
     /// The current workspace's selected tab.
     selected: Option<TabId>,
     closed: Vec<String>,
+    /// The zoom each site keeps, in percent, by host; a site without one is at 100.
+    site_zooms: BTreeMap<String, u32>,
     next_tab: u64,
     next_workspace: u64,
     next_generation: u64,
@@ -271,6 +275,7 @@ impl AppController {
             tabs: Vec::new(),
             selected: None,
             closed: Vec::new(),
+            site_zooms: BTreeMap::new(),
             next_tab: 1,
             next_workspace: 1,
             next_generation: 1,
@@ -386,6 +391,20 @@ impl AppController {
         let tab = self.tabs.iter().find(|t| t.id() == tab)?;
         let profile = self.workspaces.iter().find(|w| w.id == tab.workspace())?.profile;
         Some((profile, tab.url().to_string(), tab.title().to_string()))
+    }
+
+    /// The zoom each site keeps, in percent, by host.
+    pub fn site_zooms(&self) -> &BTreeMap<String, u32> {
+        &self.site_zooms
+    }
+
+    /// Replaces the per-site zoom, as loaded from storage at start.
+    pub fn set_site_zooms(&mut self, zooms: BTreeMap<String, u32>) {
+        self.site_zooms = zooms;
+    }
+
+    fn site_zoom(&self, url: &str) -> Option<u32> {
+        site_host(url).and_then(|host| self.site_zooms.get(&host).copied())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -561,6 +580,15 @@ impl AppController {
             Command::PageZoom { factor } => {
                 if let Some(tab) = self.selected {
                     self.engine.handle(EngineCommand::PageZoom { tab, factor });
+                    let url = self.tab(tab).map(|t| t.url().to_string()).unwrap_or_default();
+                    if let Some(host) = site_host(&url) {
+                        let percent = (factor * 100.0).round() as u32;
+                        if percent == 100 {
+                            self.site_zooms.remove(&host);
+                        } else {
+                            self.site_zooms.insert(host, percent);
+                        }
+                    }
                 }
                 true
             }
@@ -901,6 +929,9 @@ impl AppController {
                 visible: true,
             });
         }
+        // The site's own zoom applies to the page it loads; a site without one starts at 100.
+        let zoom = self.site_zoom(url).map_or(1.0, |percent| percent as f32 / 100.0);
+        self.engine.handle(EngineCommand::PageZoom { tab: id, factor: zoom });
         self.engine.handle(EngineCommand::Navigate {
             tab: id,
             generation,
@@ -985,6 +1016,14 @@ impl Default for AppController {
     fn default() -> Self {
         Self::new(Box::new(crate::engine::fake::FakeEngine::default()))
     }
+}
+
+/// The host a page's zoom is kept under: the host of its URL, lowercased.
+fn site_host(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
 }
 
 #[cfg(test)]

@@ -188,7 +188,11 @@ impl App {
             WindowKind::Private | WindowKind::EngineTest => None,
         };
         let shell = Rc::new(RefCell::new(Shell {
-            controller: AppController::restore(setup.engine, session, default_profile),
+            controller: {
+                let mut controller = AppController::restore(setup.engine, session, default_profile);
+                controller.set_site_zooms(self.registry.borrow().site_zooms().clone());
+                controller
+            },
             events,
             #[cfg(feature = "celeris")]
             surfaces: setup.surfaces,

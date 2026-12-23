@@ -1,6 +1,7 @@
 //! The profile registry: which profiles exist. One small database for the
 //! whole app; each profile's own data lives in its folder.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
@@ -83,7 +84,8 @@ pub fn save(conn: &mut Connection, profiles: &[ProfileRecord]) -> rusqlite::Resu
 pub struct Registry {
     profiles: Vec<ProfileRecord>,
     settings: Settings,
-    tx: Option<Sender<(Vec<ProfileRecord>, Settings)>>,
+    site_zooms: BTreeMap<String, u32>,
+    tx: Option<Sender<(Vec<ProfileRecord>, Settings, BTreeMap<String, u32>)>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -91,15 +93,15 @@ impl Registry {
     /// Reads the registry at `path`; without one, starts with only the
     /// default profile and saves nothing.
     pub fn open(path: PathBuf) -> Self {
-        let loaded = open(&path).and_then(|conn| Ok((load(&conn)?, settings::load(&conn)?)));
-        let (profiles, settings) = match loaded {
+        let loaded = open(&path).and_then(|conn| Ok((load(&conn)?, settings::load(&conn)?, settings::load_site_zooms(&conn)?)));
+        let (profiles, settings, site_zooms) = match loaded {
             Ok(loaded) => loaded,
             Err(e) => {
                 log::warn!(target: "storage", "could not read profiles: {e}");
                 return Self::in_memory();
             }
         };
-        let (tx, rx) = channel::<(Vec<ProfileRecord>, Settings)>();
+        let (tx, rx) = channel::<(Vec<ProfileRecord>, Settings, BTreeMap<String, u32>)>();
         let thread = std::thread::Builder::new()
             .name("rune-registry".into())
             .spawn(move || {
@@ -110,12 +112,15 @@ impl Registry {
                     while let Ok(newer) = rx.try_recv() {
                         newest = newer;
                     }
-                    let (profiles, settings) = newest;
+                    let (profiles, settings, zooms) = newest;
                     if let Err(e) = save(&mut conn, &profiles) {
                         log::error!(target: "storage", "saving profiles failed: {e}");
                     }
                     if let Err(e) = settings::save(&mut conn, &settings) {
                         log::error!(target: "storage", "saving settings failed: {e}");
+                    }
+                    if let Err(e) = settings::save_site_zooms(&mut conn, &zooms) {
+                        log::error!(target: "storage", "saving site zoom failed: {e}");
                     }
                 }
             })
@@ -123,6 +128,7 @@ impl Registry {
         Self {
             profiles,
             settings,
+            site_zooms,
             tx: thread.as_ref().map(|_| tx),
             thread,
         }
@@ -136,6 +142,7 @@ impl Registry {
                 name: String::new(),
             }],
             settings: Settings::default(),
+            site_zooms: BTreeMap::new(),
             tx: None,
             thread: None,
         }
@@ -177,6 +184,19 @@ impl Registry {
         self.settings
     }
 
+    /// The zoom each site keeps, in percent, by host.
+    pub fn site_zooms(&self) -> &BTreeMap<String, u32> {
+        &self.site_zooms
+    }
+
+    /// Replaces the per-site zoom and saves it when something changed.
+    pub fn set_site_zooms(&mut self, zooms: BTreeMap<String, u32>) {
+        if zooms != self.site_zooms {
+            self.site_zooms = zooms;
+            self.persist();
+        }
+    }
+
     /// Changes the settings and saves them when something changed.
     pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
         let before = self.settings;
@@ -188,7 +208,7 @@ impl Registry {
 
     fn persist(&self) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send((self.profiles.clone(), self.settings));
+            let _ = tx.send((self.profiles.clone(), self.settings, self.site_zooms.clone()));
         }
     }
 }

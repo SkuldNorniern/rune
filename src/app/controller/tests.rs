@@ -737,3 +737,21 @@ fn reload_without_cache_forgets_the_page_before_loading_it() {
     let navigate = sent.iter().position(|c| matches!(c, EngineCommand::Navigate { tab: t, .. } if *t == tab));
     assert!(forget.is_some() && navigate.is_some() && forget < navigate, "the copy is dropped, then the page loads: {sent:?}");
 }
+
+#[test]
+fn a_site_keeps_its_zoom_and_a_new_visit_starts_at_it() {
+    let (mut c, log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "zoomed.example");
+    assert!(c.dispatch(Command::PageZoom { factor: 1.5 }));
+    assert_eq!(c.site_zooms().get("zoomed.example"), Some(&150));
+    go(&mut c, "other.example");
+    log.take();
+    go(&mut c, "zoomed.example");
+    let sent = log.take();
+    let zoom = sent.iter().position(|c| matches!(c, EngineCommand::PageZoom { tab: t, factor } if *t == tab && (*factor - 1.5).abs() < 0.001));
+    let navigate = sent.iter().position(|c| matches!(c, EngineCommand::Navigate { tab: t, .. } if *t == tab));
+    assert!(zoom.is_some() && navigate.is_some() && zoom < navigate, "the site's zoom is set before its page loads: {sent:?}");
+    assert!(c.dispatch(Command::PageZoom { factor: 1.0 }));
+    assert!(!c.site_zooms().contains_key("zoomed.example"), "back to 100% forgets the site's zoom");
+}

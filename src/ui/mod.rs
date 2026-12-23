@@ -1711,7 +1711,13 @@ impl Shell {
 
     /// Sets the selected page's zoom factor.
     fn set_zoom(&mut self, factor: f32) -> bool {
-        self.selected().is_some() && self.command(Command::PageZoom { factor })
+        if self.selected().is_none() {
+            return false;
+        }
+        let changed = self.command(Command::PageZoom { factor });
+        let zooms = self.controller.site_zooms().clone();
+        self.registry.borrow_mut().set_site_zooms(zooms);
+        changed
     }
 
     /// Steps the selected page's zoom to the next (or previous) stop.
