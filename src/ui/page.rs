@@ -258,7 +258,7 @@ fn join_tiles(image: &aurea::render::Image, nx: u32, ny: u32) -> aurea::render::
             }
         }
     }
-    aurea::render::Image::new(image.width * nx, image.height * ny, data)
+    aurea::render::Image::new((image.width * nx, image.height * ny), data)
 }
 
 fn paint_gradient(ctx: &mut dyn DrawingContext, gradient: &celeris::rendering::Gradient, dest: Rect) -> AureaResult<()> {
@@ -565,7 +565,7 @@ mod tests {
         }
         raster.end_frame().unwrap();
         let rgba: Vec<u8> = raster.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
-        aurea_image::encode_png(&aurea_image::Image::new(SHOT_WIDTH, height, rgba)).expect("the part encodes as png")
+        aurea_image::encode_png(&aurea_image::Image::new((SHOT_WIDTH, height), rgba)).expect("the part encodes as png")
     }
 
     /// Writes `<stem>.png` for a page that fits in one part, or `<stem>-part-NN.png` parts of

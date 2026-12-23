@@ -85,7 +85,7 @@ impl PageImage {
     /// Decodes an image file: PNG, JPEG, GIF or SVG.
     pub fn decode(data: &[u8], max_bytes: usize) -> Option<Self> {
         if let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, max_bytes) {
-            return Some(PageImage::Raster(aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba)));
+            return Some(PageImage::Raster(aurea::render::Image::new((decoded.width, decoded.height), decoded.rgba)));
         }
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
         text.contains("<svg").then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(text)).ok()).flatten().map(PageImage::Vector)
@@ -96,7 +96,7 @@ impl PageImage {
     /// Raster masks are not drawn.
     pub fn decode_mask(data: &[u8], max_bytes: usize) -> Option<Self> {
         if let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, max_bytes) {
-            return Some(PageImage::Raster(aurea::render::Image::new(decoded.width, decoded.height, decoded.rgba)));
+            return Some(PageImage::Raster(aurea::render::Image::new((decoded.width, decoded.height), decoded.rgba)));
         }
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
         text.contains("<svg")
@@ -215,7 +215,7 @@ pub fn tint_mask(image: &aurea::render::Image, color: [u8; 4]) -> aurea::render:
         let alpha = (texel[3] as u32 * color[3] as u32 / 255) as u8;
         rgba.extend_from_slice(&[color[0], color[1], color[2], alpha]);
     }
-    aurea::render::Image::new(image.width, image.height, rgba)
+    aurea::render::Image::new((image.width, image.height), rgba)
 }
 
 /// Key of a `mask-image` in [`PageImages`], apart from the same URL as an `<img>`.
@@ -737,7 +737,7 @@ mod logo_svg_tests {
 
     #[test]
     fn tint_mask_keeps_the_alpha_and_takes_the_colour() {
-        let image = aurea::render::Image::new(2, 1, vec![9, 9, 9, 255, 1, 2, 3, 0]);
+        let image = aurea::render::Image::new((2, 1), vec![9, 9, 9, 255, 1, 2, 3, 0]);
         let tinted = super::tint_mask(&image, [10, 20, 30, 128]);
         assert_eq!(&tinted.data[..], &[10, 20, 30, 128, 10, 20, 30, 0]);
     }

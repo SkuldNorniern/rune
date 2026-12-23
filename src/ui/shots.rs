@@ -140,7 +140,7 @@ fn render(shell: &mut Shell, size: (u32, u32)) -> Vec<u8> {
 }
 
 fn write_png(dir: &std::path::Path, name: &str, size: (u32, u32), rgba: Vec<u8>) {
-    let png = aurea_image::encode_png(&aurea_image::Image::new(size.0, size.1, rgba)).expect("the picture encodes");
+    let png = aurea_image::encode_png(&aurea_image::Image::new((size.0, size.1), rgba)).expect("the picture encodes");
     std::fs::write(dir.join(name), png).expect("the picture is written");
 }
 
@@ -297,7 +297,7 @@ fn serve_sample_page() -> String {
                 rgba.extend_from_slice(&[(x * 255 / w) as u8, 90, (y * 255 / h) as u8, 255]);
             }
         }
-        aurea_image::encode_png(&aurea_image::Image::new(w, h, rgba)).expect("the picture encodes")
+        aurea_image::encode_png(&aurea_image::Image::new((w, h), rgba)).expect("the picture encodes")
     };
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -492,7 +492,7 @@ fn dock_page_cards_pictures() {
 #[cfg(feature = "celeris")]
 fn render_scaled(shell: &mut Shell, size: (u32, u32), scale: f32) -> Vec<u8> {
     let mut raster = CpuRasterizer::with_size(size);
-    raster.configure(SurfaceInfo::new(size.0, size.1, scale)).expect("the surface takes its scale");
+    raster.configure(SurfaceInfo::with_size(size, scale)).expect("the surface takes its scale");
     {
         let mut ctx = raster.begin_frame().expect("a frame");
         view::draw(ctx.as_mut(), shell).expect("the window draws");

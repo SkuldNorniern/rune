@@ -865,7 +865,7 @@ fn suggestion_icon(
         },
         Pick::Visit(url) => {
             if let Some(icon) = shell.icons.get(snapshot.profile, url).cloned() {
-                let image = aurea::render::Image::new(icon.width, icon.height, icon.rgba.to_vec());
+                let image = aurea::render::Image::new((icon.width, icon.height), icon.rgba.to_vec());
                 return draw_icon(ctx, a, &icon, &image, theme);
             }
             match host_of(url) {
@@ -1761,7 +1761,7 @@ fn new_tab_content(
         let icon = Area::new(well.x + (TILE_WELL - 28.0) / 2.0, well.y + (TILE_WELL - 28.0) / 2.0, 28.0, 28.0);
         match shell.icons.get(profile, &entry.url).cloned() {
             Some(known) => {
-                let image = aurea::render::Image::new(known.width, known.height, known.rgba.to_vec());
+                let image = aurea::render::Image::new((known.width, known.height), known.rgba.to_vec());
                 draw_icon(ctx, icon, &known, &image, theme)?;
             }
             None => match suggest::host(&entry.url) {

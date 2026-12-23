@@ -94,7 +94,7 @@ fn thumbnail(shell: &mut Shell, tab: TabId, size: (u32, u32), page: Area) -> Opt
         .iter()
         .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
         .collect();
-    let image = Rc::new(Image::new(size.0, size.1, rgba));
+    let image = Rc::new(Image::new((size.0, size.1), rgba));
     shell.thumbs.insert(tab, Thumb { frame, size, image: image.clone() });
     Some(image)
 }

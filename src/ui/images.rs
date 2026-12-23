@@ -26,7 +26,7 @@ impl Images {
     pub fn favicon(&mut self, tab: TabId, icon: &Favicon) -> &Image {
         let fresh = |icon: &Favicon| Cached {
             icon: icon.clone(),
-            image: Image::new(icon.width, icon.height, icon.rgba.to_vec()),
+            image: Image::new((icon.width, icon.height), icon.rgba.to_vec()),
         };
         let cached = self.icons.entry(tab).or_insert_with(|| fresh(icon));
         if cached.icon.width != icon.width
