@@ -718,28 +718,48 @@ mod tests {
             }
             let started = std::time::Instant::now();
             let phase = |name: &str| eprintln!("shot: {name} done at {:.1} s", started.elapsed().as_secs_f32());
-            let (frame, content) = browser.load_url(&url).await.unwrap();
-            phase("load");
-            for _ in 0..150 {
+            // As the window does it: in steps, going where the page asks to go.
+            let mut loading = Some(browser.begin_url(&url).await.unwrap());
+            phase("shown");
+            let mut loaded = std::time::Instant::now();
+            while started.elapsed().as_secs() < 25 && (loading.is_some() || loaded.elapsed().as_millis() < 2400) {
+                if let Some(rest) = loading.as_mut()
+                    && tokio::time::timeout(std::time::Duration::from_millis(16), rest.ready()).await.is_ok()
+                    && browser.load_step(rest).await.is_none()
+                {
+                    loading = None;
+                    loaded = std::time::Instant::now();
+                    phase("load");
+                }
                 browser.pump();
-                std::thread::sleep(std::time::Duration::from_millis(16));
+                let next = browser.take_page_requests().into_iter().find_map(|request| match request {
+                    celeris::PageRequest::Navigate { url, .. } => Some(url),
+                    _ => None,
+                });
+                if let Some(next) = next {
+                    phase(&format!("way to {}", next.chars().take(90).collect::<String>()));
+                    loading = Some(browser.begin_url(&next).await.unwrap());
+                }
+                if loading.is_none() {
+                    std::thread::sleep(std::time::Duration::from_millis(16));
+                }
             }
             phase("pump");
             // The scripts pumped above changed the page after the load frame was made.
             browser.load_images().await;
             phase("images");
-            let frame = browser.reflow().unwrap_or(frame);
+            let frame = browser.reflow().unwrap();
             phase("layout");
             let images = crate::engine::celeris::decode_images(&frame, &Default::default());
             let height = frame.height();
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
             let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
             write_shots(&dir, &stem, &frame, &images, height);
+            std::fs::write(out.with_extension("dom.html"), browser.document_html().unwrap_or_default()).unwrap();
             let mut console = std::fs::File::create(out.with_extension("console.txt")).unwrap();
             for (level, message) in rx.try_iter() {
                 writeln!(console, "{level}: {message}").unwrap();
             }
-            let _ = content;
         });
     }
 
