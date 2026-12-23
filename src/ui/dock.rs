@@ -20,8 +20,11 @@ const GAP: f32 = 4.0;
 const PAD: f32 = 8.0;
 /// Gap between two buttons that belong together.
 const TIGHT: f32 = 2.0;
-/// The room the address keeps before the sites scroll.
-pub const ADDRESS_MIN: f32 = 120.0;
+/// The room the address keeps in a fused horizontal bar before the sites scroll: 320 px on
+/// a bar 800 px or wider, else 40% of the bar.
+pub fn address_min(bar_w: f32) -> f32 {
+    if bar_w >= 800.0 { 320.0 } else { 0.4 * bar_w }
+}
 /// A floating part's margin from the window edge: sites 12 px, the bar 16 px.
 pub const SITES_MARGIN: f32 = 12.0;
 pub const BAR_MARGIN: f32 = 16.0;
@@ -417,8 +420,9 @@ fn row_controls(bar: Area, sites: Option<usize>, downloads: bool) -> Vec<(Contro
         }
         Some(count) => {
             let start = x + GAP;
-            let room = tail - start - CELL - ADDRESS_MIN - 2.0 * GAP;
-            let region_w = (count as f32 * CELL).min(room.max(0.0));
+            let room = tail - start - CELL - address_min(bar.w) - 2.0 * GAP;
+            // Whole cells only: a cell that does not fit is left out, not cut.
+            let region_w = (((count as f32 * CELL).min(room.max(0.0))) / CELL).floor() * CELL;
             let cell_y = bar.y + (bar.h - CELL) / 2.0;
             out.push((Control::Sites, Area::new(start, cell_y, region_w, CELL)));
             let plus_x = start + region_w;
@@ -502,7 +506,14 @@ pub fn site_cells(region: Area, vertical: bool, count: usize, scroll: f32) -> Ve
             };
             (i, cell)
         })
-        .filter(|(_, cell)| cell.clipped(region).w > 0.0 && cell.clipped(region).h > 0.0)
+        // Only cells that fit the region whole are shown.
+        .filter(|(_, cell)| {
+            if vertical {
+                cell.y >= region.y - 0.01 && cell.bottom() <= region.bottom() + 0.01
+            } else {
+                cell.x >= region.x - 0.01 && cell.right() <= region.right() + 0.01
+            }
+        })
         .collect()
 }
 
@@ -687,16 +698,30 @@ mod tests {
     }
 
     #[test]
+    fn fused_address_keeps_its_minimum_at_every_width() {
+        for width in (480..=2560).step_by(8) {
+            for sites in [0, 4, 9] {
+                for downloads in [false, true] {
+                    let bar = Area::new(0.0, 0.0, width as f32, BAR_THICK);
+                    let controls = bar_controls(bar, false, Some(sites), downloads);
+                    let address = controls.iter().find(|(c, _)| *c == Control::Address).expect("address").1;
+                    assert!(address.w + 0.01 >= address_min(bar.w), "address {address:?} at {width} with {sites} sites");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn address_shrinks_before_the_sites_scroll() {
         let bar = Area::new(0.0, 0.0, 480.0, BAR_THICK);
         let few = bar_controls(bar, false, Some(2), false);
         let address = few.iter().find(|(c, _)| *c == Control::Address).expect("address").1;
-        assert!(address.w > ADDRESS_MIN);
+        assert!(address.w >= address_min(480.0) - 0.01);
         let many = bar_controls(bar, false, Some(9), false);
         let region = many.iter().find(|(c, _)| *c == Control::Sites).expect("sites").1;
         let address = many.iter().find(|(c, _)| *c == Control::Address).expect("address").1;
         assert!(region.w < 9.0 * CELL);
-        assert!(address.w >= ADDRESS_MIN - 0.01);
+        assert!(address.w >= address_min(480.0) - 0.01);
     }
 
     #[test]
@@ -753,8 +778,9 @@ mod tests {
         let region = Area::new(0.0, 5.0, 3.0 * CELL, CELL);
         assert_eq!(site_cells(region, false, 3, 0.0).len(), 3);
         let scrolled = site_cells(region, false, 6, 10.0);
-        assert_eq!(scrolled.first().map(|(i, _)| *i), Some(0));
-        assert!(scrolled.iter().all(|(_, c)| c.clipped(region).w > 0.0));
+        // The cell cut by the scroll is left out, not drawn half.
+        assert_eq!(scrolled.first().map(|(i, _)| *i), Some(1));
+        assert!(scrolled.iter().all(|(_, c)| region.clipped(*c) == *c));
         assert_eq!(max_site_scroll(region, false, 6), 3.0 * CELL);
         assert_eq!(max_site_scroll(region, false, 2), 0.0);
     }
