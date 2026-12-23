@@ -1,6 +1,8 @@
 //! The one-line layout: no sidebar. The tabs sit in the top line after the
 //! navigation buttons, and the selected tab is wide enough to hold the address.
 //! When the tabs do not fit, the others shrink to icons, and then the line scrolls.
+//! The new tab button, the zoom indicator and the downloads button stay in place
+//! at the right end of the line, before the menu button.
 
 use aurea::AureaResult;
 use aurea::render::{DrawingContext, Font, FontWeight};
@@ -22,19 +24,46 @@ const MAX_TAB: f32 = 200.0;
 const TITLE_MIN: f32 = 96.0;
 const TAB_H: f32 = 36.0;
 const GAP: f32 = 2.0;
-/// The "new tab" button at the end of the line.
+/// The "new tab" button, the downloads button and the zoom indicator.
 const NEW_TAB: f32 = 36.0;
+const DOWNLOADS: f32 = 36.0;
+const ZOOM_W: f32 = 56.0;
+/// Space between the controls at the right end of the line.
+const SLOT_GAP: f32 = 4.0;
 
 /// Whether the window uses the one-line layout. The sidebar's width is zero then.
 pub fn active(sidebar: f32) -> bool {
     sidebar == 0.0
 }
 
-/// The strip of tabs: between the navigation buttons and the menu.
+/// The right edge of the controls: just left of the menu button.
+fn controls_right(size: (f32, f32)) -> f32 {
+    view::layout(size, false, 0.0).menu.x - 8.0
+}
+
+/// The downloads button, at the far right of the controls.
+pub fn downloads_area(size: (f32, f32)) -> Area {
+    let right = controls_right(size);
+    Area::new(right - DOWNLOADS, (TOOLBAR - TAB_H) / 2.0, DOWNLOADS, TAB_H)
+}
+
+/// The zoom indicator: left of the downloads button. Its space is kept even at 100%.
+pub fn zoom_area(size: (f32, f32)) -> Area {
+    let d = downloads_area(size);
+    Area::new(d.x - SLOT_GAP - ZOOM_W, d.y, ZOOM_W, d.h)
+}
+
+/// The new tab button: left of the zoom indicator, fixed at the end of the strip.
+pub fn new_tab_area(size: (f32, f32)) -> Area {
+    let z = zoom_area(size);
+    Area::new(z.x - SLOT_GAP - NEW_TAB, z.y, NEW_TAB, z.h)
+}
+
+/// The strip of tabs: between the navigation buttons and the new tab button.
 fn region(size: (f32, f32)) -> Area {
     let l = view::layout(size, false, 0.0);
     let x = l.reload.right() + 8.0;
-    let right = l.menu.x - 8.0;
+    let right = new_tab_area(size).x - SLOT_GAP;
     Area::new(x, (TOOLBAR - TAB_H) / 2.0, (right - x).max(0.0), TAB_H)
 }
 
@@ -44,7 +73,7 @@ fn widths(count: usize, selected: Option<usize>, avail: f32) -> Vec<f32> {
     if count == 0 {
         return Vec::new();
     }
-    let budget = (avail - NEW_TAB - GAP * count as f32).max(0.0);
+    let budget = (avail - GAP * count as f32).max(0.0);
     let others = count - usize::from(selected.is_some());
     let sel_w = match selected {
         Some(_) => SELECTED.min(budget),
@@ -57,9 +86,9 @@ fn widths(count: usize, selected: Option<usize>, avail: f32) -> Vec<f32> {
         .collect()
 }
 
-/// The full width of the tabs and the new tab button, from the start of the strip.
+/// The full width of the tabs, from the start of the strip.
 fn content_width(size: (f32, f32), count: usize, selected: Option<usize>) -> f32 {
-    widths(count, selected, region(size).w).iter().sum::<f32>() + GAP * count as f32 + NEW_TAB
+    widths(count, selected, region(size).w).iter().sum::<f32>() + GAP * count as f32
 }
 
 /// How far the strip can scroll for these tabs in a window of `size`.
@@ -67,8 +96,9 @@ pub fn max_scroll(size: (f32, f32), count: usize, selected: Option<usize>) -> f3
     (content_width(size, count, selected) - region(size).w).max(0.0)
 }
 
-/// Where each tab sits in the strip when scrolled by `scroll`, and where the new tab button is.
-pub fn tab_areas(size: (f32, f32), count: usize, selected: Option<usize>, scroll: f32) -> (Vec<Area>, Area) {
+/// Where each tab sits in the strip when scrolled by `scroll`. The new tab
+/// button does not scroll.
+pub fn tab_areas(size: (f32, f32), count: usize, selected: Option<usize>, scroll: f32) -> Vec<Area> {
     let r = region(size);
     let mut x = r.x - scroll;
     let mut areas = Vec::with_capacity(count);
@@ -76,13 +106,47 @@ pub fn tab_areas(size: (f32, f32), count: usize, selected: Option<usize>, scroll
         areas.push(Area::new(x, r.y, w, r.h));
         x += w + GAP;
     }
-    (areas, Area::new(x, r.y, NEW_TAB, r.h))
+    areas
+}
+
+/// The tab a drop at `x` lands on: the number of tabs whose middle is left of `x`.
+pub fn drop_index(size: (f32, f32), count: usize, selected: Option<usize>, scroll: f32, x: f32) -> usize {
+    tab_areas(size, count, selected, scroll)
+        .iter()
+        .filter(|a| a.x + a.w / 2.0 < x)
+        .count()
+        .min(count.saturating_sub(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drop_lands_by_the_middle_of_the_tab_under_it() {
+        let size = (1280.0, 820.0);
+        let areas = tab_areas(size, 3, None, 0.0);
+        let mid = |i: usize| areas[i].x + areas[i].w / 2.0;
+        assert_eq!(drop_index(size, 3, None, 0.0, mid(0) - 1.0), 0);
+        assert_eq!(drop_index(size, 3, None, 0.0, mid(1) + 1.0), 2);
+        assert_eq!(drop_index(size, 3, None, 0.0, 10_000.0), 2);
+    }
+
+    #[test]
+    fn the_controls_sit_right_of_the_strip_in_order() {
+        let size = (1280.0, 820.0);
+        let new_tab = new_tab_area(size);
+        assert!(region(size).right() <= new_tab.x);
+        assert!(new_tab.right() <= zoom_area(size).x);
+        assert!(zoom_area(size).right() <= downloads_area(size).x);
+        assert!(downloads_area(size).right() <= view::layout(size, false, 0.0).menu.x);
+    }
 }
 
 /// The hit regions of the line, clipped to the strip.
-pub fn hits(size: (f32, f32), snapshot: &Snapshot, scroll: f32) -> Vec<(Area, Hit)> {
+pub fn hits(size: (f32, f32), snapshot: &Snapshot, scroll: f32, zoomed: bool, downloads: bool) -> Vec<(Area, Hit)> {
     let selected = snapshot.selected.and_then(|id| snapshot.tabs.iter().position(|t| t.id == id));
-    let (areas, new_tab) = tab_areas(size, snapshot.tabs.len(), selected, scroll);
+    let areas = tab_areas(size, snapshot.tabs.len(), selected, scroll);
     let strip = region(size);
     let mut out = Vec::new();
     for (i, (tab, area)) in snapshot.tabs.iter().zip(&areas).enumerate() {
@@ -100,8 +164,12 @@ pub fn hits(size: (f32, f32), snapshot: &Snapshot, scroll: f32) -> Vec<(Area, Hi
             out.push((visible, Hit::Tab(tab.id)));
         }
     }
-    if new_tab.clipped(strip).w > 0.0 {
-        out.push((new_tab.clipped(strip), Hit::NewTab));
+    out.push((new_tab_area(size), Hit::NewTab));
+    if zoomed {
+        out.push((zoom_area(size), Hit::Zoom));
+    }
+    if downloads {
+        out.push((downloads_area(size), Hit::Downloads));
     }
     out
 }
@@ -114,7 +182,7 @@ fn close_area(tab: Area) -> Area {
 /// The scroll that brings the selected tab fully into view, if it is not already.
 pub fn reveal(size: (f32, f32), count: usize, selected: Option<usize>, scroll: f32) -> f32 {
     let Some(i) = selected else { return scroll };
-    let (areas, _) = tab_areas(size, count, Some(i), 0.0);
+    let areas = tab_areas(size, count, Some(i), 0.0);
     let strip = region(size);
     let tab = areas[i];
     if tab.x < strip.x + scroll {
@@ -126,8 +194,8 @@ pub fn reveal(size: (f32, f32), count: usize, selected: Option<usize>, scroll: f
     }
 }
 
-/// The tab strip: the tabs with their icons and titles, the address on the selected
-/// one, and the new tab button.
+/// The tab strip and the controls at its right end. A tab being dragged is
+/// drawn lifted, under the pointer.
 pub fn draw(
     ctx: &mut dyn DrawingContext,
     size: (f32, f32),
@@ -138,56 +206,119 @@ pub fn draw(
     theme: &Theme,
 ) -> AureaResult<()> {
     let selected = snapshot.selected.and_then(|id| snapshot.tabs.iter().position(|t| t.id == id));
-    let (areas, new_tab) = tab_areas(size, snapshot.tabs.len(), selected, shell.tab_scroll);
+    let areas = tab_areas(size, snapshot.tabs.len(), selected, shell.tab_scroll);
     let strip = region(size);
+    let dragging = shell.tab_press.filter(|p| p.active).map(|p| p.tab);
     ctx.save()?;
     ctx.clip_rect(strip.rect())?;
     let result = (|| -> AureaResult<()> {
-        for (i, (tab, area)) in snapshot.tabs.iter().zip(&areas).enumerate() {
-            if area.clipped(strip).w <= 0.0 {
+        for (tab, area) in snapshot.tabs.iter().zip(&areas) {
+            if area.clipped(strip).w <= 0.0 || dragging == Some(tab.id) {
                 continue;
             }
-            let is_selected = Some(i) == selected;
-            let hot = matches!(hovered, Some(Hit::Tab(id) | Hit::CloseTab(id)) if id == tab.id);
-            let t = shell.anim.to(super::view::Anim::Hover(Hit::Tab(tab.id)), if hot { 1.0 } else { 0.0 });
-            if is_selected {
-                draw::round(ctx, *area, RADIUS, theme.raised)?;
-                draw::round_outline(ctx, *area, RADIUS, 1.0, theme.border)?;
-            } else if t > 0.0 {
-                draw::round(ctx, *area, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
-            }
-            let icon = Area::new(area.x + 10.0, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
-            if shell.registry.borrow().settings().show_icons || area.w < TITLE_MIN {
-                super::view::site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
-            }
-            if is_selected {
-                address(ctx, *area, tab, shell, ui, theme)?;
-            } else if area.w >= TITLE_MIN {
-                let label = Area::new(area.x + 34.0, area.y, area.w - 34.0 - 30.0, area.h);
-                let title = super::view::tab_label(shell, tab);
-                draw::label(ctx, &title, label, ui, theme.text)?;
-            }
-            if is_selected || (hot && area.w >= TITLE_MIN) {
-                let close = close_area(*area);
-
-                icons::draw(ctx, close, Icon::Close, theme.dim)?;
-            }
+            draw_tab(ctx, *area, tab, snapshot, shell, hovered, ui, theme)?;
         }
         Ok(())
     })();
     let restored = ctx.restore();
     result?;
     restored?;
-    let plus = Area::new(new_tab.x + (new_tab.w - icons::SIZE) / 2.0, new_tab.y + (new_tab.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
-    if new_tab.clipped(strip).w > 0.0 {
-        let t = shell.anim.to(super::view::Anim::Hover(Hit::NewTab), if hovered == Some(Hit::NewTab) { 1.0 } else { 0.0 });
-        if t > 0.0 {
-            draw::round(ctx, new_tab, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
+    if let Some(id) = dragging {
+        if let Some(i) = snapshot.tabs.iter().position(|t| t.id == id) {
+            let w = areas[i].w;
+            // Lifted: under the pointer, kept inside the strip.
+            let x = (shell.mouse.0 - w / 2.0).clamp(strip.x, (strip.right() - w).max(strip.x));
+            let lifted = Area::new(x, areas[i].y, w, areas[i].h);
+            draw::shadow(ctx, lifted, RADIUS, theme.shadow)?;
+            draw::round(ctx, lifted, RADIUS, theme.raised)?;
+            draw::round_outline(ctx, lifted, RADIUS, 1.0, theme.border)?;
+            let tab = &snapshot.tabs[i];
+            let icon = Area::new(lifted.x + 10.0, lifted.y + (lifted.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+            super::view::site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
+            if w >= TITLE_MIN {
+                let label = Area::new(lifted.x + 34.0, lifted.y, lifted.w - 34.0 - 30.0, lifted.h);
+                draw::label(ctx, &super::view::tab_label(shell, tab), label, ui, theme.text)?;
+            }
         }
-        icons::draw(ctx, plus, Icon::Plus, theme.dim)?;
     }
+    draw_controls(ctx, size, shell, hovered, ui, theme)
+}
+
+fn draw_tab(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    tab: &crate::app::TabSnapshot,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let is_selected = snapshot.selected == Some(tab.id);
+    let hot = matches!(hovered, Some(Hit::Tab(id) | Hit::CloseTab(id)) if id == tab.id);
+    let t = shell.anim.to(super::view::Anim::Hover(Hit::Tab(tab.id)), if hot { 1.0 } else { 0.0 });
+    if is_selected {
+        draw::round(ctx, area, RADIUS, theme.raised)?;
+        draw::round_outline(ctx, area, RADIUS, 1.0, theme.border)?;
+    } else if t > 0.0 {
+        draw::round(ctx, area, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
+    }
+    let icon = Area::new(area.x + 10.0, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+    if shell.registry.borrow().settings().show_icons || area.w < TITLE_MIN {
+        super::view::site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
+    }
+    if is_selected {
+        address(ctx, area, tab, shell, ui, theme)?;
+    } else if area.w >= TITLE_MIN {
+        // Unselected titles are dim, as in the sidebar.
+        let label = Area::new(area.x + 34.0, area.y, area.w - 34.0 - 30.0, area.h);
+        let title = super::view::tab_label(shell, tab);
+        draw::label(ctx, &title, label, ui, theme.dim)?;
+    }
+    if is_selected || (hot && area.w >= TITLE_MIN) {
+        icons::draw(ctx, close_area(area), Icon::Close, theme.dim)?;
+    }
+    Ok(())
+}
+
+/// The new tab button, the zoom indicator and the downloads button.
+fn draw_controls(
+    ctx: &mut dyn DrawingContext,
+    size: (f32, f32),
+    shell: &mut Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let new_tab = new_tab_area(size);
+    let t = shell.anim.to(super::view::Anim::Hover(Hit::NewTab), if hovered == Some(Hit::NewTab) { 1.0 } else { 0.0 });
+    if t > 0.0 {
+        draw::round(ctx, new_tab, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
+    }
+    let plus = Area::new(new_tab.x + (new_tab.w - icons::SIZE) / 2.0, new_tab.y + (new_tab.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+    icons::draw(ctx, plus, Icon::Plus, theme.dim)?;
     if shell.focus == Some(Hit::NewTab) {
         draw::round_outline(ctx, new_tab, RADIUS, FOCUS_RING, theme.accent)?;
+    }
+
+    let zoom = shell.zoom_of(shell.selected());
+    if zoom != 1.0 {
+        let area = zoom_area(size);
+        let hover = hovered == Some(Hit::Zoom);
+        draw::round(ctx, area, RADIUS, if hover { theme.hover } else { theme.field })?;
+        let percent = format!("{}%", (zoom * 100.0).round());
+        draw::centred(ctx, &percent, area, ui, theme.accent)?;
+    }
+
+    let items = shell.downloads.items();
+    if !items.is_empty() {
+        let area = downloads_area(size);
+        let t = shell.anim.to(super::view::Anim::Hover(Hit::Downloads), if hovered == Some(Hit::Downloads) { 1.0 } else { 0.0 });
+        if t > 0.0 {
+            draw::round(ctx, area, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
+        }
+        let active = items.iter().any(|d| d.state == crate::browser::downloads::DownloadState::Active);
+        icons::draw(ctx, area, Icon::Download, if active { theme.accent } else { theme.dim })?;
     }
     Ok(())
 }

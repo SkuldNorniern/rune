@@ -779,7 +779,13 @@ impl Shell {
                 match press {
                     Some(press) if press.active => {
                         let snapshot = self.controller.snapshot();
-                        let index = view::drop_index(self.mouse.1, self.tab_scroll, snapshot.tabs.len());
+                        let index = if line::active(self.sidebar_w()) {
+                            let size = self.size;
+                            let selected = snapshot.selected.and_then(|id| snapshot.tabs.iter().position(|t| t.id == id));
+                            line::drop_index(size, snapshot.tabs.len(), selected, self.tab_scroll, self.mouse.0)
+                        } else {
+                            view::drop_index(self.mouse.1, self.tab_scroll, snapshot.tabs.len())
+                        };
                         self.command(Command::MoveTab { tab: press.tab, index })
                     }
                     _ => true,
@@ -1157,6 +1163,22 @@ impl Shell {
         true
     }
 
+    /// The one-line layout's downloads button: every download, each opening its file.
+    fn open_downloads_menu(&mut self) -> bool {
+        let items: Vec<(String, MenuAction)> = self
+            .downloads
+            .items()
+            .iter()
+            .map(|d| (d.name(), MenuAction::Download(d.id, DownloadAction::Open)))
+            .collect();
+        self.menu = menu::Menu::new(self.mouse, items);
+        if self.menu.is_none() {
+            return false;
+        }
+        self.anim.set(view::Anim::Menu, 0.0);
+        true
+    }
+
     fn open_download_menu(&mut self, id: u64) -> bool {
         let Some(download) = self.downloads.get(id) else {
             return false;
@@ -1410,6 +1432,7 @@ impl Shell {
                 self.open_sidebar_menu()
             }
             (MouseButton::Left, Some(Hit::Profile)) => self.open_profile_menu(),
+            (MouseButton::Left, Some(Hit::Downloads)) => self.open_downloads_menu() || was_editing,
             (MouseButton::Left, Some(Hit::Download(id))) => {
                 self.download_action(id, DownloadAction::Open) || was_editing
             }
@@ -1749,8 +1772,15 @@ impl Shell {
             }
             _ => {}
         }
-        order.push(Hit::Sidebar);
-        order.push(Hit::Profile);
+        let sb = self.sidebar_w();
+        if line::active(sb) {
+            if !self.downloads.items().is_empty() {
+                order.push(Hit::Downloads);
+            }
+        } else {
+            order.push(Hit::Sidebar);
+            order.push(Hit::Profile);
+        }
         order.push(Hit::NewTab);
         order.extend(snapshot.tabs.iter().map(|t| Hit::Tab(t.id)));
         order
@@ -2719,6 +2749,20 @@ mod interaction_tests {
         let (x, y) = menu.item_center(shell.size, 0);
         shell.event(&pointer(MouseButton::Left, true, (x, y)));
         assert_eq!(shell.controller.snapshot().workspace, first);
+    }
+
+    #[test]
+    fn one_line_new_tab_button_stays_on_screen_with_many_tabs() {
+        let mut shell = shell(30);
+        shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::OneLine);
+        lay_out(&mut shell);
+        let before = shell.controller.snapshot().tabs.len();
+        let button = line::new_tab_area(WINDOW);
+        assert!(button.right() <= WINDOW.0 && button.x > 0.0);
+        let (x, y) = (button.x + button.w / 2.0, button.y + button.h / 2.0);
+        shell.event(&pointer(MouseButton::Left, true, (x, y)));
+        shell.event(&pointer(MouseButton::Left, false, (x, y)));
+        assert_eq!(shell.controller.snapshot().tabs.len(), before + 1);
     }
 
     #[test]

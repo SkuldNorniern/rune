@@ -76,6 +76,8 @@ pub enum Hit {
     CloseTab(TabId),
     /// The workspace switcher: lists workspaces, profiles, and workspace tools.
     Profile,
+    /// The one-line layout's downloads button: a list of the downloads.
+    Downloads,
     Download(u64),
     /// A remembered page on the new tab page, by its place in the grid.
     Tile(usize),
@@ -245,7 +247,7 @@ impl Hits {
         if super::line::active(sb) {
             let l = layout(size, false, sb);
             let mut regions = vec![(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)];
-            regions.extend(super::line::hits(size, snapshot, tab_scroll));
+            regions.extend(super::line::hits(size, snapshot, tab_scroll, zoom != 1.0, !downloads.is_empty()));
             return Self { regions };
         }
         let l = layout(size, false, sb);
@@ -493,6 +495,7 @@ fn tip_of(hit: Hit, loading: bool) -> Option<(Text, &'static str)> {
         Hit::Profile => (Text::TipProfile, ""),
         Hit::Sidebar => (Text::TipSidebar, "Ctrl+B"),
         Hit::Menu => (Text::TipMenu, ""),
+        Hit::Downloads => (Text::Downloads, ""),
         _ => return None,
     })
 }
@@ -535,7 +538,9 @@ fn tooltip(
         Hit::Back => l.back,
         Hit::Forward => l.forward,
         Hit::Reload => l.reload,
+        Hit::NewTab if super::line::active(shell.sidebar_w()) => super::line::new_tab_area(shell.size),
         Hit::NewTab => l.new_tab,
+        Hit::Downloads => super::line::downloads_area(shell.size),
         Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
         Hit::Menu => l.menu,
         _ => profile_area(sb),
@@ -1794,9 +1799,11 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         Hit::Menu => l.menu,
         Hit::Omnibox if new_tab => new_tab_field(l.page),
         Hit::Omnibox => l.omnibox,
+        Hit::NewTab if super::line::active(sb) => super::line::new_tab_area(size),
+        Hit::NewTab => l.new_tab,
+        Hit::Downloads => super::line::downloads_area(size),
         Hit::Sidebar => sidebar_toggle(sb),
         Hit::Profile => profile_area(sb),
-        Hit::NewTab => l.new_tab,
         Hit::Tab(id) => {
             let i = index_of(id)?;
             let full = row(i, tab_scroll, sb);
