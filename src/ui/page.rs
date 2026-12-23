@@ -79,9 +79,31 @@ pub fn paint(
     // Inside a transformed group the item's position is in layout coordinates, not on the
     // screen, so the culling window does not apply there.
     let mut depth = 0usize;
+    // The opacity of the open groups, each with the ones around it.
+    let mut fades: Vec<f32> = Vec::new();
     for item in list.items() {
+        match item {
+            DisplayItem::PushOpacity { opacity } => {
+                let fade = fades.last().copied().unwrap_or(1.0) * opacity;
+                fades.push(fade);
+                ctx.save()?;
+                ctx.set_alpha(fade)?;
+                continue;
+            }
+            DisplayItem::PopOpacity => {
+                fades.pop();
+                ctx.restore()?;
+                continue;
+            }
+            _ => {}
+        }
+        let fade = fades.last().copied().unwrap_or(1.0);
+        // Nothing of a clear group shows, only what keeps the canvas state paired still counts.
+        if fade < 0.004 && !matches!(item, DisplayItem::PushTransform { .. } | DisplayItem::PopTransform | DisplayItem::Clip { .. } | DisplayItem::ClipRound { .. } | DisplayItem::ClipPath { .. } | DisplayItem::Unclip) {
+            continue;
+        }
         let (lo, hi) = if depth > 0 { (f32::MIN, f32::MAX) } else { (top, bottom) };
-        result = item_paint(ctx, item, images, lo, hi, family, &small);
+        result = item_paint(ctx, item, images, lo, hi, family, &small, fade);
         if result.is_err() {
             break;
         }
@@ -185,6 +207,7 @@ fn background(
     fill: &BackgroundFill,
     images: Option<&crate::engine::celeris::PageImages>,
     (top, bottom): (f32, f32),
+    fade: f32,
 ) -> AureaResult<()> {
     use crate::engine::celeris::PageImage;
     let mut joined = None;
@@ -219,7 +242,7 @@ fn background(
         ctx.clip_rect(area)
     };
     let mut result = clipped.and_then(|()| match fill {
-        BackgroundFill::Image { opacity, .. } if *opacity < 1.0 => ctx.set_alpha(*opacity),
+        BackgroundFill::Image { opacity, .. } if *opacity < 1.0 => ctx.set_alpha(*opacity * fade),
         _ => Ok(()),
     });
     let mut y = y0;
@@ -311,6 +334,7 @@ fn item_paint(
     bottom: f32,
     family: &str,
     small: &Font,
+    fade: f32,
 ) -> AureaResult<()> {
     let visible = |y: f32, h: f32| y + h >= top && y <= bottom;
     match item {
@@ -473,7 +497,7 @@ fn item_paint(
                 return Ok(());
             }
             let area = Rect::new(*x, *y, *width, *height);
-            background(ctx, area, *radii, *tile, *repeat, fill, images, (top, bottom))
+            background(ctx, area, *radii, *tile, *repeat, fill, images, (top, bottom), fade)
         }
         DisplayItem::Shadow { x, y, width, height, radii, offset, blur, spread, color: c, inset } => {
             let reach = blur + spread.abs() + offset.1.abs();
@@ -500,6 +524,8 @@ fn item_paint(
             })
         }
         DisplayItem::PopTransform => ctx.restore(),
+        // Kept by `paint`, which knows the groups around.
+        DisplayItem::PushOpacity { .. } | DisplayItem::PopOpacity => Ok(()),
         DisplayItem::Button {
             text,
             x,
