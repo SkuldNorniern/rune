@@ -23,6 +23,8 @@ pub enum Shortcut {
     MoveTabDown,
     DevTools,
     Settings,
+    /// Selects the tab at this place on the line, 1 to 9; 9 is the last tab.
+    SelectTab(u8),
 }
 
 /// The keys shortcuts use.
@@ -46,6 +48,8 @@ pub enum Key {
     D,
     F6,
     Comma,
+    /// A digit key, 1 to 9.
+    Num(u8),
     Up,
     Down,
 }
@@ -58,7 +62,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 20] = [
+const KEYS: [Key; 29] = [
     Key::T,
     Key::W,
     Key::L,
@@ -79,6 +83,15 @@ const KEYS: [Key; 20] = [
     Key::D,
     Key::F6,
     Key::Comma,
+    Key::Num(1),
+    Key::Num(2),
+    Key::Num(3),
+    Key::Num(4),
+    Key::Num(5),
+    Key::Num(6),
+    Key::Num(7),
+    Key::Num(8),
+    Key::Num(9),
 ];
 
 /// Every key and modifier combination that is a shortcut.
@@ -120,6 +133,7 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::F12, false, false, false) => Some(Shortcut::DevTools),
         (Key::B, true, false, false) => Some(Shortcut::ToggleSidebar),
         (Key::Comma, true, false, false) => Some(Shortcut::Settings),
+        (Key::Num(n), true, false, false) => Some(Shortcut::SelectTab(n)),
         (Key::Up, true, true, false) => Some(Shortcut::MoveTabUp),
         (Key::Down, true, true, false) => Some(Shortcut::MoveTabDown),
         _ => None,
@@ -139,7 +153,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 25);
+        assert_eq!(all.len(), 34);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 

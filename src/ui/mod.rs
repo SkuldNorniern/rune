@@ -164,6 +164,8 @@ pub struct Shell {
     details_open: bool,
     /// The settings card is open over the window.
     settings_open: bool,
+    /// The chrome button a left press started on; it fires on release.
+    button_press: Option<Hit>,
     /// The native window, for moving, maximising and closing it. Tests have none.
     window: Option<std::rc::Rc<aurea::Window>>,
     /// Remembered pages, for omnibox suggestions and the new tab page.
@@ -702,6 +704,29 @@ impl Shell {
                 self.send_pointer_move();
                 before != self.hits.at(self.mouse)
             }
+            WindowEvent::MouseButton { button: MouseButton::Other(raw @ (4 | 5)), pressed: true, x, y, .. } => {
+                // The side buttons: back and forward in the selected tab.
+                self.mouse = (*x as f32, *y as f32);
+                let Some(tab) = self.selected() else { return false };
+                if *raw == 4 { self.command(Command::Back(tab)) } else { self.command(Command::Forward(tab)) }
+            }
+            WindowEvent::MouseButton {
+                button: MouseButton::Left,
+                pressed: false,
+                x,
+                y,
+                modifiers,
+                ..
+            } if self.button_press.is_some() => {
+                // A chrome button fires on release, and only if the pointer is still on it.
+                self.mouse = (*x as f32, *y as f32);
+                let pressed = self.button_press.take();
+                if self.hits.at(self.mouse) == pressed {
+                    self.click(MouseButton::Left, *modifiers, 1)
+                } else {
+                    true
+                }
+            }
             WindowEvent::MouseButton {
                 button: MouseButton::Left,
                 pressed: false,
@@ -736,6 +761,14 @@ impl Shell {
                 self.mouse = (*x as f32, *y as f32);
                 if *button == MouseButton::Left && self.at_sidebar_edge() {
                     self.resizing = true;
+                    return true;
+                }
+                // Chrome buttons act when the press is released on them, not on the press.
+                if *button == MouseButton::Left
+                    && let Some(hit) = self.hits.at(self.mouse)
+                    && matches!(hit, Hit::Back | Hit::Forward | Hit::Reload | Hit::Menu | Hit::NewTab | Hit::Sidebar)
+                {
+                    self.button_press = Some(hit);
                     return true;
                 }
                 self.click(*button, *modifiers, u32::from(*click_count).max(1))
@@ -1364,6 +1397,7 @@ impl Shell {
                 self.focus_omnibox();
                 true
             }
+            (MouseButton::Middle, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.command(Command::CloseTab(id)) || was_editing,
             (MouseButton::Left, Some(Hit::Tab(id))) => {
                 self.tab_press = Some(TabPress { tab: id, origin: self.mouse, active: false });
                 self.command(Command::SelectTab(id)) || was_editing
@@ -1445,6 +1479,14 @@ impl Shell {
             Shortcut::Reload => tab.is_some_and(|t| self.command(Command::Reload(t))),
             Shortcut::Back => tab.is_some_and(|t| self.command(Command::Back(t))),
             Shortcut::Forward => tab.is_some_and(|t| self.command(Command::Forward(t))),
+            Shortcut::SelectTab(n) => {
+                let snapshot = self.controller.snapshot();
+                let index = if n >= 9 { snapshot.tabs.len().checked_sub(1) } else { Some(usize::from(n) - 1) };
+                match index.and_then(|i| snapshot.tabs.get(i)) {
+                    Some(tab) => self.command(Command::SelectTab(tab.id)),
+                    None => false,
+                }
+            }
             Shortcut::Settings => {
                 self.settings_open = true;
                 true
@@ -1829,6 +1871,16 @@ impl Shell {
 
     /// Typing in the omnibox. `None` lets the event fall through.
     fn omnibox_event(&mut self, event: &WindowEvent) -> Option<bool> {
+        // Alt+Enter opens what is typed in a new tab, whatever row is highlighted.
+        if let WindowEvent::KeyInput { key: KeyCode::Enter, pressed: true, modifiers } = event
+            && modifiers.alt
+            && self.omnibox.edit.preedit().is_empty()
+        {
+            let input = std::mem::take(&mut self.omnibox).text;
+            self.editing = false;
+            self.suggest_highlight = None;
+            return Some(self.command(Command::OpenTab { input: Some(input) }));
+        }
         // The suggestions take Up, Down, Enter (on a row) and Escape while they are open.
         if let WindowEvent::KeyInput { key, pressed: true, .. } = event
             && self.omnibox.edit.preedit().is_empty()
@@ -1984,6 +2036,7 @@ impl Shell {
             tab_press: None,
             details_open: false,
             settings_open: false,
+            button_press: None,
             window: None,
             history: HistoryStore::new(false),
             suggest_highlight: None,
@@ -2159,6 +2212,19 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::B => Key::B,
         KeyCode::Up => Key::Up,
         KeyCode::Down => Key::Down,
+        KeyCode::K => Key::K,
+        KeyCode::D => Key::D,
+        KeyCode::F6 => Key::F6,
+        KeyCode::Comma => Key::Comma,
+        KeyCode::Key1 => Key::Num(1),
+        KeyCode::Key2 => Key::Num(2),
+        KeyCode::Key3 => Key::Num(3),
+        KeyCode::Key4 => Key::Num(4),
+        KeyCode::Key5 => Key::Num(5),
+        KeyCode::Key6 => Key::Num(6),
+        KeyCode::Key7 => Key::Num(7),
+        KeyCode::Key8 => Key::Num(8),
+        KeyCode::Key9 => Key::Num(9),
         _ => return None,
     })
 }
@@ -2184,6 +2250,17 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::D => KeyCode::D,
         Key::F6 => KeyCode::F6,
         Key::Comma => KeyCode::Comma,
+        Key::Num(n) => match n {
+            1 => KeyCode::Key1,
+            2 => KeyCode::Key2,
+            3 => KeyCode::Key3,
+            4 => KeyCode::Key4,
+            5 => KeyCode::Key5,
+            6 => KeyCode::Key6,
+            7 => KeyCode::Key7,
+            8 => KeyCode::Key8,
+            _ => KeyCode::Key9,
+        },
         Key::Up => KeyCode::Up,
         Key::Down => KeyCode::Down,
     }
@@ -2569,5 +2646,141 @@ mod keyboard_tests {
         shell.event(&press(KeyCode::Tab, false));
         shell.event(&press(KeyCode::Escape, false));
         assert_eq!(shell.focus, None);
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use super::*;
+    use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
+    use crate::browser::DEFAULT_PROFILE;
+
+    const WINDOW: (f32, f32) = (1280.0, 820.0);
+
+    /// A window with `count` tabs, the first selected.
+    fn shell(count: usize) -> Shell {
+        let tabs = (0..count)
+            .map(|i| TabRecord { url: format!("https://t{i}.example/"), title: format!("Tab {i}"), pinned: false })
+            .collect();
+        let session = Session {
+            workspaces: vec![WorkspaceRecord { name: String::new(), profile: Some(DEFAULT_PROFILE), tabs, selected: Some(0) }],
+            current: 0,
+        };
+        let (mut shell, _) = Shell::for_test(session, Lang::En);
+        shell.size = WINDOW;
+        shell.anim.set_instant(true);
+        shell
+    }
+
+    fn key(key: KeyCode, ctrl: bool, alt: bool) -> WindowEvent {
+        WindowEvent::KeyInput {
+            key,
+            pressed: true,
+            modifiers: aurea::Modifiers { ctrl, alt, ..Default::default() },
+        }
+    }
+
+    fn pointer(button: MouseButton, pressed: bool, at: (f32, f32)) -> WindowEvent {
+        WindowEvent::MouseButton {
+            button,
+            pressed,
+            x: at.0 as _,
+            y: at.1 as _,
+            modifiers: Default::default(),
+            click_count: 1,
+            pointer: aurea::window::PointerKind::Mouse,
+            time: std::time::Duration::ZERO,
+        }
+    }
+
+    /// Lays the window out as a frame would, so pointer hits match the drawn controls.
+    fn lay_out(shell: &mut Shell) {
+        let snapshot = shell.controller.snapshot();
+        let sb = shell.sidebar_w();
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, sb);
+    }
+
+    #[test]
+    fn digits_select_tabs_and_nine_is_the_last() {
+        let mut shell = shell(5);
+        let ids: Vec<_> = shell.controller.snapshot().tabs.iter().map(|t| t.id).collect();
+        shell.event(&key(KeyCode::Key3, true, false));
+        assert_eq!(shell.controller.snapshot().selected, Some(ids[2]));
+        shell.event(&key(KeyCode::Key9, true, false));
+        assert_eq!(shell.controller.snapshot().selected, Some(ids[4]));
+    }
+
+    #[test]
+    fn alt_enter_opens_the_typed_address_in_a_new_tab() {
+        let mut shell = shell(2);
+        shell.focus_omnibox();
+        shell.omnibox = TextInput::start("example.org");
+        shell.event(&key(KeyCode::Enter, false, true));
+        assert!(!shell.editing);
+        assert_eq!(shell.controller.snapshot().tabs.len(), 3);
+    }
+
+    #[test]
+    fn a_chrome_button_fires_on_release_and_not_when_the_pointer_left() {
+        let mut shell = shell(1);
+        lay_out(&mut shell);
+        let back = shell.hits.at((0.0, 0.0));
+        assert_eq!(back, None);
+        let at = view::layout(WINDOW, false, shell.sidebar_w()).back;
+        let on = (at.x + at.w / 2.0, at.y + at.h / 2.0);
+        lay_out(&mut shell);
+        // Press on Back, then release away from it: nothing happens.
+        shell.event(&pointer(MouseButton::Left, true, on));
+        assert_eq!(shell.button_press, Some(Hit::Back));
+        shell.event(&pointer(MouseButton::Left, false, (700.0, 400.0)));
+        assert_eq!(shell.button_press, None);
+        // Press and release on it: the press is taken again and the click runs.
+        shell.event(&pointer(MouseButton::Left, true, on));
+        shell.event(&pointer(MouseButton::Left, false, on));
+        assert_eq!(shell.button_press, None);
+    }
+
+    #[test]
+    fn middle_click_closes_a_tab() {
+        let mut shell = shell(3);
+        lay_out(&mut shell);
+        let row = view::row(1, 0.0, shell.sidebar_w());
+        let at = (row.x + row.w / 2.0, row.y + row.h / 2.0);
+        shell.event(&pointer(MouseButton::Middle, true, at));
+        assert_eq!(shell.controller.snapshot().tabs.len(), 2);
+    }
+
+    #[test]
+    fn ctrl_comma_opens_settings_and_escape_closes_them() {
+        let mut shell = shell(1);
+        shell.event(&key(KeyCode::Comma, true, false));
+        assert!(shell.settings_open);
+        shell.event(&key(KeyCode::Escape, false, false));
+        assert!(!shell.settings_open);
+    }
+}
+
+#[cfg(test)]
+mod address_key_tests {
+    use super::*;
+    use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
+    use crate::browser::DEFAULT_PROFILE;
+
+    #[test]
+    fn ctrl_k_alt_d_and_f6_all_open_the_address() {
+        let tabs = vec![TabRecord { url: "https://t.example/".into(), title: "T".into(), pinned: false }];
+        let session = Session {
+            workspaces: vec![WorkspaceRecord { name: String::new(), profile: Some(DEFAULT_PROFILE), tabs, selected: Some(0) }],
+            current: 0,
+        };
+        for (key, ctrl, alt) in [(KeyCode::K, true, false), (KeyCode::D, false, true), (KeyCode::F6, false, false)] {
+            let (mut shell, _) = Shell::for_test(session.clone(), Lang::En);
+            shell.event(&WindowEvent::KeyInput {
+                key,
+                pressed: true,
+                modifiers: aurea::Modifiers { ctrl, alt, ..Default::default() },
+            });
+            assert!(shell.editing, "{key:?} should open the address");
+        }
     }
 }

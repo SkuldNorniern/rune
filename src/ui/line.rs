@@ -219,7 +219,6 @@ fn address(
     let (host, path) = rest.split_at(host_end);
     let bold = Font::new(shell.lang.font_family(), 13.0).weight(FontWeight::Bold);
     let host_w = ctx.measure_text(host, &bold)?.width;
-    let y = area.y + (area.h - ui.size) / 2.0;
     let host_w = host_w.min(area.w);
     draw::label(ctx, host, Area::new(area.x, area.y, host_w, area.h), &bold, if insecure { theme.warn } else { theme.text })?;
     if !path.is_empty() && host_w < area.w {

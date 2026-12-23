@@ -253,7 +253,7 @@ pub struct Hits {
 }
 
 impl Hits {
-    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
+    pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
         if super::line::active(sb) {
             let l = layout(size, false, sb);
             let mut regions = vec![(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)];

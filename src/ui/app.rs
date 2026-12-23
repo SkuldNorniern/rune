@@ -234,6 +234,7 @@ impl App {
             tab_press: None,
             details_open: false,
             settings_open: false,
+            button_press: None,
             window: Some(Rc::clone(&window)),
             history: HistoryStore::new(kind == WindowKind::Normal),
             suggest_highlight: None,
