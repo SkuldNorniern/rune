@@ -335,12 +335,6 @@ pub fn pages_layout(window: (f32, f32), frame: &Frame, sites_edge: Edge, cell: A
     }
 }
 
-/// The page's colour for the blended bar: its `theme-color`, else its background. The engine
-/// does not expose either yet, so the bar keeps the theme's colour.
-pub fn page_colour() -> Option<(u8, u8, u8)> {
-    None
-}
-
 /// Black or white, whichever reads better on `bg` at 4.5:1 or more (white when neither does).
 pub fn ink_for(bg: (u8, u8, u8)) -> (u8, u8, u8) {
     let black = contrast(bg, (0, 0, 0));

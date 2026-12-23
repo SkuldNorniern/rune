@@ -66,6 +66,8 @@ struct SurfaceState {
     cursors: HashMap<TabId, String>,
     /// The focused element's box in page coordinates, per tab, while one has focus.
     carets: HashMap<TabId, [f32; 4]>,
+    /// The colour the page asks its window to take (theme-color, else its background), per tab.
+    colours: HashMap<TabId, (u8, u8, u8)>,
 }
 
 /// A page's decoded images, by source as written in the page.
@@ -250,13 +252,17 @@ fn mask_markup(svg: &str) -> String {
 impl SurfaceState {
     /// Keeps `frame` as `tab`'s picture unless the tab is hidden. Returns
     /// whether it was kept.
-    fn publish(&mut self, tab: TabId, frame: DisplayList, scroll: f32, caret: Option<[f32; 4]>) -> bool {
+    fn publish(&mut self, tab: TabId, frame: DisplayList, scroll: f32, caret: Option<[f32; 4]>, colour: Option<(u8, u8, u8)>) -> bool {
         if self.hidden.contains(&tab) {
             self.frames.remove(&tab);
             return false;
         }
         self.frames.insert(tab, Arc::new(frame));
         self.scrolls.insert(tab, scroll);
+        match colour {
+            Some(rgb) => self.colours.insert(tab, rgb),
+            None => self.colours.remove(&tab),
+        };
         match caret {
             Some(rect) => self.carets.insert(tab, rect),
             None => self.carets.remove(&tab),
@@ -298,6 +304,11 @@ impl Surfaces {
     /// The focused element's box `[x, y, width, height]` in page coordinates on `tab`'s page, if any.
     pub fn caret(&self, tab: TabId) -> Option<[f32; 4]> {
         self.lock().carets.get(&tab).copied()
+    }
+
+    /// The colour `tab`'s page asks its window to take, as of its latest frame.
+    pub fn colour(&self, tab: TabId) -> Option<(u8, u8, u8)> {
+        self.lock().colours.get(&tab).copied()
     }
 
     /// The CSS cursor (such as "pointer", or "auto") under the pointer on `tab`'s page.
@@ -654,6 +665,7 @@ impl Engine for CelerisEngine {
                 state.zooms.remove(&tab);
                 state.cursors.remove(&tab);
                 state.carets.remove(&tab);
+                state.colours.remove(&tab);
                 drop(state);
                 self.views.remove(&tab);
             }

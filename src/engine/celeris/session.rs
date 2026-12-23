@@ -373,7 +373,7 @@ fn reflow(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewpo
         images.extend(fresh);
         state.images.insert(tab, Arc::new(images));
     }
-    let shown = state.publish(tab, frame, page.browser.scroll_offset().1, page.browser.caret_rect());
+    let shown = state.publish(tab, frame, page.browser.scroll_offset().1, page.browser.caret_rect(), page.browser.page_colour());
     drop(state);
     if shown {
         context.sink.send(EngineEvent::FrameReady { tab });
@@ -711,7 +711,7 @@ async fn run(
                         if state.wanted.get(&tab) != Some(&generation) {
                             continue;
                         }
-                        state.publish(tab, frame, browser.scroll_offset().1, browser.caret_rect());
+                        state.publish(tab, frame, browser.scroll_offset().1, browser.caret_rect(), browser.page_colour());
                         state.committed.insert(tab, generation);
                         state.images.insert(tab, Arc::new(images));
                         drop(state);
