@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use celeris::rendering::{DisplayList, EstimatedMeasure, TextMeasure, TextStyle};
+use celeris::rendering::{DisplayList, EstimatedMeasure, FontLine, TextMeasure, TextStyle};
 
 use super::{Engine, EngineCapabilities, EngineCommand, EngineEvent, EventSink};
 use crate::browser::{ProfileId, TabId};
@@ -401,6 +401,17 @@ impl TextMeasure for AureaMeasure {
         aurea::render::measure_text(text, &font)
             .map(|m| m.width)
             .unwrap_or_else(|_| EstimatedMeasure.width(text, style.size))
+    }
+
+    fn font_line(&self, style: &TextStyle) -> FontLine {
+        // Whole pixels, as other browsers count them, so lines fall where pages expect.
+        aurea::render::font_metrics(&page_font(style, &self.family)).map_or_else(
+            |_| FontLine::estimated(style.size),
+            |m| {
+                let (ascent, descent) = (m.ascent.round(), m.descent.round());
+                FontLine { ascent, descent, height: ascent + descent + m.line_gap.round() }
+            },
+        )
     }
 }
 
