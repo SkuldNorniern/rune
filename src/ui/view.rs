@@ -115,6 +115,8 @@ pub enum Hit {
     Menu,
     /// The button that collapses the sidebar.
     Sidebar,
+    /// A site cell of the dock, by its place in the sites.
+    Site(usize),
 }
 
 pub struct Layout {
@@ -138,6 +140,9 @@ const CONSOLE: f32 = 200.0;
 const CONSOLE_LINE: f32 = 18.0;
 
 pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
+    if let Some((frame, controls)) = super::dock::controls((w, h)) {
+        return dock_layout(h, console_open, frame, &controls);
+    }
     let console_h = if console_open {
         CONSOLE.min((h - TOOLBAR) / 2.0)
     } else {
@@ -176,6 +181,25 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
         console: console_open.then(|| {
             Area::new(page.x, h - console_h, page.w, (console_h - CARD_GAP).max(0.0))
         }),
+    }
+}
+
+/// The layout while the dock shows: its page and the controls the toolbar would have.
+fn dock_layout(h: f32, console_open: bool, frame: super::dock::Frame, controls: &[(super::dock::Control, Area)]) -> Layout {
+    use super::dock::Control;
+    let find = |c: Control| controls.iter().find(|(k, _)| *k == c).map_or(Area::new(0.0, 0.0, 0.0, 0.0), |(_, a)| *a);
+    let console_h = if console_open { CONSOLE.min(frame.page.h / 2.0) } else { 0.0 };
+    let page = Area::new(frame.page.x, frame.page.y, frame.page.w, frame.page.h - console_h);
+    Layout {
+        sidebar: Area::new(0.0, 0.0, 0.0, h),
+        new_tab: find(Control::Plus),
+        back: find(Control::Back),
+        forward: find(Control::Forward),
+        reload: find(Control::Reload),
+        omnibox: find(Control::Address),
+        menu: find(Control::Menu),
+        page,
+        console: console_open.then(|| Area::new(page.x, page.bottom(), page.w, console_h)),
     }
 }
 
@@ -297,6 +321,30 @@ pub struct Hits {
 impl Hits {
     pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
         let stopped = snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory);
+        if let Some((_, controls)) = super::dock::controls(size) {
+            use super::dock::Control;
+            let mut regions: Vec<(Area, Hit)> = controls
+                .into_iter()
+                .filter_map(|(control, area)| {
+                    let hit = match control {
+                        Control::Back => Hit::Back,
+                        Control::Forward => Hit::Forward,
+                        Control::Reload => Hit::Reload,
+                        Control::Address => Hit::Omnibox,
+                        Control::Menu => Hit::Menu,
+                        Control::Downloads => Hit::Downloads,
+                        Control::Plus => Hit::NewTab,
+                        Control::Site(i) => Hit::Site(i),
+                        Control::Sites => return None,
+                    };
+                    Some((area, hit))
+                })
+                .collect();
+            if stopped {
+                regions.push((memory_reload_area(layout(size, false, sb).page), Hit::MemoryReload));
+            }
+            return Self { regions };
+        }
         if super::line::active(sb) {
             let l = layout(size, false, sb);
             let mut regions = vec![(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)];
@@ -398,14 +446,16 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     shell.size = size;
     let sb = shell.sidebar_w();
     let theme = shell.theme();
+    let snapshot = shell.controller.snapshot();
+    shell.sync_dock(&snapshot);
     let l = layout(size, shell.console_open, sb);
     shell.sync_viewport(l.page);
-    let snapshot = shell.controller.snapshot();
     track_tabs(shell, &snapshot);
     shell.images.retain(&snapshot.tabs);
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
     let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
+    let dock = super::dock::active();
     let one_line = super::line::active(sb);
     if one_line {
         // Along the line, the scroll follows the selection only when the selection changes.
@@ -423,22 +473,29 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let hovered = shell.hits.at(shell.mouse);
 
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
-    if one_line {
+    if dock {
+        // The dock is drawn after the page: a floating bar covers the page.
+    } else if one_line {
         super::line::draw(ctx, size, &snapshot, shell, hovered, &ui, &theme)?;
     } else {
         sidebar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
     }
-    toolbar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    if !dock {
+        toolbar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    }
     if let Some(caret) = rename_field(ctx, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell, &theme)?;
+    if dock {
+        super::dock_view::draw(ctx, size, shell, &snapshot, hovered, &ui, &theme)?;
+    }
     if snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
         && let Some(caret) = new_tab_content(ctx, &l, &snapshot, shell, &ui, &theme)?
     {
         shell.ime_area = Some(caret);
     }
-    if !one_line {
+    if !one_line && !dock {
         zoom_indicator(ctx, &l, shell, hovered, &ui, &theme)?;
     }
     // A focused page field places the input method's candidate window beside it.
@@ -1163,7 +1220,7 @@ fn letter_tile(ctx: &mut dyn DrawingContext, a: Area, host: &str, font: &Font, t
 }
 
 /// The host name of a URL, without user, port or path; `None` without one.
-fn host_of(url: &str) -> Option<&str> {
+pub(super) fn host_of(url: &str) -> Option<&str> {
     let rest = url.split_once("://")?.1;
     let authority = rest.split(['/', '?', '#']).next()?;
     let host = authority.rsplit('@').next()?.split(':').next()?;
@@ -1482,7 +1539,7 @@ fn rename_field(
 }
 
 /// A toolbar button; `hot` is its eased hover, 0..1.
-fn button(
+pub(super) fn button(
     ctx: &mut dyn DrawingContext,
     a: Area,
     icon: Icon,

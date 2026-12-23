@@ -33,7 +33,7 @@ const SLOT_GAP: f32 = 4.0;
 
 /// Whether the window uses the one-line layout. The sidebar's width is zero then.
 pub fn active(sidebar: f32) -> bool {
-    sidebar == 0.0
+    sidebar == 0.0 && !super::dock::active()
 }
 
 /// The right edge of the controls: just left of the menu button.

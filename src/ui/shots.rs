@@ -457,6 +457,39 @@ fn oneline_pictures() {
     }
 }
 
+/// The dock: fused and split, fixed and floating, light and dark, English and Korean.
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn dock_pictures() {
+    use crate::storage::settings::{BarStyle, Edge, TabLayout};
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui9".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    let cases = [
+        ("fused-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Fixed),
+        ("split-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Fixed),
+        ("float-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Floating),
+        ("float-left-top", Edge::Left, Edge::Top, BarStyle::Floating),
+    ];
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            for size in [WINDOW, NARROW] {
+                for (name, sites, bar, style) in cases {
+                    let (mut shell, _log) = sample(lang, appearance);
+                    shell.registry.borrow_mut().change_settings(|s| {
+                        s.tabs = TabLayout::Dock;
+                        s.sites_edge = sites;
+                        s.bar_edge = bar;
+                        s.bar_style = style;
+                    });
+                    let rgba = render(&mut shell, size);
+                    write_png(&dir, &format!("{prefix}dock-{name}-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+                }
+            }
+        }
+    }
+}
+
 /// Rough frame costs and idle behaviour: the CPU rasterizer draws the window a few
 /// dozen times per state and prints the average. Run with `--nocapture`.
 #[test]

@@ -235,6 +235,11 @@ pub fn state() -> Option<State> {
     STATE.with(Cell::get)
 }
 
+/// Whether the dock is the layout on screen.
+pub fn active() -> bool {
+    state().is_some()
+}
+
 /// The dock's rectangles and controls for a window of `size`, when the dock is shown.
 pub fn controls(size: (f32, f32)) -> Option<(Frame, Vec<(Control, Area)>)> {
     let st = state()?;

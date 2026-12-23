@@ -2,8 +2,8 @@
 //! controller snapshots; input becomes controller commands.
 
 mod app;
-#[allow(dead_code)]
 mod dock;
+mod dock_view;
 mod draw;
 mod find;
 mod icons;
@@ -28,7 +28,7 @@ use std::rc::Rc;
 use aurea::render::DrawingContext;
 use aurea::{AureaResult, KeyCode, MouseButton, Window, WindowEvent};
 
-use crate::app::{AppController, Command, Viewport};
+use crate::app::{AppController, Command, Snapshot, Viewport};
 use crate::browser::downloads::{DownloadState, Downloads};
 use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
 use crate::browser::{LoadState, TabId, WorkspaceId};
@@ -151,6 +151,8 @@ pub struct Shell {
     reduced_motion: bool,
     /// How far the tab list is scrolled down, in pixels.
     tab_scroll: f32,
+    /// How far the dock's site cells are scrolled, in pixels.
+    site_scroll: f32,
     /// The selected tab the list was last scrolled to show.
     revealed: Option<TabId>,
     writer: Option<SessionWriter>,
@@ -1478,6 +1480,7 @@ impl Shell {
             return self.settings_click(button);
         }
         let snapshot = self.controller.snapshot();
+        self.sync_dock(&snapshot);
         let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
         let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.sidebar_w(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
@@ -1604,6 +1607,7 @@ impl Shell {
                 self.focus_omnibox();
                 true
             }
+            (MouseButton::Left, Some(Hit::Site(index))) => self.select_site(&snapshot, index) || was_editing,
             (MouseButton::Left, Some(Hit::Tab(id))) => {
                 self.tab_press = Some(TabPress { tab: id, origin: self.mouse, active: false });
                 self.command(Command::SelectTab(id)) || was_editing
@@ -2038,9 +2042,36 @@ impl Shell {
     }
 
     /// The sidebar's width now: its saved width, or the icon strip when collapsed.
+    /// Sets the dock's state for this frame or click: its layout, sites, downloads and scroll.
+    pub(super) fn sync_dock(&mut self, snapshot: &Snapshot) {
+        let settings = self.registry.borrow().settings();
+        if settings.tabs != crate::storage::settings::TabLayout::Dock {
+            dock::set_state(None);
+            return;
+        }
+        let sites = dock_view::groups(snapshot).len();
+        let max = (sites.saturating_sub(1) as f32 * dock::CELL).max(0.0);
+        self.site_scroll = self.site_scroll.clamp(0.0, max);
+        dock::set_state(Some(dock::State {
+            settings,
+            sites,
+            downloads: !self.downloads.items().is_empty(),
+            scroll: self.site_scroll,
+            captions: view::CAPTIONS,
+        }));
+    }
+
+    /// Selects the site's tab: the selected one when it is on the site, else its first.
+    fn select_site(&mut self, snapshot: &Snapshot, index: usize) -> bool {
+        let groups = dock_view::groups(snapshot);
+        let Some(group) = groups.get(index) else { return false };
+        let tab = snapshot.selected.filter(|id| group.tabs.contains(id)).or_else(|| group.tabs.first().copied());
+        tab.is_some_and(|tab| self.command(Command::SelectTab(tab)))
+    }
+
     pub fn sidebar_w(&self) -> f32 {
         let settings = self.registry.borrow().settings();
-        if settings.tabs == crate::storage::settings::TabLayout::OneLine {
+        if matches!(settings.tabs, crate::storage::settings::TabLayout::OneLine | crate::storage::settings::TabLayout::Dock) {
             0.0
         } else if settings.sidebar_collapsed {
             view::COLLAPSED
@@ -2258,6 +2289,7 @@ impl Shell {
             page_dark: false,
             reduced_motion: false,
             tab_scroll: 0.0,
+            site_scroll: 0.0,
             revealed: None,
             viewport_sent: None,
             writer: None,

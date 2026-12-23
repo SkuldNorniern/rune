@@ -234,6 +234,7 @@ impl App {
             page_dark: false,
             reduced_motion,
             tab_scroll: 0.0,
+            site_scroll: 0.0,
             revealed: None,
             viewport_sent: None,
             writer,
