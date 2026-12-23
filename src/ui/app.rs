@@ -227,6 +227,7 @@ impl App {
             saved_revision: None,
             tip: None,
             resizing: false,
+            tab_press: None,
             details_open: false,
             window: Some(Rc::clone(&window)),
             history: HistoryStore::new(kind == WindowKind::Normal),

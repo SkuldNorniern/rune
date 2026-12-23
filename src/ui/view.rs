@@ -750,6 +750,12 @@ fn sidebar(
     result?;
     restored?;
     tab_scroll_thumb(ctx, list, snapshot.tabs.len(), shell, theme)?;
+    // While a tab is dragged, a line shows where it would land.
+    if shell.tab_press.is_some_and(|p| p.active) {
+        let index = drop_index(shell.mouse.1, shell.tab_scroll, snapshot.tabs.len());
+        let y = ROWS_TOP + index as f32 * ROW - shell.tab_scroll - 2.0;
+        draw::round(ctx, Area::new(12.0, y, sb - 24.0, 2.0), 1.0, theme.accent)?;
+    }
     if collapsed {
         Ok(())
     } else {
@@ -1721,4 +1727,13 @@ pub fn draw_icon(
         draw::round(ctx, plate, 5.0, Color::rgba(0, 0, 0, 16))?;
     }
     ctx.draw_image_rect(image, a.rect())
+}
+
+/// Where a tab dragged to height `y` would land among `count` tabs, scrolled by `scroll`.
+pub fn drop_index(y: f32, scroll: f32, count: usize) -> usize {
+    if count == 0 {
+        return 0;
+    }
+    let at = ((y - ROWS_TOP + scroll) / ROW + 0.5).floor();
+    at.clamp(0.0, (count - 1) as f32) as usize
 }

@@ -149,6 +149,8 @@ pub struct Shell {
     tip: Option<(Hit, std::time::Instant)>,
     /// The sidebar edge is being dragged to a new width.
     resizing: bool,
+    /// A tab pressed with the pointer: a drag reorders it once the pointer moves.
+    tab_press: Option<TabPress>,
     /// Whether an error page shows its technical detail.
     details_open: bool,
     /// The native window, for moving, maximising and closing it. Tests have none.
@@ -638,6 +640,13 @@ impl Shell {
                     self.drag_sidebar(self.mouse.0);
                     return true;
                 }
+                if let Some(press) = self.tab_press.as_mut() {
+                    let (dx, dy) = (self.mouse.0 - press.origin.0, self.mouse.1 - press.origin.1);
+                    if !press.active && (dx * dx + dy * dy).sqrt() > 6.0 {
+                        press.active = true;
+                    }
+                    return press.active;
+                }
                 self.cursor = self.cursor_under_pointer();
                 self.send_pointer_move();
                 before != self.hits.at(self.mouse)
@@ -645,10 +654,24 @@ impl Shell {
             WindowEvent::MouseButton {
                 button: MouseButton::Left,
                 pressed: false,
+                x,
+                y,
                 ..
-            } if self.resizing => {
-                self.resizing = false;
-                true
+            } if self.resizing || self.tab_press.is_some() => {
+                self.mouse = (*x as f32, *y as f32);
+                if self.resizing {
+                    self.resizing = false;
+                    return true;
+                }
+                let press = self.tab_press.take();
+                match press {
+                    Some(press) if press.active => {
+                        let snapshot = self.controller.snapshot();
+                        let index = view::drop_index(self.mouse.1, self.tab_scroll, snapshot.tabs.len());
+                        self.command(Command::MoveTab { tab: press.tab, index })
+                    }
+                    _ => true,
+                }
             }
             WindowEvent::MouseButton {
                 button,
@@ -1222,6 +1245,7 @@ impl Shell {
                 true
             }
             (MouseButton::Left, Some(Hit::Tab(id))) => {
+                self.tab_press = Some(TabPress { tab: id, origin: self.mouse, active: false });
                 self.command(Command::SelectTab(id)) || was_editing
             }
             (MouseButton::Right, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.open_tab_menu(id),
@@ -1680,6 +1704,7 @@ impl Shell {
             saved_revision: None,
             tip: None,
             resizing: false,
+            tab_press: None,
             details_open: false,
             window: None,
             history: HistoryStore::new(false),
@@ -2209,4 +2234,12 @@ mod pointer_tests {
 /// Whether the selected tab shows the new tab page.
 fn snapshot_is_new_tab(shell: &Shell) -> bool {
     shell.controller.snapshot().selected_tab().is_some_and(|t| t.state == LoadState::Internal)
+}
+
+/// A tab pressed on: whether it has moved far enough to count as a drag.
+#[derive(Clone, Copy, Debug)]
+struct TabPress {
+    tab: TabId,
+    origin: (f32, f32),
+    active: bool,
 }
