@@ -6,7 +6,7 @@ use crate::{
     browser::TabId,
     engine::{Composition, EngineEvent, KeyModifiers},
 };
-use celeris::{Browser, BrowserConfig, rendering::DisplayList};
+use celeris::{Browser, BrowserConfig};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -360,7 +360,7 @@ async fn next_command(
         tokio::select! {
             command = rx.recv() => return command,
             _ = tick.tick() => pump(context, tab, page, viewport),
-            () = more_loaded(page) => load_step(context, tab, page).await,
+            () = more_loaded(page) => load_step(context, tab, page, viewport).await,
         }
     }
 }
@@ -374,7 +374,7 @@ async fn more_loaded(page: &mut Option<Document>) {
 }
 
 /// Runs the part of the page's load that has come.
-async fn load_step(context: &LoadContext, tab: TabId, page: &mut Option<Document>) {
+async fn load_step(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport: (u32, u32)) {
     let Some(document) = page.as_mut() else { return };
     let Some(loading) = document.loading.as_mut() else { return };
     let changed = document.browser.load_step(loading).await;
@@ -385,6 +385,8 @@ async fn load_step(context: &LoadContext, tab: TabId, page: &mut Option<Document
     console(context, tab, generation, &document.output);
     if changed.is_none() {
         document.loading = None;
+        // The page is painted as it is in the end before it counts as done.
+        reflow(context, tab, page, viewport);
         context.sink.send(EngineEvent::NavigationFinished { tab, generation });
     }
 }
@@ -793,6 +795,7 @@ async fn run(
                             browser.set_prefers_dark(dark);
                         }
                         let Some(frame) = browser.reflow() else { continue };
+                        let url = loading.url().to_string();
                         let images = decode_images(&frame, &super::PageImages::new());
                         let mut state = context.surfaces.lock();
                         if state.wanted.get(&tab) != Some(&generation) {

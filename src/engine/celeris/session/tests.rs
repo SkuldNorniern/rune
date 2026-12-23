@@ -1,4 +1,5 @@
 use super::super::CelerisEngine;
+use celeris::rendering::DisplayList;
 use super::*;
 use crate::engine::{Engine, EngineCommand, EventQueue, KeyModifiers, event_queue};
 use std::io::{Read, Write};
