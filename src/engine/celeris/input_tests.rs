@@ -339,3 +339,100 @@ fn a_pointer_over_a_link_shows_a_hand() {
     assert_eq!(cursor.as_deref(), Some("pointer"), "a link shows the hand cursor");
 }
 
+
+/// A form with one text field at the top left, 300 px wide. Enter submits it, and the
+/// submitted URL carries the field's value as `q`.
+fn field_page(value: &str) -> String {
+    tall_page(&format!(
+        "<form action='/v'><input id='f' name='q' value='{value}' style='display:block;width:300px;height:30px'></form>"
+    ))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The value the field held when Enter submitted it.
+fn submitted(events: &[EngineEvent]) -> Option<String> {
+    navigations(events).into_iter().find(|u| u.contains("/v?")).map(|u| {
+        let query = u.split_once('?').map(|(_, q)| q).unwrap_or("");
+        let value = query.strip_prefix("q=").unwrap_or(query);
+        percent_decode(&value.replace('+', " "))
+    })
+}
+
+impl Rig {
+    fn type_text(&mut self, text: &str) {
+        let tab = self.tab;
+        self.send(EngineCommand::PageText { tab, text: text.into() });
+    }
+
+    fn enter(&mut self) -> Vec<EngineEvent> {
+        let tab = self.tab;
+        self.send(EngineCommand::PageKey { tab, key: "Enter".into(), code: "Enter".into(), modifiers: Default::default(), pressed: true })
+    }
+
+    fn chord(&mut self, key: &str, code: &str, shift: bool) {
+        let tab = self.tab;
+        let modifiers = KeyModifiers { ctrl: true, shift, ..Default::default() };
+        self.send(EngineCommand::PageKey { tab, key: key.into(), code: code.into(), modifiers, pressed: true });
+    }
+
+    /// A press with `clicks` clicks in a row (2 for a double click).
+    fn click_count(&mut self, x: f32, y: f32, clicks: u32) {
+        let tab = self.tab;
+        self.send(EngineCommand::PagePointerDown { tab, x, y, button: 0, clicks });
+        self.send(EngineCommand::PagePointerUp { tab, x, y, button: 0 });
+    }
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_click_puts_the_caret_where_it_lands() {
+    let mut rig = Rig::new(&field_page("hello"));
+    rig.click(280.0, 15.0);
+    rig.type_text("!");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("hello!"), "a click past the end puts the caret at the end");
+    let mut rig = Rig::new(&field_page("hello"));
+    rig.click(3.0, 15.0);
+    rig.type_text("X");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("Xhello"), "a click at the start puts the caret there");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_double_click_selects_a_word_and_a_triple_click_the_field() {
+    let mut rig = Rig::new(&field_page("hello world"));
+    rig.click_count(3.0, 15.0, 2);
+    rig.type_text("Z");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("Z world"), "the double click selects the first word");
+    let mut rig = Rig::new(&field_page("hello world"));
+    rig.click_count(3.0, 15.0, 3);
+    rig.type_text("Z");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("Z"), "the triple click selects all");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn ctrl_a_then_typing_replaces_the_field() {
+    let mut rig = Rig::new(&field_page("hello"));
+    rig.click(280.0, 15.0);
+    rig.chord("a", "KeyA", false);
+    rig.type_text("new");
+    assert_eq!(submitted(&rig.enter()).as_deref(), Some("new"));
+}
+
