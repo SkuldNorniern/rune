@@ -460,6 +460,34 @@ fn default_pictures() {
     }
 }
 
+/// A site's panel with a loaded page: its card shows the page's picture, the other card its title.
+#[cfg(feature = "celeris")]
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn dock_page_cards_pictures() {
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui12".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            let size = WINDOW;
+            let (mut shell, _log) = sample(lang, appearance);
+            shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::Dock);
+            let sb = shell.sidebar_w();
+            // A second page on the first page's host, so both cards belong to one site. It is
+            // opened before the first is loaded, so the loaded page is the one on screen.
+            // The first tab is the rust-lang.org page, the site the panel opens for.
+            let loaded = shell.controller.snapshot().tabs[0].id;
+            shell.command(Command::OpenTab { input: Some("https://www.rust-lang.org/book".to_string()) });
+            shell.command(Command::SelectTab(loaded));
+            let (_engine, _events) = load_sample_page(&mut shell, size, sb);
+            shell.open_site = Some("rust-lang.org".to_string());
+            let rgba = render(&mut shell, size);
+            write_png(&dir, &format!("{prefix}cards-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+        }
+    }
+}
+
 /// The one-line layout: plain, with the address panel open, and with many tabs.
 #[test]
 #[ignore = "Writes PNG pictures of the window; run with --ignored"]

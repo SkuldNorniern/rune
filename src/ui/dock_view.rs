@@ -1,7 +1,10 @@
 //! Drawing of the dock: the site cells and the address bar, on the window edges or as islands.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use aurea::AureaResult;
-use aurea::render::{DrawingContext, Font};
+use aurea::render::{CpuRasterizer, DrawingContext, Font, Image, Renderer};
 
 use super::dock::{self, Control, SiteGroup};
 use super::draw::{self, Area, RADIUS, Theme};
@@ -47,6 +50,50 @@ pub(super) fn pages(size: (f32, f32), snapshot: &Snapshot, host: Option<&str>) -
     let (panel, rects) = dock::pages_layout(size, &frame, st.settings.sites_edge, cell, group.tabs.len());
     let cards = group.tabs.iter().zip(rects).map(|(id, (card, close))| (*id, card.clipped(panel), close.clipped(panel))).collect();
     Some(Pages { panel, cards })
+}
+
+/// A page card's picture: the page's last frame painted small, kept with the frame it came from.
+#[cfg(feature = "celeris")]
+pub struct Thumb {
+    pub frame: Arc<celeris::rendering::DisplayList>,
+    pub size: (u32, u32),
+    pub image: Rc<Image>,
+}
+
+/// The largest page picture a card shows.
+const THUMB_MAX: (u32, u32) = (192, 108);
+
+/// The picture of `tab`'s page for a card of `size`, painted from its latest frame. Re-painted
+/// only when the frame or the size changes.
+#[cfg(feature = "celeris")]
+fn thumbnail(shell: &mut Shell, tab: TabId, size: (u32, u32), page: Area) -> Option<Rc<Image>> {
+    let surfaces = shell.surfaces.as_ref()?;
+    let frame = surfaces.frame(tab)?;
+    if let Some(thumb) = shell.thumbs.get(&tab)
+        && Arc::ptr_eq(&thumb.frame, &frame)
+        && thumb.size == size
+    {
+        return Some(thumb.image.clone());
+    }
+    let scroll = surfaces.scroll(tab).unwrap_or(0.0);
+    let images = surfaces.images(tab);
+    let family = shell.lang.font_family();
+    let scale = (size.0 as f32 / page.w).max(size.1 as f32 / page.h);
+    let mut raster = CpuRasterizer::with_size(size);
+    {
+        let mut ctx = raster.begin_frame().ok()?;
+        ctx.scale(scale, scale).ok()?;
+        super::page::paint(ctx.as_mut(), Area::new(0.0, 0.0, page.w, page.h), &frame, images.as_deref(), scroll, family).ok()?;
+    }
+    raster.end_frame().ok()?;
+    let rgba: Vec<u8> = raster
+        .pixels()
+        .iter()
+        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
+        .collect();
+    let image = Rc::new(Image::new(size.0, size.1, rgba));
+    shell.thumbs.insert(tab, Thumb { frame, size, image: image.clone() });
+    Some(image)
 }
 
 /// The page colour the joined bar and the window band take, when blending applies now.
@@ -129,6 +176,9 @@ pub fn draw(
 
     let small = Font::new(shell.lang.font_family(), 10.0).weight(aurea::render::FontWeight::Bold);
     let open = pages(size, snapshot, shell.open_site.as_deref());
+    // Pictures live only while their site's panel is open.
+    #[cfg(feature = "celeris")]
+    shell.thumbs.retain(|id, _| open.as_ref().is_some_and(|o| o.cards.iter().any(|(c, _, _)| c == id)));
     if let Some(open) = &open {
         draw::shadow(ctx, open.panel, ISLAND_RADIUS, theme.shadow)?;
         draw::round(ctx, open.panel, ISLAND_RADIUS, theme.surface)?;
@@ -139,6 +189,15 @@ pub fn draw(
             let picked = snapshot.selected == Some(id);
             let hot = hovered == Some(Hit::SitePage(id));
             draw::round(ctx, card, RADIUS, if hot { theme.hover } else { theme.page })?;
+            // A horizontal card shows the page's picture above its title, when pictures are on.
+            #[cfg(feature = "celeris")]
+            if st.settings.page_pictures && !vertical {
+                let pic = Area::new(card.x + 1.0, card.y + 1.0, card.w - 2.0, card.h - 28.0);
+                let size = ((pic.w.round() as u32).min(THUMB_MAX.0), (pic.h.round() as u32).min(THUMB_MAX.1));
+                if let Some(image) = thumbnail(shell, id, size, frame.page) {
+                    ctx.draw_image_rect(&image, pic.rect())?;
+                }
+            }
             if picked {
                 draw::round_outline(ctx, card, RADIUS, 2.0, theme.accent)?;
             }
@@ -194,12 +253,13 @@ pub fn draw(
                 icons::draw(ctx, centred(area, icons::SIZE), Icon::Search, bar_theme.dim)?;
             }
             Control::Address => {
-                draw::round(ctx, area, 6.0, bar_theme.page)?;
+                // The field has its own fill, so its ink is the theme's, not the blended bar's.
+                draw::round(ctx, area, 6.0, theme.page)?;
                 let glyph = Area::new(area.x + 10.0, area.y + (area.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
-                icons::draw(ctx, glyph, Icon::Lock, bar_theme.dim)?;
+                icons::draw(ctx, glyph, Icon::Lock, theme.dim)?;
                 let text = tab.map(|t| t.url.as_str()).unwrap_or("");
                 let text_area = Area::new(area.x + 34.0, area.y, (area.w - 44.0).max(0.0), area.h);
-                draw::label(ctx, text.trim_start_matches("https://").trim_start_matches("http://"), text_area, ui, bar_theme.text)?;
+                draw::label(ctx, text.trim_start_matches("https://").trim_start_matches("http://"), text_area, ui, theme.text)?;
             }
             Control::Sites => {}
             Control::Site(i) => {
@@ -208,17 +268,20 @@ pub fn draw(
                     draw::round(ctx, area, RADIUS, draw::mix(bar_theme.surface, bar_theme.hover, t))?;
                 }
                 let icon = Area::new(area.x + (area.w - ICON) / 2.0, area.y + (area.h - ICON) / 2.0, ICON, ICON);
+                // An opaque plate under the icon, and the unblended theme's ink, so a letter or a
+                // transparent favicon stays readable on a coloured bar.
+                draw::round(ctx, icon, 4.0, theme.surface)?;
                 match representative(group, snapshot) {
                     Some(index) => {
                         let tab = &snapshot.tabs[index];
-                        view::site_icon(ctx, icon, tab, snapshot.profile, shell, &bar_theme)?;
+                        view::site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
                     }
-                    None => icons::draw(ctx, icon, Icon::Globe, bar_theme.dim)?,
+                    None => icons::draw(ctx, icon, Icon::Globe, theme.dim)?,
                 }
                 if group.tabs.len() > 1 {
                     let badge = Area::new(area.right() - 16.0, area.bottom() - 14.0, 16.0, 14.0);
-                    draw::round(ctx, badge, 4.0, bar_theme.field)?;
-                    draw::centred(ctx, &group.tabs.len().to_string(), badge, &small, bar_theme.dim)?;
+                    draw::round(ctx, badge, 4.0, theme.field)?;
+                    draw::centred(ctx, &group.tabs.len().to_string(), badge, &small, theme.dim)?;
                 }
                 if snapshot.selected.is_some_and(|id| group.tabs.contains(&id)) {
                     // The accent mark sits on the sites' edge of the strip.

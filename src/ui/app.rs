@@ -196,6 +196,8 @@ impl App {
             events,
             #[cfg(feature = "celeris")]
             surfaces: setup.surfaces,
+            #[cfg(feature = "celeris")]
+            thumbs: Default::default(),
             kind,
             registry: Rc::clone(&self.registry),
             lang: Lang::resolve(self.registry.borrow().settings().language),

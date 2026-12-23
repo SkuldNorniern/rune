@@ -89,6 +89,9 @@ pub struct Shell {
     events: EventQueue,
     #[cfg(feature = "celeris")]
     surfaces: Option<crate::engine::celeris::Surfaces>,
+    /// The page pictures of the open site's cards, by tab.
+    #[cfg(feature = "celeris")]
+    thumbs: HashMap<TabId, dock_view::Thumb>,
     kind: WindowKind,
     registry: Rc<RefCell<Registry>>,
     lang: Lang,
@@ -2395,6 +2398,8 @@ impl Shell {
             events,
             #[cfg(feature = "celeris")]
             surfaces: None,
+            #[cfg(feature = "celeris")]
+            thumbs: Default::default(),
             kind: WindowKind::Normal,
             registry: Rc::new(RefCell::new(Registry::in_memory())),
             lang,

@@ -382,7 +382,22 @@ pub fn site_color(host: &str) -> Color {
 
 #[cfg(test)]
 mod palette_tests {
+    use super::Theme;
     use crate::ui::dock::contrast;
+
+    #[test]
+    fn ink_follows_the_fill_it_is_drawn_on() {
+        use crate::ui::dock::ink_for;
+        for theme in [Theme::LIGHT, Theme::DARK] {
+            // The address field and the count badge keep the theme's own inks on their own fills.
+            assert!(contrast((theme.text.r, theme.text.g, theme.text.b), (theme.page.r, theme.page.g, theme.page.b)) >= 4.5);
+            assert!(contrast((theme.dim.r, theme.dim.g, theme.dim.b), (theme.field.r, theme.field.g, theme.field.b)) >= 4.5);
+        }
+        // A blended bar: its ink is picked against the page colour it is drawn on, light or dark.
+        for page in [(43, 90, 140), (255, 255, 255), (27, 36, 48), (244, 234, 217), (251, 139, 75)] {
+            assert!(contrast(ink_for(page), page) >= 4.5, "{page:?}");
+        }
+    }
 
     #[test]
     fn text_on_the_accent_reads_at_four_and_a_half_to_one() {
