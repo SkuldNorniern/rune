@@ -90,6 +90,8 @@ pub struct Tab {
     position: usize,
     /// The site's icon, once the engine reported one.
     favicon: Option<Favicon>,
+    /// The page's scripts were stopped for memory; cleared by the next navigation.
+    stopped_for_memory: bool,
 }
 
 impl Tab {
@@ -106,6 +108,7 @@ impl Tab {
             history: vec![NEW_TAB_URL.to_string()],
             position: 0,
             favicon: None,
+            stopped_for_memory: false,
         }
     }
 
@@ -134,6 +137,7 @@ impl Tab {
             history: vec![url.to_string()],
             position: 0,
             favicon: None,
+            stopped_for_memory: false,
         }
     }
 
@@ -199,6 +203,14 @@ impl Tab {
 
     pub(crate) fn set_pinned(&mut self, pinned: bool) {
         self.pinned = pinned;
+    }
+
+    pub fn stopped_for_memory(&self) -> bool {
+        self.stopped_for_memory
+    }
+
+    pub(crate) fn set_stopped_for_memory(&mut self, stopped: bool) {
+        self.stopped_for_memory = stopped;
     }
 
     pub(crate) fn set_has_view(&mut self, has_view: bool) {

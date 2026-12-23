@@ -164,6 +164,7 @@ pub struct TabSnapshot {
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub favicon: Option<crate::browser::Favicon>,
+    pub stopped_for_memory: bool,
 }
 
 impl TabSnapshot {
@@ -406,6 +407,7 @@ impl AppController {
                     can_go_back: t.can_go_back(),
                     can_go_forward: t.can_go_forward(),
                     favicon: t.favicon().cloned(),
+                    stopped_for_memory: t.stopped_for_memory(),
                 })
                 .collect(),
             selected: self.selected,
@@ -659,7 +661,11 @@ impl AppController {
             return false;
         }
         match event {
-            EngineEvent::NavigationStarted { .. } => tab.set_state(LoadState::Loading),
+            EngineEvent::NavigationStarted { .. } => {
+                tab.set_stopped_for_memory(false);
+                tab.set_state(LoadState::Loading)
+            }
+            EngineEvent::MemoryStopped { .. } => tab.set_stopped_for_memory(true),
             EngineEvent::NavigationCommitted { url, .. } => tab.commit(&url),
             EngineEvent::TitleChanged { title, .. } => tab.set_title(&title),
             EngineEvent::NavigationFinished { .. } => tab.set_state(LoadState::Ready),

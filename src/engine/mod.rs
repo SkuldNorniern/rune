@@ -217,6 +217,11 @@ pub enum EngineEvent {
         generation: u64,
         message: String,
     },
+    /// The page's scripts used too much memory and were stopped. Other tabs keep running.
+    MemoryStopped {
+        tab: TabId,
+        generation: u64,
+    },
     /// The view is gone; whatever it was showing is lost.
     ViewCrashed {
         tab: TabId,
@@ -329,6 +334,7 @@ impl EngineEvent {
             | Self::TitleChanged { tab, .. }
             | Self::NavigationFinished { tab, .. }
             | Self::LoadFailed { tab, .. }
+            | Self::MemoryStopped { tab, .. }
             | Self::FaviconChanged { tab, .. }
             | Self::ViewCrashed { tab }
             | Self::FrameReady { tab }
@@ -356,6 +362,7 @@ impl EngineEvent {
             | Self::TitleChanged { generation, .. }
             | Self::NavigationFinished { generation, .. }
             | Self::LoadFailed { generation, .. }
+            | Self::MemoryStopped { generation, .. }
             | Self::FaviconChanged { generation, .. }
             | Self::PageNavigation { generation, .. }
             | Self::PageUrlChanged { generation, .. }

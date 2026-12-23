@@ -304,6 +304,11 @@ fn pump(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport
         Some(document) => document.browser.pump(),
         None => false,
     };
+    if let Some(document) = page.as_mut()
+        && document.browser.take_memory_stop()
+    {
+        context.sink.send(EngineEvent::MemoryStopped { tab, generation: document.generation });
+    }
     if ran {
         reflow(context, tab, page, viewport);
     }

@@ -689,3 +689,19 @@ fn pages_change_their_address_and_navigate_from_script() {
     assert!(!c.handle_event(EngineEvent::PageNavigation { tab, generation: replaced, url: "file:///etc/passwd".into(), replace: false }));
     assert!(!c.handle_event(EngineEvent::PageNavigation { tab, generation, url: "https://c.com/".into(), replace: false }));
 }
+
+#[test]
+fn memory_stop_marks_the_tab_until_it_navigates_again() {
+    let (mut c, _log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "a.com");
+    let generation = c.tab(tab).expect("the tab exists").generation();
+    assert!(c.handle_event(EngineEvent::MemoryStopped { tab, generation }));
+    assert!(c.snapshot().tabs[0].stopped_for_memory);
+    // A stale report from an older navigation is ignored.
+    c.handle_event(EngineEvent::MemoryStopped { tab, generation: generation + 1 });
+    go(&mut c, "b.com");
+    let next = c.tab(tab).expect("the tab exists").generation();
+    c.handle_event(EngineEvent::NavigationStarted { tab, generation: next });
+    assert!(!c.snapshot().tabs[0].stopped_for_memory);
+}

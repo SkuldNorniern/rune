@@ -78,6 +78,8 @@ pub enum Hit {
     Profile,
     /// The one-line layout's downloads button: a list of the downloads.
     Downloads,
+    /// The Reload button on the bar of a page stopped for memory.
+    MemoryReload,
     Download(u64),
     /// A remembered page on the new tab page, by its place in the grid.
     Tile(usize),
@@ -244,9 +246,13 @@ pub struct Hits {
 
 impl Hits {
     pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
+        let stopped = snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory);
         if super::line::active(sb) {
             let l = layout(size, false, sb);
             let mut regions = vec![(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)];
+            if stopped {
+                regions.push((memory_reload_area(l.page), Hit::MemoryReload));
+            }
             regions.extend(super::line::hits(size, snapshot, tab_scroll, zoom != 1.0, !downloads.is_empty()));
             return Self { regions };
         }
@@ -262,6 +268,9 @@ impl Hits {
         ];
         let collapsed = is_collapsed(sb);
         regions.push((profile_area(sb), Hit::Profile));
+        if stopped {
+            regions.push((memory_reload_area(l.page), Hit::MemoryReload));
+        }
         for (area, download) in download_rows(size.1, downloads, sb).filter(|_| !collapsed) {
             regions.push((area, Hit::Download(download.id)));
         }
@@ -541,6 +550,7 @@ fn tooltip(
         Hit::NewTab if super::line::active(shell.sidebar_w()) => super::line::new_tab_area(shell.size),
         Hit::NewTab => l.new_tab,
         Hit::Downloads => super::line::downloads_area(shell.size),
+        Hit::MemoryReload => memory_reload_area(l.page),
         Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
         Hit::Menu => l.menu,
         _ => profile_area(sb),
@@ -1443,14 +1453,37 @@ fn page_content(
         }
         LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell.details_open, shell, theme),
         LoadState::Loading | LoadState::Ready | LoadState::Unloaded => {
-            if shell.paint_frame(ctx, a, tab.id, family, theme)? {
-                return Ok(());
+            if !shell.paint_frame(ctx, a, tab.id, family, theme)? {
+                draw::round(ctx, a, RADIUS, theme.page)?;
+                let ui = Font::new(family, 14.0);
+                draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, theme.dim)?;
             }
-            draw::round(ctx, a, RADIUS, theme.page)?;
-            let ui = Font::new(family, 14.0);
-            draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, theme.dim)
+            if tab.stopped_for_memory {
+                memory_bar(ctx, a, shell, theme)?;
+            }
+            Ok(())
         }
     }
+}
+
+/// Height of the bar over a page stopped for memory.
+const MEMORY_BAR_H: f32 = 40.0;
+
+/// The bar at the top of a page whose scripts were stopped for memory, with a Reload button.
+fn memory_bar(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell, theme: &Theme) -> AureaResult<()> {
+    let bar = Area::new(a.x, a.y, a.w, MEMORY_BAR_H);
+    draw::round(ctx, bar, 0.0, draw::mix(theme.page, theme.warn, 0.10))?;
+    let ui = Font::new(shell.lang.font_family(), 13.0);
+    let text = Area::new(bar.x + 16.0, bar.y, (bar.w - 130.0).max(0.0), bar.h);
+    draw::label(ctx, shell.lang.text(Text::MemoryStopped), text, &ui, theme.text)?;
+    let button = memory_reload_area(a);
+    draw::round(ctx, button, RADIUS, theme.field)?;
+    draw::centred(ctx, shell.lang.text(Text::ButtonReload), button, &ui, theme.text)
+}
+
+/// The Reload button on the memory bar of a page drawn in `a`.
+pub fn memory_reload_area(a: Area) -> Area {
+    Area::new(a.right() - 104.0, a.y + (MEMORY_BAR_H - 28.0) / 2.0, 92.0, 28.0)
 }
 
 /// The new tab page's background; its content is drawn by `new_tab_content`.
@@ -1802,6 +1835,7 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         Hit::NewTab if super::line::active(sb) => super::line::new_tab_area(size),
         Hit::NewTab => l.new_tab,
         Hit::Downloads => super::line::downloads_area(size),
+        Hit::MemoryReload => memory_reload_area(l.page),
         Hit::Sidebar => sidebar_toggle(sb),
         Hit::Profile => profile_area(sb),
         Hit::Tab(id) => {

@@ -1433,6 +1433,10 @@ impl Shell {
             }
             (MouseButton::Left, Some(Hit::Profile)) => self.open_profile_menu(),
             (MouseButton::Left, Some(Hit::Downloads)) => self.open_downloads_menu() || was_editing,
+            (MouseButton::Left, Some(Hit::MemoryReload)) => {
+                let tab = self.selected();
+                tab.is_some_and(|tab| self.command(Command::Reload(tab)))
+            }
             (MouseButton::Left, Some(Hit::Download(id))) => {
                 self.download_action(id, DownloadAction::Open) || was_editing
             }
@@ -1771,6 +1775,9 @@ impl Shell {
                 order.extend([Hit::ErrorReload, Hit::ErrorBack, Hit::ErrorDetails]);
             }
             _ => {}
+        }
+        if snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory) {
+            order.push(Hit::MemoryReload);
         }
         let sb = self.sidebar_w();
         if line::active(sb) {

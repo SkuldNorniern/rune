@@ -75,6 +75,7 @@ pub enum Text {
     MenuSettings,
 
     ButtonReload,
+    MemoryStopped,
     ButtonBack,
     ButtonDetails,
     DefaultProfile,
@@ -290,6 +291,8 @@ impl Lang {
             (Self::En, Text::ErrorAdvice) => "Check the address and your connection, then try again.",
             (Self::Ko, Text::ErrorAdvice) => "주소와 인터넷 연결을 확인한 뒤 다시 시도하세요.",
             (Self::En, Text::ButtonReload) => "Reload",
+            (Self::En, Text::MemoryStopped) => "This page used too much memory and was stopped.",
+            (Self::Ko, Text::MemoryStopped) => "이 페이지가 메모리를 너무 많이 사용해 중지되었습니다.",
             (Self::Ko, Text::ButtonReload) => "새로 고침",
             (Self::En, Text::ButtonBack) => "Go back",
             (Self::Ko, Text::ButtonBack) => "뒤로 가기",
