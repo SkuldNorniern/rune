@@ -251,3 +251,91 @@ fn an_in_page_anchor_moves_without_loading() {
     let urls = navigations(&events);
     assert!(urls.iter().any(|u| u.ends_with("#sec")), "the anchor is followed in place, got {urls:?}");
 }
+
+/// A page whose handlers report what happened by setting the title.
+fn controls_page(body: &str) -> String {
+    tall_page(&format!("<script>function report(t){{ location.href = '/' + t; }}</script>{body}"))
+}
+
+/// What the page reported: `report(name)` navigates to `/name`, so the name is the last path part.
+fn titles(events: &[EngineEvent]) -> Vec<String> {
+    navigations(events)
+        .iter()
+        .filter_map(|u| u.rsplit('/').next().map(str::to_string))
+        .collect()
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_click_on_a_child_of_a_button_clicks_the_button() {
+    let mut rig = Rig::new(&controls_page(
+        "<button onclick=\"report('hit')\" style='display:block;width:200px;height:40px;padding:0;border:0'><span style='display:block;height:30px'>go</span></button>",
+    ));
+    let events = rig.click(10.0, 10.0);
+    assert!(titles(&events).iter().any(|t| t == "hit"), "the span's click reaches the button");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_label_toggles_its_checkbox_and_a_disabled_button_does_nothing() {
+    let mut rig = Rig::new(&controls_page(
+        "<label for='c' style='display:block;height:30px'>Name</label>\
+         <input id='c' type='checkbox' onchange=\"report('checked')\" style='display:block;width:20px;height:20px'>\
+         <button disabled onclick=\"report('disabled-fired')\" style='display:block;width:100px;height:30px'>no</button>",
+    ));
+    let events = rig.click(10.0, 10.0);
+    assert!(titles(&events).iter().any(|t| t == "checked"), "clicking the label checks its box");
+    let events = rig.click(10.0, 60.0);
+    assert!(!titles(&events).iter().any(|t| t == "disabled-fired"), "a disabled button takes no click");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn space_and_enter_on_a_focused_button_click_it() {
+    let mut rig = Rig::new(&controls_page(
+        "<button id='b' onclick=\"report('key')\" style='display:block;width:100px;height:30px'>b</button>",
+    ));
+    let tab = rig.tab;
+    rig.click(10.0, 10.0);
+    rig.send(EngineCommand::PageKey { tab, key: " ".into(), code: "Space".into(), modifiers: Default::default(), pressed: true });
+    let released = rig.send(EngineCommand::PageKey { tab, key: " ".into(), code: "Space".into(), modifiers: Default::default(), pressed: false });
+    assert!(titles(&released).iter().any(|t| t == "key"), "Space on a focused button clicks it when released");
+    let pressed = rig.send(EngineCommand::PageKey { tab, key: "Enter".into(), code: "Enter".into(), modifiers: Default::default(), pressed: true });
+    assert!(titles(&pressed).iter().any(|t| t == "key"), "Enter on a focused button clicks it");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn enter_in_a_field_submits_its_form() {
+    let mut rig = Rig::new(&controls_page(
+        "<form action='/submitted'><input id='q' name='q' style='display:block;width:200px;height:30px'></form>",
+    ));
+    let tab = rig.tab;
+    rig.click(10.0, 10.0);
+    let events = rig.send(EngineCommand::PageKey { tab, key: "Enter".into(), code: "Enter".into(), modifiers: Default::default(), pressed: true });
+    assert!(navigations(&events).iter().any(|u| u.contains("/submitted")), "Enter submits, got {:?}", navigations(&events));
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_select_opens_a_popup_and_a_choice_changes_it() {
+    let mut rig = Rig::new(&controls_page(
+        "<select id='s' onchange=\"report('chose-' + this.value)\" style='display:block;width:200px;height:30px'><option value='a'>a</option><option value='b'>b</option></select>",
+    ));
+    let tab = rig.tab;
+    let events = rig.click(10.0, 10.0);
+    assert!(events.iter().any(|e| matches!(e, EngineEvent::SelectPopup { .. })), "the select asks for a popup");
+    let events = rig.send(EngineCommand::PageSelectChoose { tab, index: 1 });
+    assert!(titles(&events).iter().any(|t| t == "chose-b"), "choosing an option fires change");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn a_pointer_over_a_link_shows_a_hand() {
+    let mut rig = Rig::new(&link_page("/next", ""));
+    let tab = rig.tab;
+    rig.send(EngineCommand::PagePointerMove { tab, x: 10.0, y: 10.0 });
+    let cursor = rig.engine.surfaces().cursor(tab);
+    assert_eq!(cursor.as_deref(), Some("pointer"), "a link shows the hand cursor");
+}
+

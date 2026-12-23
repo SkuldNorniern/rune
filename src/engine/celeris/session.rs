@@ -489,6 +489,9 @@ async fn run(
             Command::SelectChoose(index) => {
                 if let Some(document) = page.as_mut() {
                     document.browser.select_choose(index);
+                    // The change handler may navigate; the page's requests go out now.
+                    let generation = document.generation;
+                    page_requests(context, tab, generation, &mut document.browser);
                 }
                 reflow(context, tab, &mut page, viewport);
             }
