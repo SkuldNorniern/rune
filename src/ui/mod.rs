@@ -135,6 +135,8 @@ pub struct Shell {
     cursor: aurea::CursorIcon,
     /// Page script messages per tab, newest last.
     console: HashMap<TabId, Vec<(String, String)>>,
+    /// How far the console's lines are scrolled up from the newest, in pixels.
+    console_scroll: f32,
     /// What this window's pages downloaded.
     downloads: Downloads,
     images: images::Images,
@@ -433,7 +435,7 @@ impl Shell {
         let area = |hit: Option<Hit>| -> Option<Option<Area>> {
             match hit {
                 None => Some(None),
-                Some(h) => view::focus_area(h, &snapshot, self.size, sb, self.tab_scroll, self.downloads.items(), 0).map(Some),
+                Some(h) => view::focus_area(h, &snapshot, self.size, self.shown_now(), sb, self.tab_scroll, self.downloads.items(), 0).map(Some),
             }
         };
         match (area(before)?, area(after)?) {
@@ -599,6 +601,14 @@ impl Shell {
             if frame.sites.contains(at) || frame.bar.contains(at) || (frame.caption.w > 0.0 && frame.caption.contains(at)) {
                 return true;
             }
+        }
+        let l = view::layout(self.size, self.shown_now(), self.sidebar_w());
+        if [l.notice, l.console].into_iter().flatten().any(|card| card.contains(at)) {
+            return true;
+        }
+        let panel = self.page_panel().map(|(panel, _)| panel);
+        if self.find.is_some() && view::find_area(l.room, panel).contains(at) {
+            return true;
         }
         self.page_panel().is_some_and(|(panel, _)| panel.contains(at))
     }
@@ -1038,6 +1048,15 @@ impl Shell {
                 let before = self.settings_scroll;
                 self.settings_scroll = (self.settings_scroll - scroll.delta_y as f32).clamp(0.0, max);
                 self.settings_scroll != before
+            }
+            WindowEvent::Scroll(scroll) if self.console_card().is_some_and(|card| card.contains(self.mouse)) => {
+                // The wheel over the console scrolls its lines, and never reaches the page.
+                let lines = self.selected().and_then(|t| self.console.get(&t)).map_or(0, Vec::len);
+                let body = self.console_card().map_or(0.0, |card| dock::console_parts(card).body.h);
+                let max = dock::console_max(lines, body);
+                let before = self.console_scroll;
+                self.console_scroll = (self.console_scroll + scroll.delta_y as f32).clamp(0.0, max);
+                self.console_scroll != before
             }
             WindowEvent::Scroll(scroll) if self.sites_under_pointer().is_some() => {
                 // The wheel over the site cells scrolls them when they do not all fit.
@@ -1662,7 +1681,7 @@ impl Shell {
         let snapshot = self.controller.snapshot();
         self.sync_dock(&snapshot);
         let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
-        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.sidebar_w(), self.open_site.as_deref(), self.mouse);
+        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.sidebar_w(), self.open_site.as_deref(), self.shown_now(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         // A click outside the open site's panel closes it; the click still goes where it points.
         if self.open_site.is_some() && !matches!(hit, Some(Hit::Site(_) | Hit::SitePage(_) | Hit::CloseTab(_))) {
@@ -1714,7 +1733,7 @@ impl Shell {
         if button == MouseButton::Left
             && snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
         {
-            let page = view::layout(self.size, self.console_open, self.sidebar_w()).page;
+            let page = view::layout(self.size, self.shown_now(), self.sidebar_w()).page;
             let visits = self.history.most_visited(snapshot.profile, 8);
             if let Some(i) = view::new_tab_tiles(page, visits.len()).iter().position(|a| a.contains(self.mouse)) {
                 self.omnibox = TextInput::start(&visits[i].url);
@@ -1731,7 +1750,7 @@ impl Shell {
             self.editing = true;
             let rows = self.suggestion_rows();
             let new_tab = snapshot_is_new_tab(self);
-            let l = view::layout(self.size, self.console_open, self.sidebar_w());
+            let l = view::layout(self.size, self.shown_now(), self.sidebar_w());
             if let Some(i) = view::suggestion_at(&l, new_tab, rows.len(), self.mouse) {
                 let row = rows[i].clone();
                 return self.accept_suggestion(row);
@@ -1747,7 +1766,7 @@ impl Shell {
             && let Some(id) = tab
             && snapshot.selected_tab().is_some_and(|t| matches!(t.state, crate::browser::LoadState::Failed(_) | crate::browser::LoadState::Crashed))
         {
-            let controls = view::error_controls(view::layout(self.size, self.console_open, self.sidebar_w()).page);
+            let controls = view::error_controls(view::layout(self.size, self.shown_now(), self.sidebar_w()).page);
             if controls.reload.contains(self.mouse) {
                 return self.command(Command::Reload(id));
             }
@@ -1810,7 +1829,7 @@ impl Shell {
                 self.command(Command::SelectTab(id)) || was_editing
             }
             (MouseButton::Right, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.open_tab_menu(id),
-            (MouseButton::Right, None) if view::layout(self.size, self.console_open, self.sidebar_w()).sidebar.contains(self.mouse) => {
+            (MouseButton::Right, None) if view::layout(self.size, self.shown_now(), self.sidebar_w()).sidebar.contains(self.mouse) => {
                 self.open_sidebar_menu()
             }
             (MouseButton::Left, Some(Hit::Profile)) => self.open_profile_menu(),
@@ -1818,6 +1837,18 @@ impl Shell {
             (MouseButton::Left, Some(Hit::MemoryReload)) => {
                 let tab = self.selected();
                 tab.is_some_and(|tab| self.command(Command::Reload(tab)))
+            }
+            (MouseButton::Left, Some(Hit::ConsoleClear)) => {
+                if let Some(tab) = self.selected() {
+                    self.console.entry(tab).or_default().clear();
+                }
+                self.console_scroll = 0.0;
+                true
+            }
+            (MouseButton::Left, Some(Hit::ConsoleClose)) => {
+                self.console_open = false;
+                self.console_scroll = 0.0;
+                true
             }
             (MouseButton::Left, Some(Hit::Download(id))) => {
                 self.download_action(id, DownloadAction::Open) || was_editing
@@ -2150,7 +2181,7 @@ impl Shell {
         items.push(separator());
         items.push((format!("{}\tCtrl+,", lang.text(Text::MenuSettings)), MenuAction::Run(Shortcut::Settings)));
         items.push((format!("{}\tF12", lang.text(Text::MenuConsole)), MenuAction::Run(Shortcut::DevTools)));
-        let button = view::layout(self.size, self.console_open, self.sidebar_w()).menu;
+        let button = view::layout(self.size, self.shown_now(), self.sidebar_w()).menu;
         self.menu = menu::Menu::anchored((button.right() - 216.0, button.bottom() + 6.0), items);
         self.anim.set(view::Anim::Menu, 0.0);
         true
@@ -2159,8 +2190,17 @@ impl Shell {
     /// Every control Tab reaches, in order, for the current page.
     fn focus_order(&mut self) -> Vec<Hit> {
         if let Some((_, controls)) = dock::controls(self.size) {
-            // The dock's controls, in the order they are laid out.
-            return controls.iter().filter_map(|(c, _)| view::dock_hit(*c)).collect();
+            // The cards' buttons first, then the dock's controls in the order they are laid out.
+            let l = view::layout(self.size, self.shown_now(), self.sidebar_w());
+            let mut order = Vec::new();
+            if l.notice.is_some() {
+                order.push(Hit::MemoryReload);
+            }
+            if l.console.is_some() {
+                order.extend([Hit::ConsoleClear, Hit::ConsoleClose]);
+            }
+            order.extend(controls.iter().filter_map(|(c, _)| view::dock_hit(*c)));
+            return order;
         }
         let snapshot = self.controller.snapshot();
         let mut order = vec![Hit::Back, Hit::Forward, Hit::Reload, Hit::Omnibox, Hit::Menu];
@@ -2232,7 +2272,7 @@ impl Shell {
     fn activate(&mut self, hit: Hit) -> bool {
         let snapshot = self.controller.snapshot();
         let tiles = self.history.most_visited(snapshot.profile, 8).len();
-        let Some(area) = view::focus_area(hit, &snapshot, self.size, self.sidebar_w(), self.tab_scroll, self.downloads.items(), tiles) else {
+        let Some(area) = view::focus_area(hit, &snapshot, self.size, self.shown_now(), self.sidebar_w(), self.tab_scroll, self.downloads.items(), tiles) else {
             return false;
         };
         let saved = self.mouse;
@@ -2274,7 +2314,27 @@ impl Shell {
             captions: view::CAPTIONS,
             hidden: self.dock_hidden && settings.hide_on_scroll,
             page_scroll: self.page_scroll,
+            shown: self.shown_of(snapshot),
         }));
+    }
+
+    /// The cards over the page for `snapshot`: the memory notice of a page stopped for memory,
+    /// and the console when open.
+    pub(super) fn shown_of(&self, snapshot: &Snapshot) -> dock::Shown {
+        let notice = snapshot.selected_tab().is_some_and(|t| {
+            t.stopped_for_memory && matches!(t.state, LoadState::Loading | LoadState::Ready | LoadState::Unloaded)
+        });
+        dock::Shown { notice, console: self.console_open }
+    }
+
+    /// `shown_of` for the current snapshot.
+    pub(super) fn shown_now(&self) -> dock::Shown {
+        self.shown_of(&self.controller.snapshot())
+    }
+
+    /// The console panel's card, when it is open and shown.
+    fn console_card(&self) -> Option<Area> {
+        view::layout(self.size, self.shown_now(), self.sidebar_w()).console
     }
 
     /// A click on a site: its selected page, or its first, is shown; a site with more pages
@@ -2322,7 +2382,7 @@ impl Shell {
         if let (Some(st), Some((frame, controls))) = (dock::state(), dock::controls(self.size))
             && let Some(cell) = controls.iter().find(|(c, _)| *c == dock::Control::Site(index)).map(|(_, a)| *a)
         {
-            self.page_scroll = dock::reveal_page(self.size, &frame, st.settings.sites_edge, cell, n, next, self.page_scroll);
+            self.page_scroll = dock::reveal_page(&frame, st.settings.sites_edge, cell, n, next, self.page_scroll);
         }
         self.command(Command::SelectTab(tab))
     }
@@ -2538,6 +2598,7 @@ impl Shell {
             ghosts: Vec::new(),
             next_ghost: 0,
             console: HashMap::new(),
+            console_scroll: 0.0,
             downloads: Default::default(),
             images: Default::default(),
             hits: Default::default(),
@@ -3315,7 +3376,7 @@ mod interaction_tests {
     fn lay_out(shell: &mut Shell) {
         let snapshot = shell.controller.snapshot();
         let sb = shell.sidebar_w();
-        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, sb, None);
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, sb, None, dock::Shown::default());
     }
 
     #[test]
@@ -3438,7 +3499,7 @@ mod interaction_tests {
         lay_out(&mut shell);
         let snapshot = shell.controller.snapshot();
         let tab = snapshot.tabs[1].id;
-        let area = view::focus_area(Hit::Tab(tab), &snapshot, WINDOW, shell.sidebar_w(), 0.0, &[], 0).expect("the tab is on screen");
+        let area = view::focus_area(Hit::Tab(tab), &snapshot, WINDOW, dock::Shown::default(), shell.sidebar_w(), 0.0, &[], 0).expect("the tab is on screen");
         let (x, y) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
         shell.event(&pointer(MouseButton::Left, true, (x, y)));
         shell.event(&move_to((x + 3.0, y)));
@@ -3453,7 +3514,7 @@ mod interaction_tests {
         lay_out(&mut shell);
         let snapshot = shell.controller.snapshot();
         let tab = snapshot.tabs[1].id;
-        let area = view::focus_area(Hit::Tab(tab), &snapshot, WINDOW, shell.sidebar_w(), 0.0, &[], 0).expect("the tab is on screen");
+        let area = view::focus_area(Hit::Tab(tab), &snapshot, WINDOW, dock::Shown::default(), shell.sidebar_w(), 0.0, &[], 0).expect("the tab is on screen");
         let (x, y) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
         shell.event(&WindowEvent::MouseMove { x: x as _, y: y as _, buttons: Default::default(), modifiers: Default::default(), pointer: aurea::window::PointerKind::Mouse, time: std::time::Duration::ZERO });
         let damage = shell.take_damage().expect("a hover change repaints its controls only");
@@ -3543,7 +3604,7 @@ mod interaction_tests {
         lay_out(&mut shell);
         let back = shell.hits.at((0.0, 0.0));
         assert_eq!(back, None);
-        let at = view::layout(WINDOW, false, shell.sidebar_w()).back;
+        let at = view::layout(WINDOW, dock::Shown::default(), shell.sidebar_w()).back;
         let on = (at.x + at.w / 2.0, at.y + at.h / 2.0);
         lay_out(&mut shell);
         // Press on Back, then release away from it: nothing happens.
@@ -3725,14 +3786,14 @@ mod input_path_tests {
         shell.anim.set_instant(true);
         let snapshot = shell.controller.snapshot();
         shell.sync_dock(&snapshot);
-        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, 0.0, 0.0, None);
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, 0.0, 0.0, None, dock::Shown::default());
         (shell, log)
     }
 
     fn relay(shell: &mut Shell) {
         let snapshot = shell.controller.snapshot();
         shell.sync_dock(&snapshot);
-        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, 0.0, 0.0, shell.open_site.as_deref());
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, 0.0, 0.0, shell.open_site.as_deref(), dock::Shown::default());
     }
 
     /// Empty bar space: a point on the bar where no control is.

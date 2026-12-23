@@ -38,7 +38,7 @@ pub fn active(sidebar: f32) -> bool {
 
 /// The right edge of the controls: just left of the menu button.
 fn controls_right(size: (f32, f32)) -> f32 {
-    view::layout(size, false, 0.0).menu.x - 8.0
+    view::layout(size, crate::ui::dock::Shown::default(), 0.0).menu.x - 8.0
 }
 
 /// The downloads button, at the far right of the controls.
@@ -61,7 +61,7 @@ pub fn new_tab_area(size: (f32, f32)) -> Area {
 
 /// The strip of tabs: between the navigation buttons and the new tab button.
 fn region(size: (f32, f32)) -> Area {
-    let l = view::layout(size, false, 0.0);
+    let l = view::layout(size, crate::ui::dock::Shown::default(), 0.0);
     let x = l.reload.right() + 8.0;
     let right = new_tab_area(size).x - SLOT_GAP;
     Area::new(x, (TOOLBAR - TAB_H) / 2.0, (right - x).max(0.0), TAB_H)
@@ -139,7 +139,7 @@ mod tests {
         assert!(region(size).right() <= new_tab.x);
         assert!(new_tab.right() <= zoom_area(size).x);
         assert!(zoom_area(size).right() <= downloads_area(size).x);
-        assert!(downloads_area(size).right() <= view::layout(size, false, 0.0).menu.x);
+        assert!(downloads_area(size).right() <= view::layout(size, crate::ui::dock::Shown::default(), 0.0).menu.x);
     }
 }
 

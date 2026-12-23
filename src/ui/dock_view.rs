@@ -15,7 +15,7 @@ use crate::app::Snapshot;
 use crate::browser::{LoadState, TabId};
 
 /// The corner radius of an island.
-const ISLAND_RADIUS: f32 = 12.0;
+pub(super) const ISLAND_RADIUS: f32 = 12.0;
 /// The site icon inside its cell.
 const ICON: f32 = 24.0;
 
@@ -49,9 +49,9 @@ pub(super) fn pages(size: (f32, f32), snapshot: &Snapshot, host: Option<&str>) -
         return None;
     }
     let cell = controls.iter().find(|(c, _)| *c == Control::Site(index)).map(|(_, a)| *a)?;
-    let (panel, rects) = dock::pages_layout(size, &frame, st.settings.sites_edge, cell, group.tabs.len(), st.page_scroll);
+    let (panel, rects) = dock::pages_layout(&frame, st.settings.sites_edge, cell, group.tabs.len(), st.page_scroll);
     let cards = group.tabs.iter().zip(rects).map(|(id, (card, close))| (*id, card.clipped(panel), close.clipped(panel))).collect();
-    let max = dock::max_page_scroll(size, st.settings.sites_edge, group.tabs.len());
+    let max = dock::max_page_scroll(frame.room, st.settings.sites_edge, group.tabs.len());
     Some(Pages { panel, cards, max })
 }
 

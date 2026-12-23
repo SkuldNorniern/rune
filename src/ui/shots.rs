@@ -249,7 +249,7 @@ fn scenario_pictures() {
 
         // A tooltip under Back, after its delay.
         let (mut shell, _log) = sample(Lang::En, appearance);
-        let back = layout(WINDOW_F, false, 232.0).back;
+        let back = layout(WINDOW_F, super::dock::Shown::default(), 232.0).back;
         shell.mouse = (back.x + back.w / 2.0, back.y + back.h / 2.0);
         shell.tip = Some((Hit::Back, std::time::Instant::now() - std::time::Duration::from_secs(1)));
         let rgba = render(&mut shell, WINDOW);
@@ -346,7 +346,7 @@ fn load_sample_page(shell: &mut Shell, size: (u32, u32), sb: f32) -> (crate::eng
     let family = shell.lang.font_family();
     let mut engine = CelerisEngine::new(sink, Arc::new(crate::engine::celeris::AureaMeasure::new(family))).expect("the engine starts");
     engine.handle(EngineCommand::CreateView { tab, profile: None });
-    let page = layout((size.0 as f32, size.1 as f32), false, sb).page;
+    let page = layout((size.0 as f32, size.1 as f32), super::dock::Shown::default(), sb).page;
     engine.handle(EngineCommand::Resize { tab, x: 0, y: 0, width: page.w as u32, height: page.h as u32 });
     engine.handle(EngineCommand::Navigate { tab, generation: 1, url });
     let end = std::time::Instant::now() + Duration::from_secs(15);
@@ -389,7 +389,7 @@ fn real_page_pictures() {
                     }
                     let sb = shell.sidebar_w();
                     let (_engine, _events) = load_sample_page(&mut shell, size, sb);
-                    let layout_now = layout((size.0 as f32, size.1 as f32), false, sb);
+                    let layout_now = layout((size.0 as f32, size.1 as f32), super::dock::Shown::default(), sb);
                     match state {
                         "hover" => {
                             let back = layout_now.back;
@@ -614,6 +614,59 @@ fn dock_pictures() {
                     let rgba = render(&mut shell, size);
                     write_png(&dir, &format!("{prefix}dock-{name}-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
                 }
+            }
+        }
+    }
+}
+
+/// Stops the selected page for memory, as the engine does, so its notice shows.
+fn stop_for_memory(shell: &mut Shell) {
+    let tab = shell.controller.snapshot().selected_tab().expect("a selected tab").id;
+    // `load_sample_page` navigates at generation 1.
+    shell.controller.handle_event(crate::engine::EngineEvent::MemoryStopped { tab, generation: 1 });
+}
+
+/// The memory notice and the console over the sample page, in the floating layout with the
+/// sites on the left and the bar at the bottom, and in both fixed layouts; light and dark,
+/// English and Korean.
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn notice_console_pictures() {
+    use crate::storage::settings::{BarStyle, Edge, TabLayout};
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-gui-shots".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    let cases = [
+        ("float-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Floating),
+        ("fixed-top", Edge::Top, Edge::Top, BarStyle::Fixed),
+        ("fixed-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Fixed),
+    ];
+    let size = WINDOW;
+    for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            for (name, sites, bar, style) in cases {
+                let (mut shell, _log) = sample(lang, appearance);
+                shell.registry.borrow_mut().change_settings(|s| {
+                    s.tabs = TabLayout::Dock;
+                    s.sites_edge = sites;
+                    s.bar_edge = bar;
+                    s.bar_style = style;
+                });
+                let sb = shell.sidebar_w();
+                let (_engine, _events) = load_sample_page(&mut shell, size, sb);
+                stop_for_memory(&mut shell);
+                shell.console_open = true;
+                let tab = shell.controller.snapshot().selected.expect("a selected tab");
+                let lines = shell.console.entry(tab).or_default();
+                lines.push(("log".into(), "app ready in 212 ms".into()));
+                lines.push(("warn".into(), "Deprecated option: use the new loader".into()));
+                lines.push(("error".into(), "Uncaught TypeError: cannot read properties of undefined (reading 'length') at render (app.js:88:14)".into()));
+                lines.push(("log".into(), "콘솔 메시지: 한글 텍스트도 같은 줄 안에서 잘려야 합니다 가나다라마바사아자차카타파하".into()));
+                for i in 0..6 {
+                    lines.push(("log".into(), format!("tick {i}")));
+                }
+                let rgba = render(&mut shell, size);
+                write_png(&dir, &format!("{prefix}{name}-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
             }
         }
     }

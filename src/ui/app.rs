@@ -225,6 +225,7 @@ impl App {
                 anim
             },
             console: HashMap::new(),
+            console_scroll: 0.0,
             downloads: Default::default(),
             images: Default::default(),
             hits: Default::default(),

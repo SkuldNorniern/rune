@@ -3,6 +3,7 @@
 use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, Font, FontWeight, Rect};
 
+use super::dock::Shown;
 use super::draw::{self, Area, CARD_GAP, FOCUS_RING, PAGE_RADIUS, POPUP_RADIUS, RADIUS, Theme};
 use super::icons::{self, Icon};
 use super::lang::Text;
@@ -121,6 +122,9 @@ pub enum Hit {
     Site(usize),
     /// A page card in an open site's panel.
     SitePage(TabId),
+    /// The console panel's Clear and close buttons.
+    ConsoleClear,
+    ConsoleClose,
 }
 
 pub struct Layout {
@@ -134,24 +138,21 @@ pub struct Layout {
     pub menu: Area,
     /// The page as a card: inset from the sidebar and the window's edges.
     pub page: Area,
-    /// The console panel under the page, when open.
+    /// The console panel, when open: under the page, clear of the other chrome.
     pub console: Option<Area>,
+    /// The memory notice, when the page was stopped for memory.
+    pub notice: Option<Area>,
+    /// The page's room left by the notice and the console: panels and the find bar go here.
+    pub room: Area,
 }
 
 /// The widest the title button gets.
 const TITLE_MAX: f32 = 440.0;
-const CONSOLE: f32 = 200.0;
-const CONSOLE_LINE: f32 = 18.0;
 
-pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
+pub fn layout((w, h): (f32, f32), shown: Shown, sb: f32) -> Layout {
     if let Some((frame, controls)) = super::dock::controls((w, h)) {
-        return dock_layout(h, console_open, frame, &controls);
+        return dock_layout(h, frame, &controls);
     }
-    let console_h = if console_open {
-        CONSOLE.min((h - TOOLBAR) / 2.0)
-    } else {
-        0.0
-    };
     let content_x = sb;
     let top = (TOOLBAR - BUTTON) / 2.0;
     let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
@@ -167,12 +168,8 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
     } else {
         Area::new(mid - half, top, half * 2.0, BUTTON)
     };
-    let page = Area::new(
-        content_x,
-        TOOLBAR,
-        (w - content_x).max(0.0),
-        (h - TOOLBAR - console_h).max(0.0),
-    );
+    let full = Area::new(content_x, TOOLBAR, (w - content_x).max(0.0), (h - TOOLBAR).max(0.0));
+    let cards = super::dock::cards_in(full, shown);
     Layout {
         sidebar: Area::new(0.0, 0.0, sb, h),
         new_tab: Area::new(8.0, NEW_TAB_TOP, sb - 16.0, ROW - 4.0),
@@ -181,19 +178,17 @@ pub fn layout((w, h): (f32, f32), console_open: bool, sb: f32) -> Layout {
         reload: button(2.0),
         omnibox: title,
         menu: Area::new(w - CARD_GAP - CAPTIONS - BUTTON, top, BUTTON, BUTTON),
-        page,
-        console: console_open.then(|| {
-            Area::new(page.x, h - console_h, page.w, (console_h - CARD_GAP).max(0.0))
-        }),
+        page: cards.page,
+        console: cards.console,
+        notice: cards.notice,
+        room: cards.room,
     }
 }
 
 /// The layout while the dock shows: its page and the controls the toolbar would have.
-fn dock_layout(h: f32, console_open: bool, frame: super::dock::Frame, controls: &[(super::dock::Control, Area)]) -> Layout {
+fn dock_layout(h: f32, frame: super::dock::Frame, controls: &[(super::dock::Control, Area)]) -> Layout {
     use super::dock::Control;
     let find = |c: Control| controls.iter().find(|(k, _)| *k == c).map_or(Area::new(0.0, 0.0, 0.0, 0.0), |(_, a)| *a);
-    let console_h = if console_open { CONSOLE.min(frame.page.h / 2.0) } else { 0.0 };
-    let page = Area::new(frame.page.x, frame.page.y, frame.page.w, frame.page.h - console_h);
     Layout {
         sidebar: Area::new(0.0, 0.0, 0.0, h),
         new_tab: find(Control::Plus),
@@ -202,8 +197,10 @@ fn dock_layout(h: f32, console_open: bool, frame: super::dock::Frame, controls: 
         reload: find(Control::Reload),
         omnibox: find(Control::Address),
         menu: find(Control::Menu),
-        page,
-        console: console_open.then(|| Area::new(page.x, page.bottom(), page.w, console_h)),
+        page: frame.page,
+        console: frame.console,
+        notice: frame.notice,
+        room: frame.room,
     }
 }
 
@@ -323,49 +320,49 @@ pub struct Hits {
 }
 
 impl Hits {
-    pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32, open_site: Option<&str>) -> Self {
-        let stopped = snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory);
-        if let Some((_, controls)) = super::dock::controls(size) {
+    pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32, open_site: Option<&str>, shown: Shown) -> Self {
+        let l = layout(size, shown, sb);
+        // The cards come first: what they cover is not reachable below them.
+        let mut regions: Vec<(Area, Hit)> = Vec::new();
+        if let Some(notice) = l.notice {
+            regions.push((super::dock::notice_reload(notice), Hit::MemoryReload));
+        }
+        if let Some(console) = l.console {
+            let parts = super::dock::console_parts(console);
+            regions.push((parts.clear, Hit::ConsoleClear));
+            regions.push((parts.close, Hit::ConsoleClose));
+        }
+        if super::dock::active() {
             use super::dock::Control;
-            let mut regions: Vec<(Area, Hit)> = Vec::new();
+            let controls = super::dock::controls(size).map_or_else(Vec::new, |(_, c)| c);
             if let Some(open) = super::dock_view::pages(size, snapshot, open_site) {
                 for (id, card, close) in open.cards {
                     regions.push((close, Hit::CloseTab(id)));
                     regions.push((card, Hit::SitePage(id)));
                 }
             }
-            regions.extend(controls
-                .into_iter()
-                .filter_map(|(control, area)| {
-                    let hit = match control {
-                        Control::Back => Hit::Back,
-                        Control::Forward => Hit::Forward,
-                        Control::Reload => Hit::Reload,
-                        Control::Address => Hit::Omnibox,
-                        Control::Menu => Hit::Menu,
-                        Control::Downloads => Hit::Downloads,
-                        Control::Plus => Hit::NewTab,
-                        Control::Site(i) => Hit::Site(i),
-                        Control::Sites => return None,
-                    };
-                    Some((area, hit))
-                }));
-            if stopped {
-                regions.push((memory_reload_area(layout(size, false, sb).page), Hit::MemoryReload));
-            }
+            regions.extend(controls.into_iter().filter_map(|(control, area)| {
+                let hit = match control {
+                    Control::Back => Hit::Back,
+                    Control::Forward => Hit::Forward,
+                    Control::Reload => Hit::Reload,
+                    Control::Address => Hit::Omnibox,
+                    Control::Menu => Hit::Menu,
+                    Control::Downloads => Hit::Downloads,
+                    Control::Plus => Hit::NewTab,
+                    Control::Site(i) => Hit::Site(i),
+                    Control::Sites => return None,
+                };
+                Some((area, hit))
+            }));
             return Self { regions };
         }
         if super::line::active(sb) {
-            let l = layout(size, false, sb);
-            let mut regions = vec![(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)];
-            if stopped {
-                regions.push((memory_reload_area(l.page), Hit::MemoryReload));
-            }
+            regions.extend([(l.back, Hit::Back), (l.forward, Hit::Forward), (l.reload, Hit::Reload), (l.menu, Hit::Menu)]);
             regions.extend(super::line::hits(size, snapshot, tab_scroll, zoom != 1.0, !downloads.is_empty()));
             return Self { regions };
         }
-        let l = layout(size, false, sb);
-        let mut regions = vec![
+        regions.extend([
             (l.back, Hit::Back),
             (l.forward, Hit::Forward),
             (l.reload, Hit::Reload),
@@ -373,14 +370,11 @@ impl Hits {
             (l.menu, Hit::Menu),
             (l.new_tab, Hit::NewTab),
             (sidebar_toggle(sb), Hit::Sidebar),
-        ];
+        ]);
         let collapsed = is_collapsed(sb);
         regions.push((profile_area(sb, size.1), Hit::Profile));
         if collapsed && !downloads.is_empty() {
             regions.push((rail_downloads(sb, size.1), Hit::Downloads));
-        }
-        if stopped {
-            regions.push((memory_reload_area(l.page), Hit::MemoryReload));
         }
         for (area, download) in download_rows(size.1, downloads, sb).filter(|_| !collapsed) {
             regions.push((area, Hit::Download(download.id)));
@@ -420,9 +414,10 @@ pub fn hit_test(
     tab_scroll: f32,
     sb: f32,
     open_site: Option<&str>,
+    shown: Shown,
     point: (f32, f32),
 ) -> Option<Hit> {
-    Hits::new(size, snapshot, downloads, zoom, tab_scroll, sb, open_site).at(point)
+    Hits::new(size, snapshot, downloads, zoom, tab_scroll, sb, open_site, shown).at(point)
 }
 
 /// The zoom indicator at the right end of the address field.
@@ -459,7 +454,8 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let theme = shell.theme();
     let snapshot = shell.controller.snapshot();
     shell.sync_dock(&snapshot);
-    let l = layout(size, shell.console_open, sb);
+    let shown = shell.shown_of(&snapshot);
+    let l = layout(size, shown, sb);
     shell.sync_viewport(l.page);
     track_tabs(shell, &snapshot);
     shell.images.retain(&snapshot.tabs);
@@ -467,6 +463,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let ui = Font::new(family, 13.0);
     let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
     let dock = super::dock::active();
+    let floating = super::dock::state().is_some_and(|st| st.settings.bar_style == crate::storage::settings::BarStyle::Floating);
     let one_line = super::line::active(sb);
     if one_line {
         // Along the line, the scroll follows the selection only when the selection changes.
@@ -480,7 +477,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         reveal(shell, &snapshot, list);
     }
     shell.tab_scroll = shell.tab_scroll.clamp(0.0, shell.max_tab_scroll_now(snapshot.tabs.len()));
-    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll, sb, shell.open_site.as_deref());
+    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll, sb, shell.open_site.as_deref(), shown);
     let hovered = shell.hits.at(shell.mouse);
 
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
@@ -498,6 +495,10 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell, &theme)?;
+    if let Some(card) = l.notice {
+        let hot = shell.anim.to(Anim::Hover(Hit::MemoryReload), if hovered == Some(Hit::MemoryReload) { 1.0 } else { 0.0 });
+        notice(ctx, card, shell, floating, hot, &theme)?;
+    }
     if snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
         && let Some(caret) = new_tab_content(ctx, &l, &snapshot, shell, &ui, &theme)?
     {
@@ -524,18 +525,18 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     find_bar(ctx, &l, &snapshot, shell, &ui, &theme)?;
     loading_bar(ctx, l.page, &snapshot, shell, &theme)?;
     if let Some(area) = l.console {
-        console(ctx, area, &snapshot, shell, &ui, &theme)?;
+        console(ctx, area, &snapshot, shell, floating, hovered, &ui, &theme)?;
     }
     if let Some(caret) = suggestions(ctx, &l, &snapshot, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
     }
     tooltip(ctx, &l, &snapshot, shell, hovered, size, &ui, &theme)?;
-    let shown = caption_shown(shell);
-    caption_bar(ctx, shell, &theme, shown)?;
+    let caption = caption_shown(shell);
+    caption_bar(ctx, shell, &theme, caption)?;
     // Keyboard focus: an accent ring. The omnibox shows its own while typing.
     if let Some(hit) = shell.focus.filter(|h| !(*h == Hit::Omnibox && shell.editing)) {
         let tiles = shell.history.most_visited(snapshot.profile, 8).len();
-        if let Some(area) = focus_area(hit, &snapshot, size, sb, shell.tab_scroll, shell.downloads.items(), tiles) {
+        if let Some(area) = focus_area(hit, &snapshot, size, shown, sb, shell.tab_scroll, shell.downloads.items(), tiles) {
             draw::round_outline(ctx, area, RADIUS, FOCUS_RING, theme.accent)?;
         }
     }
@@ -715,7 +716,7 @@ fn tooltip(
         Hit::NewTab if super::line::active(shell.sidebar_w()) => super::line::new_tab_area(shell.size),
         Hit::NewTab => l.new_tab,
         Hit::Downloads => super::line::downloads_area(shell.size),
-        Hit::MemoryReload => memory_reload_area(l.page),
+        Hit::MemoryReload => l.notice.map_or(l.page, super::dock::notice_reload),
         Hit::Sidebar => sidebar_toggle(shell.sidebar_w()),
         Hit::Menu => l.menu,
         _ => profile_area(sb, size.1),
@@ -1522,6 +1523,30 @@ fn zoom_indicator(
 
 /// The find bar at the top right of the page, with its matches outlined and
 /// the count beside the field. Returns nothing; the caret becomes the IME area.
+/// The find bar: the top right of the page's room, 8 px down. Where an open site's panel is
+/// in the way, the bottom right of the room.
+pub fn find_area(room: Area, panel: Option<Area>) -> Area {
+    let w = 296.0_f32.min((room.w - 2.0 * super::dock::CARD_INSET).max(0.0));
+    let x = room.right() - super::dock::CARD_INSET - w;
+    let top = Area::new(x, room.y + 8.0, w, 32.0);
+    let bottom = Area::new(x, room.bottom() - 8.0 - 32.0, w, 32.0);
+    let hits = |a: Area, p: Area| a.x < p.right() && p.x < a.right() && a.y < p.bottom() && p.y < a.bottom();
+    let Some(p) = panel else { return top };
+    if !hits(top, p) {
+        return top;
+    }
+    if !hits(bottom, p) {
+        return bottom;
+    }
+    // Beside the panel, when the room keeps a usable width there.
+    let beside_x = p.right() + 8.0;
+    let beside_w = (room.right() - super::dock::CARD_INSET - beside_x).min(296.0);
+    if beside_w >= 120.0 {
+        return Area::new(beside_x, top.y, beside_w, 32.0);
+    }
+    top
+}
+
 fn find_bar(
     ctx: &mut dyn DrawingContext,
     l: &Layout,
@@ -1544,7 +1569,8 @@ fn find_bar(
         let alpha = if index == find.current { 150 } else { 60 };
         draw::round(ctx, area, 3.0, draw::tint(theme.accent, alpha))?;
     }
-    let bar = Area::new(page.right() - 304.0, page.y + 8.0, 296.0, 32.0);
+    let panel = super::dock_view::pages(shell.size, snapshot, shell.open_site.as_deref()).map(|p| p.panel);
+    let bar = find_area(l.room, panel);
     draw::shadow(ctx, bar, POPUP_RADIUS, theme.shadow)?;
     draw::round(ctx, bar, POPUP_RADIUS, theme.raised)?;
     draw::round_outline(ctx, bar, POPUP_RADIUS, FOCUS_RING, theme.accent)?;
@@ -1659,32 +1685,99 @@ fn page_content(
                 let ui = Font::new(family, 14.0);
                 draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, theme.dim)?;
             }
-            if tab.stopped_for_memory {
-                memory_bar(ctx, a, shell, theme)?;
-            }
             Ok(())
         }
     }
 }
 
-/// Height of the bar over a page stopped for memory.
-const MEMORY_BAR_H: f32 = 40.0;
-
-/// The bar at the top of a page whose scripts were stopped for memory, with a Reload button.
-fn memory_bar(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell, theme: &Theme) -> AureaResult<()> {
-    let bar = Area::new(a.x, a.y, a.w, MEMORY_BAR_H);
-    draw::round(ctx, bar, 0.0, draw::mix(theme.page, theme.warn, 0.10))?;
+/// The memory notice: a card when floating, else a strip; its text is cut to the room left
+/// by the Reload button.
+fn notice(ctx: &mut dyn DrawingContext, card: Area, shell: &Shell, floating: bool, hot: f32, theme: &Theme) -> AureaResult<()> {
+    surface(ctx, card, floating, theme)?;
     let ui = Font::new(shell.lang.font_family(), 13.0);
-    let text = Area::new(bar.x + 16.0, bar.y, (bar.w - 130.0).max(0.0), bar.h);
+    let button = super::dock::notice_reload(card);
+    let text = Area::new(card.x + 16.0, card.y, (button.x - 8.0 - card.x - 16.0).max(0.0), card.h);
     draw::label(ctx, shell.lang.text(Text::MemoryStopped), text, &ui, theme.text)?;
-    let button = memory_reload_area(a);
-    draw::round(ctx, button, RADIUS, theme.field)?;
+    if hot > 0.0 {
+        draw::round(ctx, button, RADIUS, draw::mix(theme.field, theme.pressed, hot))?;
+    } else {
+        draw::round(ctx, button, RADIUS, theme.field)?;
+    }
     draw::centred(ctx, shell.lang.text(Text::ButtonReload), button, &ui, theme.text)
 }
 
-/// The Reload button on the memory bar of a page drawn in `a`.
-pub fn memory_reload_area(a: Area) -> Area {
-    Area::new(a.right() - 104.0, a.y + (MEMORY_BAR_H - 28.0) / 2.0, 92.0, 28.0)
+/// A card's surface: an island with a shadow and border when floating, else a flat strip with
+/// a hairline under it.
+fn surface(ctx: &mut dyn DrawingContext, a: Area, floating: bool, theme: &Theme) -> AureaResult<()> {
+    if floating {
+        draw::shadow(ctx, a, super::dock_view::ISLAND_RADIUS, theme.shadow)?;
+        draw::round(ctx, a, super::dock_view::ISLAND_RADIUS, theme.surface)?;
+        draw::round_outline(ctx, a, super::dock_view::ISLAND_RADIUS, 1.0, theme.border)
+    } else {
+        draw::fill(ctx, a, theme.surface)?;
+        draw::fill(ctx, Area::new(a.x, a.bottom() - 1.0, a.w, 1.0), theme.border)
+    }
+}
+
+/// The console panel: a title row with Clear and close, and the messages of the selected page,
+/// newest at the bottom. Lines are cut to the panel; the wheel moves them.
+fn console(ctx: &mut dyn DrawingContext, a: Area, snapshot: &Snapshot, shell: &Shell, floating: bool, hover: Option<Hit>, ui: &Font, theme: &Theme) -> AureaResult<()> {
+    surface(ctx, a, floating, theme)?;
+    let parts = super::dock::console_parts(a);
+    let title = Area::new(a.x + super::dock::CARD_INSET, a.y, (parts.clear.x - 8.0 - a.x - super::dock::CARD_INSET).max(0.0), super::dock::CONSOLE_HEAD);
+    draw::label(ctx, shell.lang.text(Text::Console), title, ui, theme.dim)?;
+    let clear_hot = if hover == Some(Hit::ConsoleClear) { theme.pressed } else { theme.field };
+    draw::round(ctx, parts.clear, RADIUS, clear_hot)?;
+    draw::centred(ctx, shell.lang.text(Text::ConsoleClear), parts.clear, ui, theme.text)?;
+    let close_hot = if hover == Some(Hit::ConsoleClose) { 1.0 } else { 0.0 };
+    button(ctx, parts.close, Icon::Close, true, close_hot, theme)?;
+
+    let mono_family = if cfg!(windows) {
+        "Consolas"
+    } else if cfg!(target_os = "macos") {
+        "Menlo"
+    } else {
+        "DejaVuSansMono"
+    };
+    let mono = Font::new(mono_family, 12.0);
+    let body = parts.body;
+    let lines = snapshot
+        .selected
+        .and_then(|t| shell.console.get(&t))
+        .map_or(&[][..], Vec::as_slice);
+    if lines.is_empty() {
+        let empty = shell.lang.text(Text::NoConsoleMessages);
+        return draw::label(ctx, empty, body, &mono, theme.faint);
+    }
+    let line = super::dock::CONSOLE_LINE;
+    let scroll = shell.console_scroll.clamp(0.0, super::dock::console_max(lines.len(), body.h));
+    ctx.save()?;
+    ctx.clip_rect(body.rect())?;
+    let mut result = Ok(());
+    for (i, (level, message)) in lines.iter().enumerate() {
+        // Line i's top, with the newest line at the bottom and the wheel moving the lines.
+        let y = body.bottom() - (lines.len() - i) as f32 * line + scroll;
+        if y + line < body.y || y > body.bottom() {
+            continue;
+        }
+        let tint = match level.as_str() {
+            "error" => theme.error,
+            "warn" => theme.warn,
+            _ => theme.text,
+        };
+        // One row per message: line breaks inside it become spaces, and a long one ends with an ellipsis.
+        let flat = message.replace(['\r', '\n'], " ");
+        let text = draw::fit(ctx, &flat, body.w, &mono);
+        result = match text {
+            Ok(text) => draw::text(ctx, &text, body.x, y, &mono, tint),
+            Err(e) => Err(e),
+        };
+        if result.is_err() {
+            break;
+        }
+    }
+    ctx.restore()?;
+    result
 }
 
 /// The new tab page's background; its content is drawn by `new_tab_content`.
@@ -1859,58 +1952,6 @@ fn message_page(
 }
 
 /// Messages from the selected page's scripts, newest at the bottom.
-fn console(
-    ctx: &mut dyn DrawingContext,
-    a: Area,
-    snapshot: &Snapshot,
-    shell: &Shell,
-    ui: &Font,
-    theme: &Theme,
-) -> AureaResult<()> {
-    draw::round(ctx, a, RADIUS, theme.raised)?;
-    let title = Area::new(a.x + 12.0, a.y + 8.0, a.w - 24.0, 22.0);
-    draw::label(ctx, shell.lang.text(Text::Console), title, ui, theme.dim)?;
-
-    let mono_family = if cfg!(windows) {
-        "Consolas"
-    } else if cfg!(target_os = "macos") {
-        "Menlo"
-    } else {
-        "DejaVuSansMono"
-    };
-    let mono = Font::new(mono_family, 12.0);
-    let body = Area::new(a.x + 12.0, a.y + 34.0, a.w - 24.0, a.h - 42.0);
-    let lines = snapshot
-        .selected
-        .and_then(|t| shell.console.get(&t))
-        .map_or(&[][..], Vec::as_slice);
-    if lines.is_empty() {
-        let empty = shell.lang.text(Text::NoConsoleMessages);
-        return draw::text(ctx, empty, body.x, body.y, &mono, theme.faint);
-    }
-    let fits = (body.h / CONSOLE_LINE).floor().max(0.0) as usize;
-    let start = lines.len().saturating_sub(fits);
-    ctx.save()?;
-    ctx.clip_rect(body.rect())?;
-    let mut result = Ok(());
-    for (i, (level, message)) in lines[start..].iter().enumerate() {
-        let tint = match level.as_str() {
-            "error" => theme.error,
-            "warn" => theme.warn,
-            _ => theme.text,
-        };
-        let y = body.y + i as f32 * CONSOLE_LINE;
-        // One row per message: line breaks inside it become spaces.
-        let flat = message.replace(['\r', '\n'], " ");
-        result = draw::text(ctx, &flat, body.x, y, &mono, tint);
-        if result.is_err() {
-            break;
-        }
-    }
-    ctx.restore()?;
-    result
-}
-
 #[cfg(test)]
 mod tests {
     /// The default sidebar width the geometry tests lay out with.
@@ -1952,12 +1993,12 @@ mod tests {
         let list = tab_list(WINDOW.1, &[], SB);
         // Unscrolled, the last row lies below the list.
         let below = (100.0, list.bottom() + 40.0);
-        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, SB, None, below), None);
+        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, SB, None, Shown::default(), below), None);
         assert!(shell.scroll_tabs(10_000.0));
         assert_eq!(shell.tab_scroll, max_tab_scroll(WINDOW.1, &[], 40, SB));
         let snapshot = shell.controller.snapshot();
         let point = (100.0, list.bottom() - 10.0);
-        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, SB, None, point), Some(Hit::Tab(last)));
+        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, SB, None, Shown::default(), point), Some(Hit::Tab(last)));
     }
 
     #[test]
@@ -2045,12 +2086,18 @@ pub(super) fn dock_hit(control: super::dock::Control) -> Option<Hit> {
     })
 }
 
-pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_scroll: f32, downloads: &[Download], tiles: usize) -> Option<Area> {
+pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), shown: Shown, sb: f32, tab_scroll: f32, downloads: &[Download], tiles: usize) -> Option<Area> {
+    let l = layout(size, shown, sb);
+    match hit {
+        Hit::MemoryReload => return l.notice.map(super::dock::notice_reload),
+        Hit::ConsoleClear => return l.console.map(|c| super::dock::console_parts(c).clear),
+        Hit::ConsoleClose => return l.console.map(|c| super::dock::console_parts(c).close),
+        _ => {}
+    }
     if let Some((_, controls)) = super::dock::controls(size) {
         // The ring goes round the dock's own control for the hit.
         return controls.iter().find(|(c, _)| dock_hit(*c) == Some(hit)).map(|(_, a)| *a);
     }
-    let l = layout(size, false, sb);
     let list = tab_list(size.1, downloads, sb);
     let new_tab = snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal);
     let index_of = |id: TabId| snapshot.tabs.iter().position(|t| t.id == id);
@@ -2065,7 +2112,6 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), sb: f32, tab_
         Hit::NewTab => l.new_tab,
         Hit::Downloads if is_collapsed(sb) && !super::line::active(sb) => rail_downloads(sb, size.1),
         Hit::Downloads => super::line::downloads_area(size),
-        Hit::MemoryReload => memory_reload_area(l.page),
         Hit::Sidebar => sidebar_toggle(sb),
         Hit::Profile => profile_area(sb, size.1),
         Hit::Tab(id) => {
@@ -2094,7 +2140,7 @@ mod layout_tests {
     fn the_title_keeps_clear_of_the_buttons_at_every_width() {
         for w in (420..2000).step_by(20) {
             for sb in [56.0, 180.0, 232.0] {
-                let l = layout((w as f32, 700.0), false, sb);
+                let l = layout((w as f32, 700.0), Shown::default(), sb);
                 assert!(l.omnibox.x >= l.reload.right(), "{w} {sb}");
                 assert!(l.omnibox.w == 0.0 || l.omnibox.right() <= l.menu.x, "{w} {sb}");
             }
