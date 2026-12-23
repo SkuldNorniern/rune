@@ -7,6 +7,8 @@ mod find;
 mod images;
 mod lang;
 mod menu;
+#[cfg(test)]
+mod shots;
 #[cfg(feature = "celeris")]
 mod page;
 mod text_input;
@@ -1319,6 +1321,52 @@ impl Shell {
     }
 }
 
+#[cfg(test)]
+impl Shell {
+    /// A window over `session` with the fake engine and an in-memory registry.
+    pub(super) fn for_test(session: crate::browser::session::Session, lang: Lang) -> (Self, crate::engine::fake::FakeLog) {
+        let (engine, log) = crate::engine::fake::FakeEngine::new();
+        let (_sink, events) = crate::engine::event_queue(8, None);
+        let shell = Shell {
+            controller: AppController::restore(Box::new(engine), session, Some(crate::browser::DEFAULT_PROFILE)),
+            events,
+            #[cfg(feature = "celeris")]
+            surfaces: None,
+            kind: WindowKind::Normal,
+            registry: Rc::new(RefCell::new(Registry::in_memory())),
+            lang,
+            omnibox: TextInput::default(),
+            editing: false,
+            rename: None,
+            page_press: None,
+            pending_menu_at: None,
+            find: None,
+            page_focus: false,
+            page_composing: false,
+            page_key_text: None,
+            ime_area: None,
+            menu: None,
+            select: None,
+            requests: Vec::new(),
+            console_open: false,
+            cursor: aurea::CursorIcon::Default,
+            anim: aurea::animation::Tweens::new(),
+            console: HashMap::new(),
+            downloads: Default::default(),
+            images: Default::default(),
+            hits: Default::default(),
+            mouse: (200.0, 200.0),
+            size: (800.0, 600.0),
+            page: Area::new(0.0, 80.0, 800.0, 520.0),
+            page_hover: false,
+            viewport_sent: None,
+            writer: None,
+            saved_revision: None,
+        };
+        (shell, log)
+    }
+}
+
 /// The shortcut key for an Aurea key code, if it is one.
 /// The window cursor for a CSS cursor value. Cursors Aurea has no shape for
 /// fall back to the arrow.
@@ -1770,45 +1818,7 @@ mod pointer_tests {
     use crate::engine::fake::FakeEngine;
 
     fn shell() -> (Shell, crate::engine::fake::FakeLog) {
-        let (engine, log) = FakeEngine::new();
-        let (_sink, events) = crate::engine::event_queue(8, None);
-        let shell = Shell {
-            controller: AppController::new(Box::new(engine)),
-            events,
-            #[cfg(feature = "celeris")]
-            surfaces: None,
-            kind: WindowKind::Normal,
-            registry: Rc::new(RefCell::new(Registry::in_memory())),
-            lang: Lang::En,
-            omnibox: TextInput::default(),
-            editing: false,
-            rename: None,
-            page_press: None,
-            pending_menu_at: None,
-            find: None,
-            page_focus: false,
-            page_composing: false,
-            page_key_text: None,
-            ime_area: None,
-            menu: None,
-            select: None,
-            requests: Vec::new(),
-            console_open: false,
-            cursor: aurea::CursorIcon::Default,
-            anim: aurea::animation::Tweens::new(),
-            console: HashMap::new(),
-            downloads: Default::default(),
-            images: Default::default(),
-            hits: Default::default(),
-            mouse: (200.0, 200.0),
-            size: (800.0, 600.0),
-            page: Area::new(0.0, 80.0, 800.0, 520.0),
-            page_hover: false,
-            viewport_sent: None,
-            writer: None,
-            saved_revision: None,
-        };
-        (shell, log)
+        Shell::for_test(crate::browser::session::Session::default(), Lang::En)
     }
 
 
