@@ -9,14 +9,14 @@ repository = "https://github.com/SkuldNorniern/rune"
 
 [dependencies]
 log = "0.4.22"
-aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "aa4666db5dfa7c0aa92ab639053a222042f16a86", default-features = false, features = ["text-input", "ime", "raw-mouse", "touch", "gestures", "drop-files", "clipboard", "files", "menu", "tray", "dialog", "single-instance", "embed", "widgets", "ui", "effects", "system-fonts"] }
+aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "cbecd4e8b5d8432174529cd7a391b9d54b3f7b53", default-features = false, features = ["text-input", "ime", "raw-mouse", "touch", "gestures", "drop-files", "clipboard", "files", "menu", "tray", "dialog", "single-instance", "embed", "widgets", "ui", "effects", "system-fonts"] }
 celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "2b466df21f4342d18ee1d16a75ed3b7278c60e80", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros", "time"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
 [dev-dependencies]
-aurea-image = { git = "https://github.com/SkuldNorniern/aurea", rev = "aa4666db5dfa7c0aa92ab639053a222042f16a86" }
+aurea-image = { git = "https://github.com/SkuldNorniern/aurea", rev = "cbecd4e8b5d8432174529cd7a391b9d54b3f7b53" }
 
 [features]
 default = ["celeris"]
