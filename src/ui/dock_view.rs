@@ -172,9 +172,14 @@ pub fn draw(
         }
     }
     if floating && st.captions > 0.0 {
-        draw::shadow(ctx, frame.caption, ISLAND_RADIUS, theme.shadow)?;
-        draw::round(ctx, frame.caption, ISLAND_RADIUS, theme.surface)?;
-        draw::round_outline(ctx, frame.caption, ISLAND_RADIUS, 1.0, theme.border)?;
+        // The island fades in with the window buttons it holds, so an idle window shows none.
+        let shown = super::view::caption_shown(shell);
+        if shown > 0.0 {
+            let fade = |c: aurea::render::Color, alpha: f32| aurea::render::Color::rgba(c.r, c.g, c.b, (alpha * shown).round() as u8);
+            draw::shadow(ctx, frame.caption, ISLAND_RADIUS, fade(theme.shadow, 46.0))?;
+            draw::round(ctx, frame.caption, ISLAND_RADIUS, fade(theme.surface, 255.0))?;
+            draw::round_outline(ctx, frame.caption, ISLAND_RADIUS, 1.0, fade(theme.border, 255.0))?;
+        }
     }
 
     let small = Font::new(shell.lang.font_family(), 10.0).weight(aurea::render::FontWeight::Bold);

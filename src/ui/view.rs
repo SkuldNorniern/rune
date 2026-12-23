@@ -591,7 +591,7 @@ pub fn caption_buttons(size: (f32, f32)) -> Vec<(Caption, Area)> {
 /// How far the caption buttons have faded in, 0 hidden to 1 shown. They fade in over
 /// `DURATION` while the pointer is in the corner beside them and out once it leaves;
 /// the timer runs only during the fade, so an idle window keeps no frames busy.
-fn caption_shown(shell: &mut Shell) -> f32 {
+pub(super) fn caption_shown(shell: &mut Shell) -> f32 {
     let buttons = caption_buttons(shell.size);
     let near = match (buttons.first(), buttons.last()) {
         (Some((_, first)), Some((_, last))) => {
