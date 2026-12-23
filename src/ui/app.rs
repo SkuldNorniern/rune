@@ -229,6 +229,7 @@ impl App {
             writer,
             saved_revision: None,
             tip: None,
+            damage: None,
             resizing: false,
             focus: None,
             tab_press: None,
@@ -289,6 +290,7 @@ impl App {
         })?;
 
         let input = Rc::clone(&shell);
+        let partial = canvas.clone();
         let app = self.me.clone();
         let cursor_window = Rc::downgrade(&window);
         let shown_cursor = std::cell::Cell::new(aurea::CursorIcon::Default);
@@ -306,6 +308,7 @@ impl App {
                 return;
             }
             let redraw = s.event(&event) || matches!(event, WindowEvent::Resized { .. });
+            let damage = s.take_damage();
             s.persist();
             let requests = std::mem::take(&mut s.requests);
             let cursor = s.cursor;
@@ -317,7 +320,11 @@ impl App {
                 let _ = window.set_cursor(cursor);
             }
             if redraw {
-                request_canvas_redraw(id);
+                match damage {
+                    // A hover change repaints only the two controls.
+                    Some(area) => partial.invalidate_rect(area.rect()),
+                    None => request_canvas_redraw(id),
+                }
             }
             if let Some(app) = app.upgrade() {
                 for request in requests {

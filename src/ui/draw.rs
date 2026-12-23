@@ -147,6 +147,13 @@ impl Area {
         x >= self.x && y >= self.y && x < self.right() && y < self.bottom()
     }
 
+    /// The smallest area holding both.
+    pub fn union(&self, other: Area) -> Area {
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Area::new(x, y, self.right().max(other.right()) - x, self.bottom().max(other.bottom()) - y)
+    }
+
     pub fn right(&self) -> f32 {
         self.x + self.w
     }

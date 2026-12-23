@@ -153,6 +153,8 @@ pub struct Shell {
     icons: IconStore,
     /// The icon button the pointer rests on, and since when: its tooltip waits a moment.
     tip: Option<(Hit, std::time::Instant)>,
+    /// Set by an event that changed only a hover: the area to repaint, instead of the window.
+    damage: Option<Area>,
     /// The sidebar edge is being dragged to a new width.
     resizing: bool,
     /// The control keyboard focus is on, if any.
@@ -385,6 +387,32 @@ impl Shell {
     fn close_popups(&mut self) {
         self.menu = None;
         self.select = None;
+    }
+
+    /// The area a hover change from `before` to `after` repaints: both controls' areas.
+    /// `None` (repaint all) while a tooltip shows, or when a control has no area.
+    fn hover_damage(&self, before: Option<Hit>, after: Option<Hit>) -> Option<Area> {
+        if self.tip.is_some() {
+            return None;
+        }
+        let snapshot = self.controller.snapshot();
+        let sb = self.sidebar_w();
+        let area = |hit: Option<Hit>| -> Option<Option<Area>> {
+            match hit {
+                None => Some(None),
+                Some(h) => view::focus_area(h, &snapshot, self.size, sb, self.tab_scroll, self.downloads.items(), 0).map(Some),
+            }
+        };
+        match (area(before)?, area(after)?) {
+            (Some(a), Some(b)) => Some(a.union(b)),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        }
+    }
+
+    /// Takes the area a hover-only event asked to repaint, if it did.
+    pub(super) fn take_damage(&mut self) -> Option<Area> {
+        self.damage.take()
     }
 
     fn selected(&self) -> Option<TabId> {
@@ -738,7 +766,12 @@ impl Shell {
                 }
                 self.cursor = self.cursor_under_pointer();
                 self.send_pointer_move();
-                before != self.hits.at(self.mouse)
+                let after = self.hits.at(self.mouse);
+                if before == after {
+                    return false;
+                }
+                self.damage = self.hover_damage(before, after);
+                true
             }
             WindowEvent::MouseButton { button: MouseButton::Other(raw @ (4 | 5)), pressed: true, x, y, .. } => {
                 // The side buttons: back and forward in the selected tab.
@@ -2068,6 +2101,7 @@ impl Shell {
             writer: None,
             saved_revision: None,
             tip: None,
+            damage: None,
             resizing: false,
             focus: None,
             tab_press: None,
@@ -2756,6 +2790,20 @@ mod interaction_tests {
         let (x, y) = menu.item_center(shell.size, 0);
         shell.event(&pointer(MouseButton::Left, true, (x, y)));
         assert_eq!(shell.controller.snapshot().workspace, first);
+    }
+
+    #[test]
+    fn a_hover_change_asks_only_for_the_controls_it_touches() {
+        let mut shell = shell(3);
+        lay_out(&mut shell);
+        let snapshot = shell.controller.snapshot();
+        let tab = snapshot.tabs[1].id;
+        let area = view::focus_area(Hit::Tab(tab), &snapshot, WINDOW, shell.sidebar_w(), 0.0, &[], 0).expect("the tab is on screen");
+        let (x, y) = (area.x + area.w / 2.0, area.y + area.h / 2.0);
+        shell.event(&WindowEvent::MouseMove { x: x as _, y: y as _, buttons: Default::default(), modifiers: Default::default(), pointer: aurea::window::PointerKind::Mouse, time: std::time::Duration::ZERO });
+        let damage = shell.take_damage().expect("a hover change repaints its controls only");
+        assert!(damage.x <= area.x && damage.right() >= area.right());
+        assert!(damage.w < WINDOW.0 / 2.0 && damage.h < WINDOW.1 / 2.0);
     }
 
     #[test]

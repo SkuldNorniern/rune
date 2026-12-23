@@ -256,7 +256,7 @@ fn draw_tab(
 ) -> AureaResult<()> {
     let is_selected = snapshot.selected == Some(tab.id);
     let hot = matches!(hovered, Some(Hit::Tab(id) | Hit::CloseTab(id)) if id == tab.id);
-    let t = shell.anim.to(super::view::Anim::Hover(Hit::Tab(tab.id)), if hot { 1.0 } else { 0.0 });
+    let t = super::view::instant_hover(shell, Hit::Tab(tab.id), hot);
     if is_selected {
         draw::round(ctx, area, RADIUS, theme.raised)?;
         draw::round_outline(ctx, area, RADIUS, 1.0, theme.border)?;
@@ -291,7 +291,7 @@ fn draw_controls(
     theme: &Theme,
 ) -> AureaResult<()> {
     let new_tab = new_tab_area(size);
-    let t = shell.anim.to(super::view::Anim::Hover(Hit::NewTab), if hovered == Some(Hit::NewTab) { 1.0 } else { 0.0 });
+    let t = super::view::instant_hover(shell, Hit::NewTab, hovered == Some(Hit::NewTab));
     if t > 0.0 {
         draw::round(ctx, new_tab, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
     }
@@ -310,14 +310,16 @@ fn draw_controls(
         draw::centred(ctx, &percent, area, ui, theme.accent)?;
     }
 
-    let items = shell.downloads.items();
-    if !items.is_empty() {
+    let (any, active) = {
+        let items = shell.downloads.items();
+        (!items.is_empty(), items.iter().any(|d| d.state == crate::browser::downloads::DownloadState::Active))
+    };
+    if any {
         let area = downloads_area(size);
-        let t = shell.anim.to(super::view::Anim::Hover(Hit::Downloads), if hovered == Some(Hit::Downloads) { 1.0 } else { 0.0 });
+        let t = super::view::instant_hover(shell, Hit::Downloads, hovered == Some(Hit::Downloads));
         if t > 0.0 {
             draw::round(ctx, area, RADIUS, draw::mix(theme.surface, theme.hover, t))?;
         }
-        let active = items.iter().any(|d| d.state == crate::browser::downloads::DownloadState::Active);
         icons::draw(ctx, area, Icon::Download, if active { theme.accent } else { theme.dim })?;
     }
     Ok(())

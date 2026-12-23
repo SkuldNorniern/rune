@@ -33,8 +33,15 @@ pub enum Anim {
 
 /// The hover highlight of `hit`, eased: 0 untouched, 1 under the pointer.
 fn hover(shell: &mut Shell, hit: Hit, hovered: Option<Hit>) -> f32 {
-    let target = if hovered == Some(hit) { 1.0 } else { 0.0 };
-    shell.anim.to(Anim::Hover(hit), target)
+    instant_hover(shell, hit, hovered == Some(hit))
+}
+
+/// The hover highlight of `hit`: at once, with no fade, so a hover costs one frame
+/// and never keeps the window redrawing. Returns 1 when on, else 0.
+pub(super) fn instant_hover(shell: &mut Shell, hit: Hit, on: bool) -> f32 {
+    let t = if on { 1.0 } else { 0.0 };
+    shell.anim.set(Anim::Hover(hit), t);
+    t
 }
 
 /// Fills `area` with the hover colour faded in by `t`, over `under`.
