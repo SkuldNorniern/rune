@@ -9,11 +9,11 @@ use rusqlite::{Connection, params};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TabLayout {
     /// Tabs in a sidebar, open or as a rail of icons.
-    #[default]
     Sidebar,
     /// Tabs in the top line; the selected one holds the address.
     OneLine,
     /// Sites and the address bar on window edges; pages open from each site.
+    #[default]
     Dock,
 }
 
@@ -219,7 +219,7 @@ impl Default for Settings {
             theme: ThemeChoice::System,
             sidebar_width: SIDEBAR_DEFAULT,
             sidebar_collapsed: false,
-            tabs: TabLayout::Sidebar,
+            tabs: TabLayout::Dock,
             language: LanguageChoice::System,
             dark_pages: true,
             sites_edge: Edge::Bottom,

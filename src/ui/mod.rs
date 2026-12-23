@@ -2437,6 +2437,8 @@ impl Shell {
             suggest_hidden: false,
             icons: IconStore::new(false),
         };
+        // Most tests exercise the sidebar; the dock has its own tests and sets its layout.
+        shell.registry.borrow_mut().change_settings(|s| s.tabs = crate::storage::settings::TabLayout::Sidebar);
         (shell, log)
     }
 }

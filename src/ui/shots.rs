@@ -476,7 +476,7 @@ fn dock_pictures() {
     ];
     for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
         for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
-            for size in [WINDOW, NARROW] {
+            for size in [WINDOW, NARROW, (2560, 900)] {
                 for (name, sites, bar, style, pages) in cases {
                     let (mut shell, _log) = sample(lang, appearance);
                     shell.registry.borrow_mut().change_settings(|s| {
