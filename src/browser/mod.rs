@@ -6,7 +6,7 @@ pub mod session;
 pub mod shortcuts;
 pub mod tab;
 
-pub use tab::{Favicon, LoadState, Tab};
+pub use tab::{Favicon, LoadState, Tab, origin};
 
 macro_rules! id_type {
     ($(#[$doc:meta])* $name:ident) => {

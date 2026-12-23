@@ -8,11 +8,18 @@ use std::thread::JoinHandle;
 use rusqlite::{Connection, params};
 
 use crate::browser::{DEFAULT_PROFILE, ProfileId};
+use super::settings::{self, Settings};
 
-const MIGRATIONS: &[&str] = &["CREATE TABLE profiles (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE profiles (
         id INTEGER PRIMARY KEY,
         name TEXT NOT NULL
-    );"];
+    );",
+    "CREATE TABLE settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProfileRecord {
@@ -75,7 +82,8 @@ pub fn save(conn: &mut Connection, profiles: &[ProfileRecord]) -> rusqlite::Resu
 /// The profiles in memory, saved on a background thread when they change.
 pub struct Registry {
     profiles: Vec<ProfileRecord>,
-    tx: Option<Sender<Vec<ProfileRecord>>>,
+    settings: Settings,
+    tx: Option<Sender<(Vec<ProfileRecord>, Settings)>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -83,33 +91,38 @@ impl Registry {
     /// Reads the registry at `path`; without one, starts with only the
     /// default profile and saves nothing.
     pub fn open(path: PathBuf) -> Self {
-        let loaded = open(&path).and_then(|conn| load(&conn));
-        let profiles = match loaded {
-            Ok(profiles) => profiles,
+        let loaded = open(&path).and_then(|conn| Ok((load(&conn)?, settings::load(&conn)?)));
+        let (profiles, settings) = match loaded {
+            Ok(loaded) => loaded,
             Err(e) => {
                 log::warn!(target: "storage", "could not read profiles: {e}");
                 return Self::in_memory();
             }
         };
-        let (tx, rx) = channel::<Vec<ProfileRecord>>();
+        let (tx, rx) = channel::<(Vec<ProfileRecord>, Settings)>();
         let thread = std::thread::Builder::new()
             .name("rune-registry".into())
             .spawn(move || {
                 let Ok(mut conn) = open(&path) else {
                     return;
                 };
-                while let Ok(mut profiles) = rx.recv() {
+                while let Ok(mut newest) = rx.recv() {
                     while let Ok(newer) = rx.try_recv() {
-                        profiles = newer;
+                        newest = newer;
                     }
+                    let (profiles, settings) = newest;
                     if let Err(e) = save(&mut conn, &profiles) {
                         log::error!(target: "storage", "saving profiles failed: {e}");
+                    }
+                    if let Err(e) = settings::save(&mut conn, &settings) {
+                        log::error!(target: "storage", "saving settings failed: {e}");
                     }
                 }
             })
             .ok();
         Self {
             profiles,
+            settings,
             tx: thread.as_ref().map(|_| tx),
             thread,
         }
@@ -122,6 +135,7 @@ impl Registry {
                 id: DEFAULT_PROFILE,
                 name: String::new(),
             }],
+            settings: Settings::default(),
             tx: None,
             thread: None,
         }
@@ -158,9 +172,23 @@ impl Registry {
         }
     }
 
+    /// The app-wide settings.
+    pub fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    /// Changes the settings and saves them when something changed.
+    pub fn change_settings(&mut self, change: impl FnOnce(&mut Settings)) {
+        let before = self.settings;
+        change(&mut self.settings);
+        if self.settings != before {
+            self.persist();
+        }
+    }
+
     fn persist(&self) {
         if let Some(tx) = &self.tx {
-            let _ = tx.send(self.profiles.clone());
+            let _ = tx.send((self.profiles.clone(), self.settings));
         }
     }
 }

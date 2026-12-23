@@ -10,7 +10,7 @@ use super::text_input::TextInput;
 use super::{RenameTarget, Shell};
 use crate::app::{Snapshot, TabSnapshot, WorkspaceSnapshot};
 use crate::browser::downloads::{Download, DownloadState};
-use crate::browser::{LoadState, TabId, WorkspaceId};
+use crate::browser::{LoadState, ProfileId, TabId, WorkspaceId};
 
 pub const SIDEBAR: f32 = 232.0;
 /// How fast hover highlights fade in and out, per second.
@@ -56,6 +56,8 @@ const ROWS_TOP: f32 = 116.0;
 const CLOSE: f32 = 24.0;
 /// Where a row's text starts, after its icon.
 const TEXT_LEFT: f32 = 32.0;
+/// Where a row's text starts when site icons are off.
+const TEXT_LEFT_NO_ICON: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hit {
@@ -448,11 +450,15 @@ fn tab_rows(
         } else {
             highlight(ctx, full, theme.surface, t, theme)?;
         }
-        let icon = Area::new(full.x + 8.0, full.y + (full.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
-        site_icon(ctx, icon, tab, shell, theme)?;
+        let show_icons = shell.registry.borrow().settings().show_icons;
+        let text_left = if show_icons { TEXT_LEFT } else { TEXT_LEFT_NO_ICON };
+        if show_icons {
+            let icon = Area::new(full.x + 8.0, full.y + (full.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+            site_icon(ctx, icon, tab, snapshot.profile, shell, theme)?;
+        }
         let shown_close = selected || hot;
         let close_w = if shown_close { CLOSE + 4.0 } else { 0.0 };
-        let label = Area::new(full.x + TEXT_LEFT, full.y, full.w - TEXT_LEFT - close_w - 4.0, full.h);
+        let label = Area::new(full.x + text_left, full.y, full.w - text_left - close_w - 4.0, full.h);
         draw::label(ctx, &tab_label(shell, tab), label, ui, theme.text)?;
         if shown_close {
             let close = close_button(full);
@@ -549,16 +555,24 @@ fn site_icon(
     ctx: &mut dyn DrawingContext,
     a: Area,
     tab: &TabSnapshot,
+    profile: Option<ProfileId>,
     shell: &mut Shell,
     theme: &Theme,
 ) -> AureaResult<()> {
-    if let Some(icon) = tab
-        .favicon
-        .as_ref()
-        .filter(|_| tab.state != LoadState::Internal)
-    {
-        let image = shell.images.favicon(tab.id, icon);
-        return ctx.draw_image_rect(image, a.rect());
+    if tab.state != LoadState::Internal {
+        let known = tab
+            .favicon
+            .clone()
+            .or_else(|| shell.icons.get(profile, &tab.url).cloned());
+        if let Some(icon) = known {
+            let (image, dark) = shell.images.favicon(tab.id, &icon);
+            // A dark icon on the dark theme's surface gets a faint light plate.
+            if dark && theme.is_dark {
+                let plate = Area::new(a.x - 2.0, a.y - 2.0, a.w + 4.0, a.h + 4.0);
+                draw::round(ctx, plate, 4.0, Color::rgba(255, 255, 255, 34))?;
+            }
+            return ctx.draw_image_rect(image, a.rect());
+        }
     }
     if tab.state == LoadState::Loading {
         let start = if shell.reduced_motion {
@@ -569,7 +583,40 @@ fn site_icon(
         };
         return icons::spinner(ctx, a, start, theme.accent);
     }
-    icons::draw(ctx, a, Icon::Globe, theme.dim)
+    match host_of(&tab.url) {
+        Some(host) => {
+            let font = Font::new(shell.lang.font_family(), 10.0).weight(FontWeight::Bold);
+            letter_tile(ctx, a, host, &font, theme)
+        }
+        None => icons::draw(ctx, a, Icon::Globe, theme.dim),
+    }
+}
+
+/// A site with no icon: its first letter on a soft tinted square, the tint
+/// taken from the host name.
+fn letter_tile(ctx: &mut dyn DrawingContext, a: Area, host: &str, font: &Font, theme: &Theme) -> AureaResult<()> {
+    let base = draw::site_color(host);
+    let (tint, ink) = if theme.is_dark {
+        (draw::mix(theme.surface, base, 0.28), draw::mix(base, Color::rgb(255, 255, 255), 0.35))
+    } else {
+        (draw::mix(theme.surface, base, 0.18), draw::mix(base, Color::rgb(0, 0, 0), 0.25))
+    };
+    draw::round(ctx, a, 4.0, tint)?;
+    let letter = host
+        .trim_start_matches("www.")
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_default();
+    draw::centred(ctx, &letter, a, font, ink)
+}
+
+/// The host name of a URL, without user, port or path; `None` without one.
+fn host_of(url: &str) -> Option<&str> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit('@').next()?.split(':').next()?;
+    (!host.is_empty()).then_some(host)
 }
 
 /// A thin bar under the toolbar while the page loads.

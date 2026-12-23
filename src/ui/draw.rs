@@ -57,6 +57,8 @@ pub struct Theme {
     pub shadow: Color,
     /// Translucent overlays such as scroll thumbs.
     pub scrim: Color,
+    /// Whether this is the dark theme.
+    pub is_dark: bool,
 }
 
 impl Theme {
@@ -78,6 +80,7 @@ impl Theme {
         private: Color::rgb(116, 60, 180),
         shadow: Color::rgba(20, 24, 32, 46),
         scrim: Color::rgba(0, 0, 0, 70),
+        is_dark: false,
     };
 
     pub const DARK: Self = Self {
@@ -98,6 +101,7 @@ impl Theme {
         private: Color::rgb(190, 150, 255),
         shadow: Color::rgba(0, 0, 0, 120),
         scrim: Color::rgba(255, 255, 255, 90),
+        is_dark: true,
     };
 
     /// The light or the dark theme.
@@ -349,4 +353,22 @@ mod tests {
         assert_eq!(a.clipped(Area::new(5.0, 5.0, 10.0, 10.0)), Area::new(5.0, 5.0, 5.0, 5.0));
         assert_eq!(a.clipped(Area::new(20.0, 0.0, 5.0, 5.0)).w, 0.0);
     }
+}
+
+/// The colour of a site with no icon: picked from the host name, so a site
+/// always gets the same one.
+pub fn site_color(host: &str) -> Color {
+    const PALETTE: [Color; 8] = [
+        Color::rgb(56, 104, 214),
+        Color::rgb(30, 140, 100),
+        Color::rgb(214, 110, 40),
+        Color::rgb(190, 60, 110),
+        Color::rgb(20, 140, 170),
+        Color::rgb(150, 120, 30),
+        Color::rgb(120, 80, 200),
+        Color::rgb(200, 70, 70),
+    ];
+    // FNV-1a: the same for every build, unlike the standard hasher.
+    let hash = host.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    PALETTE[(hash % PALETTE.len() as u64) as usize]
 }

@@ -215,8 +215,8 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
     context.surfaces.lock().wanted.get(&tab) == Some(&generation)
 }
 
-/// Longest wait for a page's icon before the page moves on without it.
-const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
+/// Longest wait for a page's icon. The icon loads on its own task, so the page never waits for it.
+const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// Hands the page's clipboard requests (from its copy, cut and paste keys) to the window.
 fn clipboard_requests(context: &LoadContext, tab: TabId, browser: &mut Browser) {
@@ -264,9 +264,12 @@ fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &m
         let sink = context.sink.clone();
         let surfaces = context.surfaces.clone();
         context.runtime.spawn(async move {
-            let fetched = tokio::time::timeout(ICON_TIMEOUT, fetcher.fetch_bytes(&url)).await;
-            let Ok(Ok((bytes, _))) = fetched else { return };
-            let Some(icon) = icon::decode(&bytes) else { return };
+            let bytes = match tokio::time::timeout(ICON_TIMEOUT, fetcher.fetch_bytes(&url)).await {
+                Ok(Ok((bytes, _))) => bytes,
+                _ => return,
+            };
+            // Decoding and shrinking take real time; keep them off the runtime's workers.
+            let Ok(Some(icon)) = tokio::task::spawn_blocking(move || icon::decode(&bytes)).await else { return };
             if surfaces.lock().committed.get(&tab) != Some(&generation) {
                 return;
             }

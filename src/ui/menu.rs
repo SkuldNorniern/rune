@@ -27,6 +27,8 @@ pub enum MenuAction {
     Download(u64, DownloadAction),
     /// Put text on the clipboard.
     Copy(String),
+    /// Show or hide site icons in tabs.
+    ToggleSiteIcons,
     /// Choose option `index` of the page's open `<select>`.
     SelectOption(usize),
     /// A `<select>` option that cannot be chosen: shown greyed out.

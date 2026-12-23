@@ -18,6 +18,7 @@ use crate::browser::session::Session;
 use crate::browser::{DEFAULT_PROFILE, LoadState, ProfileId};
 use crate::engine::event_queue;
 use crate::storage::SessionWriter;
+use crate::storage::icons::IconStore;
 use crate::storage::registry::Registry;
 
 const WIDTH: u32 = 1280;
@@ -220,6 +221,7 @@ impl App {
             viewport_sent: None,
             writer,
             saved_revision: None,
+            icons: IconStore::new(kind == WindowKind::Normal),
         }));
 
         {

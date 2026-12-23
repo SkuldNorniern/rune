@@ -1,7 +1,9 @@
 //! Saving browser state off the UI thread.
 
 pub mod database;
+pub mod icons;
 pub mod registry;
+pub mod settings;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Sender, channel};

@@ -10,6 +10,7 @@ pub enum Lang {
 #[derive(Clone, Copy, Debug)]
 pub enum Text {
     FindPlaceholder,
+    ShowSiteIcons,
     FindNoMatches,
     ZoomReset,
     MenuOpenLinkNewTab,
@@ -104,6 +105,8 @@ impl Lang {
         match (self, text) {
             (Self::En, Text::FindPlaceholder) => "Find in page",
             (Self::Ko, Text::FindPlaceholder) => "페이지에서 찾기",
+            (Self::En, Text::ShowSiteIcons) => "Show site icons",
+            (Self::Ko, Text::ShowSiteIcons) => "사이트 아이콘 표시",
             (Self::En, Text::FindNoMatches) => "No matches",
             (Self::Ko, Text::FindNoMatches) => "일치 없음",
             (Self::En, Text::MenuOpenLinkNewTab) => "Open link in new tab",

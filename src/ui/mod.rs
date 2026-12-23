@@ -28,6 +28,7 @@ use crate::browser::shortcuts::{self, Key, Mods, Shortcut};
 use crate::browser::{TabId, WorkspaceId};
 use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
+use crate::storage::icons::IconStore;
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::{Appearance, Area, Theme};
@@ -138,6 +139,8 @@ pub struct Shell {
     revealed: Option<TabId>,
     writer: Option<SessionWriter>,
     saved_revision: Option<u64>,
+    /// Site icons seen by this window; normal windows keep them on disk.
+    icons: IconStore,
 }
 
 impl Shell {
@@ -184,6 +187,12 @@ impl Shell {
                 }
                 EngineEvent::MiddlePressed { tab, x, y, prevented } => {
                     self.middle_pressed(tab, x, y, prevented)
+                }
+                EngineEvent::FaviconChanged { tab, ref icon, .. } => {
+                    if let Some((profile, url)) = self.controller.tab_site(tab) {
+                        self.icons.put(profile, &url, icon.clone());
+                    }
+                    self.controller.handle_event(event)
                 }
                 event => self.controller.handle_event(event),
             };
@@ -796,6 +805,9 @@ impl Shell {
                     Some(MenuAction::Copy(text)) => {
                         let _ = aurea::window::clipboard::set_text(&text);
                     }
+                    Some(MenuAction::ToggleSiteIcons) => {
+                        self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
+                    }
                     None => {}
                 }
                 Some(true)
@@ -884,6 +896,19 @@ impl Shell {
         }
         self.menu = menu::Menu::anchored(at, items);
         self.menu.is_some()
+    }
+
+    /// The menu on the sidebar's empty space: settings that show in the sidebar.
+    fn open_sidebar_menu(&mut self) -> bool {
+        let show = self.registry.borrow().settings().show_icons;
+        let mark = if show { "\u{2713} " } else { "" };
+        let items = vec![(
+            format!("{mark}{}", self.lang.text(Text::ShowSiteIcons)),
+            MenuAction::ToggleSiteIcons,
+        )];
+        self.menu = menu::Menu::new(self.mouse, items);
+        self.anim.set(view::Anim::Menu, 0.0);
+        true
     }
 
     fn open_tab_menu(&mut self, tab: TabId) -> bool {
@@ -1083,6 +1108,9 @@ impl Shell {
                 self.command(Command::SelectTab(id)) || was_editing
             }
             (MouseButton::Right, Some(Hit::Tab(id) | Hit::CloseTab(id))) => self.open_tab_menu(id),
+            (MouseButton::Right, None) if view::layout(self.size, self.console_open).sidebar.contains(self.mouse) => {
+                self.open_sidebar_menu()
+            }
             (MouseButton::Left, Some(Hit::Workspace(id))) => {
                 self.command(Command::SwitchWorkspace(id)) || was_editing
             }
@@ -1407,6 +1435,7 @@ impl Shell {
             viewport_sent: None,
             writer: None,
             saved_revision: None,
+            icons: IconStore::new(false),
         };
         (shell, log)
     }

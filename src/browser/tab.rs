@@ -37,8 +37,24 @@ impl Favicon {
     }
 }
 
+impl Favicon {
+    /// Whether most visible pixels are dark, so a dark theme puts a light plate behind the icon.
+    pub fn is_dark(&self) -> bool {
+        let (mut sum, mut count) = (0.0f64, 0u32);
+        for px in self.rgba.chunks_exact(4) {
+            if px[3] < 128 {
+                continue;
+            }
+            let luma = 0.2126 * f64::from(px[0]) + 0.7152 * f64::from(px[1]) + 0.0722 * f64::from(px[2]);
+            sum += luma / 255.0;
+            count += 1;
+        }
+        count > 0 && sum / f64::from(count) < 0.35
+    }
+}
+
 /// `scheme://host[:port]` of a URL; pages there share an icon.
-fn origin(url: &str) -> &str {
+pub fn origin(url: &str) -> &str {
     let Some((scheme, rest)) = url.split_once("://") else {
         return url;
     };

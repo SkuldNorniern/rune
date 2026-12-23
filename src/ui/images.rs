@@ -6,9 +6,16 @@ use std::sync::Arc;
 use crate::browser::{Favicon, TabId};
 use aurea::render::Image;
 
+struct Cached {
+    icon: Favicon,
+    image: Image,
+    /// Mostly dark pixels: a dark theme puts a light plate behind them.
+    dark: bool,
+}
+
 #[derive(Default)]
 pub struct Images {
-    icons: HashMap<TabId, (Favicon, Image)>,
+    icons: HashMap<TabId, Cached>,
 }
 
 impl Images {
@@ -17,23 +24,21 @@ impl Images {
             .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
     }
 
-    pub fn favicon(&mut self, tab: TabId, icon: &Favicon) -> &Image {
-        let cached = self.icons.entry(tab).or_insert_with(|| {
-            (
-                icon.clone(),
-                Image::new(icon.width, icon.height, icon.rgba.to_vec()),
-            )
-        });
-        if cached.0.width != icon.width
-            || cached.0.height != icon.height
-            || !Arc::ptr_eq(&cached.0.rgba, &icon.rgba)
+    /// The tab's icon as an image, and whether it is mostly dark.
+    pub fn favicon(&mut self, tab: TabId, icon: &Favicon) -> (&Image, bool) {
+        let fresh = |icon: &Favicon| Cached {
+            icon: icon.clone(),
+            image: Image::new(icon.width, icon.height, icon.rgba.to_vec()),
+            dark: icon.is_dark(),
+        };
+        let cached = self.icons.entry(tab).or_insert_with(|| fresh(icon));
+        if cached.icon.width != icon.width
+            || cached.icon.height != icon.height
+            || !Arc::ptr_eq(&cached.icon.rgba, &icon.rgba)
         {
-            *cached = (
-                icon.clone(),
-                Image::new(icon.width, icon.height, icon.rgba.to_vec()),
-            );
+            *cached = fresh(icon);
         }
-        &cached.1
+        (&cached.image, cached.dark)
     }
 }
 
@@ -46,10 +51,10 @@ mod tests {
         let mut images = Images::default();
         let tab = TabId::new(1);
         let icon = Favicon::new(1, 1, vec![0, 0, 0, 255]).expect("icon");
-        let first = images.favicon(tab, &icon).id();
-        assert_eq!(images.favicon(tab, &icon.clone()).id(), first);
+        let first = images.favicon(tab, &icon).0.id();
+        assert_eq!(images.favicon(tab, &icon.clone()).0.id(), first);
         let changed = Favicon::new(1, 1, vec![255, 0, 0, 255]).expect("icon");
-        assert_ne!(images.favicon(tab, &changed).id(), first);
+        assert_ne!(images.favicon(tab, &changed).0.id(), first);
         images.retain(&[]);
         assert!(images.icons.is_empty());
     }
