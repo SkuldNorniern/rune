@@ -465,16 +465,19 @@ fn dock_pictures() {
     let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui9".into()));
     std::fs::create_dir_all(&dir).expect("the picture folder exists");
     let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    // The last two open a panel: two new-tab pages, grouped under the host "newtab".
     let cases = [
-        ("fused-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Fixed),
-        ("split-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Fixed),
-        ("float-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Floating),
-        ("float-left-top", Edge::Left, Edge::Top, BarStyle::Floating),
+        ("fused-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Fixed, false),
+        ("split-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Fixed, false),
+        ("float-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Floating, false),
+        ("float-left-top", Edge::Left, Edge::Top, BarStyle::Floating, false),
+        ("pages-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Fixed, true),
+        ("pages-left", Edge::Left, Edge::Bottom, BarStyle::Fixed, true),
     ];
     for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
         for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
             for size in [WINDOW, NARROW] {
-                for (name, sites, bar, style) in cases {
+                for (name, sites, bar, style, pages) in cases {
                     let (mut shell, _log) = sample(lang, appearance);
                     shell.registry.borrow_mut().change_settings(|s| {
                         s.tabs = TabLayout::Dock;
@@ -482,6 +485,11 @@ fn dock_pictures() {
                         s.bar_edge = bar;
                         s.bar_style = style;
                     });
+                    if pages {
+                        shell.command(Command::OpenTab { input: None });
+                        shell.command(Command::OpenTab { input: None });
+                        shell.open_site = Some("newtab".to_string());
+                    }
                     let rgba = render(&mut shell, size);
                     write_png(&dir, &format!("{prefix}dock-{name}-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
                 }

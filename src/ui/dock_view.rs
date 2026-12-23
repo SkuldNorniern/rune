@@ -9,7 +9,7 @@ use super::icons::{self, Icon};
 use super::view::{self, Hit};
 use super::Shell;
 use crate::app::Snapshot;
-use crate::browser::LoadState;
+use crate::browser::{LoadState, TabId};
 
 /// The corner radius of an island.
 const ISLAND_RADIUS: f32 = 12.0;
@@ -24,6 +24,29 @@ pub(super) fn groups(snapshot: &Snapshot) -> Vec<SiteGroup> {
         .map(|t| (t.id, view::host_of(&t.url).unwrap_or("")))
         .collect();
     dock::group_sites(&tabs)
+}
+
+/// The open site's page cards: the panel and, per page, its card and close button.
+pub(super) struct Pages {
+    pub panel: Area,
+    pub cards: Vec<(TabId, Area, Area)>,
+}
+
+/// The pages of the site `host`, when its panel is open (a site with one page opens none).
+pub(super) fn pages(size: (f32, f32), snapshot: &Snapshot, host: Option<&str>) -> Option<Pages> {
+    let host = host?;
+    let st = dock::state()?;
+    let (frame, controls) = dock::controls(size)?;
+    let groups = groups(snapshot);
+    let index = groups.iter().position(|g| g.host == host)?;
+    let group = &groups[index];
+    if group.tabs.len() < 2 {
+        return None;
+    }
+    let cell = controls.iter().find(|(c, _)| *c == Control::Site(index)).map(|(_, a)| *a)?;
+    let (panel, rects) = dock::pages_layout(size, &frame, st.settings.sites_edge, cell, group.tabs.len());
+    let cards = group.tabs.iter().zip(rects).map(|(id, (card, close))| (*id, card.clipped(panel), close.clipped(panel))).collect();
+    Some(Pages { panel, cards })
 }
 
 /// The tab a site's icon shows: the selected one when it is on the site, else its first.
@@ -68,6 +91,34 @@ pub fn draw(
     }
 
     let small = Font::new(shell.lang.font_family(), 10.0).weight(aurea::render::FontWeight::Bold);
+    let open = pages(size, snapshot, shell.open_site.as_deref());
+    if let Some(open) = &open {
+        draw::shadow(ctx, open.panel, ISLAND_RADIUS, theme.shadow)?;
+        draw::round(ctx, open.panel, ISLAND_RADIUS, theme.surface)?;
+        draw::round_outline(ctx, open.panel, ISLAND_RADIUS, 1.0, theme.border)?;
+        let vertical = dock::is_vertical(st.settings.sites_edge);
+        for &(id, card, close) in &open.cards {
+            let Some(tab) = snapshot.tabs.iter().find(|t| t.id == id) else { continue };
+            let picked = snapshot.selected == Some(id);
+            let hot = hovered == Some(Hit::SitePage(id));
+            draw::round(ctx, card, RADIUS, if hot { theme.hover } else { theme.page })?;
+            if picked {
+                draw::round_outline(ctx, card, RADIUS, 2.0, theme.accent)?;
+            }
+            let font = Font::new(shell.lang.font_family(), 12.0);
+            let (text_area, text_color) = if vertical {
+                (Area::new(card.x + 10.0, card.y, card.w - 40.0, card.h), if picked { theme.text } else { theme.dim })
+            } else {
+                (Area::new(card.x + 10.0, card.bottom() - 26.0, card.w - 20.0, 20.0), if picked { theme.text } else { theme.dim })
+            };
+            draw::label(ctx, tab.label(), text_area, &font, text_color)?;
+            let close_hot = hovered == Some(Hit::CloseTab(id));
+            if close_hot {
+                draw::round(ctx, close, RADIUS, theme.pressed)?;
+            }
+            icons::draw(ctx, centred(close, icons::SIZE), Icon::Close, theme.dim)?;
+        }
+    }
     let tab = snapshot.selected_tab();
     for (control, area) in controls {
         let hit = match control {

@@ -117,6 +117,8 @@ pub enum Hit {
     Sidebar,
     /// A site cell of the dock, by its place in the sites.
     Site(usize),
+    /// A page card in an open site's panel.
+    SitePage(TabId),
 }
 
 pub struct Layout {
@@ -319,11 +321,18 @@ pub struct Hits {
 }
 
 impl Hits {
-    pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32) -> Self {
+    pub(super) fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32, sb: f32, open_site: Option<&str>) -> Self {
         let stopped = snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory);
         if let Some((_, controls)) = super::dock::controls(size) {
             use super::dock::Control;
-            let mut regions: Vec<(Area, Hit)> = controls
+            let mut regions: Vec<(Area, Hit)> = Vec::new();
+            if let Some(open) = super::dock_view::pages(size, snapshot, open_site) {
+                for (id, card, close) in open.cards {
+                    regions.push((close, Hit::CloseTab(id)));
+                    regions.push((card, Hit::SitePage(id)));
+                }
+            }
+            regions.extend(controls
                 .into_iter()
                 .filter_map(|(control, area)| {
                     let hit = match control {
@@ -338,8 +347,7 @@ impl Hits {
                         Control::Sites => return None,
                     };
                     Some((area, hit))
-                })
-                .collect();
+                }));
             if stopped {
                 regions.push((memory_reload_area(layout(size, false, sb).page), Hit::MemoryReload));
             }
@@ -409,9 +417,10 @@ pub fn hit_test(
     zoom: f32,
     tab_scroll: f32,
     sb: f32,
+    open_site: Option<&str>,
     point: (f32, f32),
 ) -> Option<Hit> {
-    Hits::new(size, snapshot, downloads, zoom, tab_scroll, sb).at(point)
+    Hits::new(size, snapshot, downloads, zoom, tab_scroll, sb, open_site).at(point)
 }
 
 /// The zoom indicator at the right end of the address field.
@@ -469,7 +478,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         reveal(shell, &snapshot, list);
     }
     shell.tab_scroll = shell.tab_scroll.clamp(0.0, shell.max_tab_scroll_now(snapshot.tabs.len()));
-    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll, sb);
+    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll, sb, shell.open_site.as_deref());
     let hovered = shell.hits.at(shell.mouse);
 
     draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
@@ -1892,12 +1901,12 @@ mod tests {
         let list = tab_list(WINDOW.1, &[], SB);
         // Unscrolled, the last row lies below the list.
         let below = (100.0, list.bottom() + 40.0);
-        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, SB, below), None);
+        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, SB, None, below), None);
         assert!(shell.scroll_tabs(10_000.0));
         assert_eq!(shell.tab_scroll, max_tab_scroll(WINDOW.1, &[], 40, SB));
         let snapshot = shell.controller.snapshot();
         let point = (100.0, list.bottom() - 10.0);
-        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, SB, point), Some(Hit::Tab(last)));
+        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, SB, None, point), Some(Hit::Tab(last)));
     }
 
     #[test]

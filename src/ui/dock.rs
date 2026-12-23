@@ -266,6 +266,53 @@ pub fn controls(size: (f32, f32)) -> Option<(Frame, Vec<(Control, Area)>)> {
     Some((frame, out))
 }
 
+/// The page cards of a site: a card's height over a horizontal sites strip, and a list row
+/// beside a vertical one.
+pub const PAGE_CARD_H: f32 = 96.0;
+pub const LIST_ROW: f32 = 36.0;
+const PANEL_PAD: f32 = 8.0;
+const PANEL_GAP: f32 = 8.0;
+const CARD_GAP: f32 = 8.0;
+const CARD_MIN_W: f32 = 96.0;
+const CARD_MAX_W: f32 = 176.0;
+const LIST_W: f32 = 240.0;
+/// A page's close button.
+pub const CLOSE: f32 = 22.0;
+
+/// The panel of a site's pages and, per page, its card and close button. The panel sits
+/// beside the sites strip, away from the window edge the strip is on; `cell` is the site's.
+pub fn pages_layout(window: (f32, f32), frame: &Frame, sites_edge: Edge, cell: Area, count: usize) -> (Area, Vec<(Area, Area)>) {
+    let n = count.max(1) as f32;
+    if is_vertical(sites_edge) {
+        let h = n * LIST_ROW + 2.0 * PANEL_PAD;
+        let x = if sites_edge == Edge::Left { frame.sites.right() + PANEL_GAP } else { frame.sites.x - PANEL_GAP - LIST_W };
+        let y = (cell.y + cell.h / 2.0 - h / 2.0).clamp(PANEL_GAP, (window.1 - PANEL_GAP - h).max(PANEL_GAP));
+        let panel = Area::new(x.max(0.0), y, LIST_W, h);
+        let cards = (0..count)
+            .map(|i| {
+                let row = Area::new(panel.x + PANEL_PAD, panel.y + PANEL_PAD + i as f32 * LIST_ROW, LIST_W - 2.0 * PANEL_PAD, LIST_ROW);
+                (row, Area::new(row.right() - CLOSE - 4.0, row.y + (LIST_ROW - CLOSE) / 2.0, CLOSE, CLOSE))
+            })
+            .collect();
+        (panel, cards)
+    } else {
+        let avail = window.0 - 2.0 * PANEL_GAP - 2.0 * PANEL_PAD;
+        let card_w = ((avail - (n - 1.0) * CARD_GAP) / n).clamp(CARD_MIN_W, CARD_MAX_W);
+        let w = (n * card_w + (n - 1.0) * CARD_GAP + 2.0 * PANEL_PAD).min(window.0 - 2.0 * PANEL_GAP).max(0.0);
+        let h = PAGE_CARD_H + 2.0 * PANEL_PAD;
+        let y = if sites_edge == Edge::Top { frame.sites.bottom() + PANEL_GAP } else { frame.sites.y - PANEL_GAP - h };
+        let x = (cell.x + cell.w / 2.0 - w / 2.0).clamp(PANEL_GAP, (window.0 - PANEL_GAP - w).max(PANEL_GAP));
+        let panel = Area::new(x, y, w, h);
+        let cards = (0..count)
+            .map(|i| {
+                let card = Area::new(panel.x + PANEL_PAD + i as f32 * (card_w + CARD_GAP), panel.y + PANEL_PAD, card_w, PAGE_CARD_H);
+                (card, Area::new(card.right() - CLOSE - 4.0, card.y + 4.0, CLOSE, CLOSE))
+            })
+            .collect();
+        (panel, cards)
+    }
+}
+
 /// A host's site: the tabs on it, in the order they were opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteGroup {
@@ -601,6 +648,31 @@ mod tests {
         assert_eq!(groups.len(), 2);
         assert_eq!(groups[0], SiteGroup { host: "rust-lang.org".into(), tabs: vec![a, c] });
         assert_eq!(groups[1].host, "github.com");
+    }
+
+    #[test]
+    fn page_panels_stay_clear_of_the_strip_and_inside_the_window() {
+        for &edge in &EDGES {
+            for style in [BarStyle::Fixed, BarStyle::Floating] {
+                let s = settings(edge, edge, style, Place::Middle);
+                for width in (480..=2560).step_by(8) {
+                    let size = (width as f32, 600.0);
+                    let f = frame(size, &s, 3, 0.0);
+                    let cell = Area::new(f.sites.x + 8.0, f.sites.y + 4.0, CELL, CELL);
+                    for count in 2..=4 {
+                        let (panel, cards) = pages_layout(size, &f, edge, cell, count);
+                        assert!(inside(panel, size), "panel {panel:?} leaves {size:?} for {edge:?}");
+                        assert!(!overlaps(panel, f.sites), "panel covers the strip at {size:?} for {edge:?}");
+                        assert_eq!(cards.len(), count);
+                        for (card, close) in cards {
+                            assert!(inside(card, size) && inside(close, size));
+                            assert!(card.x >= panel.x - 0.01 && card.right() <= panel.right() + 0.01);
+                            assert!(!overlaps(close, card) || close.x >= card.x);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

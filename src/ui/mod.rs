@@ -153,6 +153,8 @@ pub struct Shell {
     tab_scroll: f32,
     /// How far the dock's site cells are scrolled, in pixels.
     site_scroll: f32,
+    /// The site whose pages are open in the dock, by host.
+    open_site: Option<String>,
     /// The selected tab the list was last scrolled to show.
     revealed: Option<TabId>,
     writer: Option<SessionWriter>,
@@ -758,6 +760,23 @@ impl Shell {
             if *key == KeyCode::Escape && self.focus.is_some() && !self.editing {
                 self.focus = None;
                 return true;
+            }
+        }
+        // An open site's panel takes the arrows, Enter and Escape.
+        if self.open_site.is_some()
+            && let WindowEvent::KeyInput { key, pressed: true, .. } = event
+            && self.menu.is_none()
+            && !self.editing
+            && self.rename.is_none()
+        {
+            match key {
+                KeyCode::Escape | KeyCode::Enter => {
+                    self.open_site = None;
+                    return true;
+                }
+                KeyCode::Left | KeyCode::Up => return self.step_site_page(false),
+                KeyCode::Right | KeyCode::Down => return self.step_site_page(true),
+                _ => {}
             }
         }
         // The settings card takes Escape before anything else (a menu it opened is closed first).
@@ -1482,8 +1501,12 @@ impl Shell {
         let snapshot = self.controller.snapshot();
         self.sync_dock(&snapshot);
         let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
-        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.sidebar_w(), self.mouse);
+        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.sidebar_w(), self.open_site.as_deref(), self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
+        // A click outside the open site's panel closes it; the click still goes where it points.
+        if self.open_site.is_some() && !matches!(hit, Some(Hit::Site(_) | Hit::SitePage(_) | Hit::CloseTab(_))) {
+            self.open_site = None;
+        }
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
         self.page_focus = false;
@@ -1608,6 +1631,11 @@ impl Shell {
                 true
             }
             (MouseButton::Left, Some(Hit::Site(index))) => self.select_site(&snapshot, index) || was_editing,
+            (MouseButton::Left, Some(Hit::SitePage(id))) => {
+                self.open_site = None;
+                self.command(Command::SelectTab(id))
+            }
+            (MouseButton::Middle, Some(Hit::SitePage(id))) => self.command(Command::CloseTab(id)),
             (MouseButton::Left, Some(Hit::Tab(id))) => {
                 self.tab_press = Some(TabPress { tab: id, origin: self.mouse, active: false });
                 self.command(Command::SelectTab(id)) || was_editing
@@ -2049,7 +2077,11 @@ impl Shell {
             dock::set_state(None);
             return;
         }
-        let sites = dock_view::groups(snapshot).len();
+        let groups = dock_view::groups(snapshot);
+        let sites = groups.len();
+        if self.open_site.as_deref().is_some_and(|host| groups.iter().find(|g| g.host == host).is_none_or(|g| g.tabs.len() < 2)) {
+            self.open_site = None;
+        }
         let max = (sites.saturating_sub(1) as f32 * dock::CELL).max(0.0);
         self.site_scroll = self.site_scroll.clamp(0.0, max);
         dock::set_state(Some(dock::State {
@@ -2061,12 +2093,30 @@ impl Shell {
         }));
     }
 
-    /// Selects the site's tab: the selected one when it is on the site, else its first.
+    /// A click on a site: its selected page, or its first, is shown; a site with more pages
+    /// also opens its panel, and a second click closes it.
     fn select_site(&mut self, snapshot: &Snapshot, index: usize) -> bool {
         let groups = dock_view::groups(snapshot);
         let Some(group) = groups.get(index) else { return false };
         let tab = snapshot.selected.filter(|id| group.tabs.contains(id)).or_else(|| group.tabs.first().copied());
-        tab.is_some_and(|tab| self.command(Command::SelectTab(tab)))
+        let open = group.tabs.len() > 1 && self.open_site.as_deref() != Some(group.host.as_str());
+        self.open_site = open.then(|| group.host.clone());
+        if let Some(tab) = tab {
+            self.command(Command::SelectTab(tab));
+        }
+        true
+    }
+
+    /// Moves the open site's selection to its next or previous page.
+    fn step_site_page(&mut self, forward: bool) -> bool {
+        let snapshot = self.controller.snapshot();
+        let groups = dock_view::groups(&snapshot);
+        let Some(group) = self.open_site.as_deref().and_then(|host| groups.iter().find(|g| g.host == host)) else { return false };
+        let at = snapshot.selected.and_then(|id| group.tabs.iter().position(|t| *t == id)).unwrap_or(0);
+        let n = group.tabs.len();
+        let next = if forward { (at + 1) % n } else { (at + n - 1) % n };
+        let tab = group.tabs[next];
+        self.command(Command::SelectTab(tab))
     }
 
     pub fn sidebar_w(&self) -> f32 {
@@ -2290,6 +2340,7 @@ impl Shell {
             reduced_motion: false,
             tab_scroll: 0.0,
             site_scroll: 0.0,
+            open_site: None,
             revealed: None,
             viewport_sent: None,
             writer: None,
@@ -3040,7 +3091,7 @@ mod interaction_tests {
     fn lay_out(shell: &mut Shell) {
         let snapshot = shell.controller.snapshot();
         let sb = shell.sidebar_w();
-        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, sb);
+        shell.hits = view::Hits::new(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, sb, None);
     }
 
     #[test]
