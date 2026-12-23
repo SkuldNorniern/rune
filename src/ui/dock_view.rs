@@ -79,7 +79,12 @@ pub fn draw(
             draw::round_outline(ctx, part, ISLAND_RADIUS, 1.0, theme.border)?;
         }
     } else {
-        draw::fill(ctx, frame.bar, theme.surface)?;
+        // A blended bar takes the page's colour; the theme's surface when the page gives none.
+        let tint = match dock::page_colour() {
+            Some((r, g, b)) if dock::blends(&st, &frame) => aurea::render::Color::rgb(r, g, b),
+            _ => theme.surface,
+        };
+        draw::fill(ctx, frame.bar, tint)?;
         if !frame.fused {
             draw::fill(ctx, frame.sites, theme.surface)?;
         }

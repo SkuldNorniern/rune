@@ -313,6 +313,37 @@ pub fn pages_layout(window: (f32, f32), frame: &Frame, sites_edge: Edge, cell: A
     }
 }
 
+/// The page's colour for the blended bar: its `theme-color`, else its background. The engine
+/// does not expose either yet, so the bar keeps the theme's colour.
+pub fn page_colour() -> Option<(u8, u8, u8)> {
+    None
+}
+
+/// Black or white, whichever reads better on `bg` at 4.5:1 or more (white when neither does).
+pub fn ink_for(bg: (u8, u8, u8)) -> (u8, u8, u8) {
+    let black = contrast(bg, (0, 0, 0));
+    let white = contrast(bg, (255, 255, 255));
+    if black >= white { (0, 0, 0) } else { (255, 255, 255) }
+}
+
+/// WCAG contrast ratio of two sRGB colours.
+pub fn contrast(a: (u8, u8, u8), b: (u8, u8, u8)) -> f32 {
+    let lum = |(r, g, b): (u8, u8, u8)| {
+        let lin = |c: u8| {
+            let c = c as f32 / 255.0;
+            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    };
+    let (la, lb) = (lum(a), lum(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Whether the joined bar takes the page's colour: on by default, fused and fixed only.
+pub fn blends(st: &State, frame: &Frame) -> bool {
+    st.settings.blend && frame.fused && st.settings.bar_style == BarStyle::Fixed
+}
+
 /// A host's site: the tabs on it, in the order they were opened.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SiteGroup {
@@ -465,6 +496,16 @@ pub fn max_site_scroll(region: Area, vertical: bool, count: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ink_reads_at_four_and_a_half_to_one_or_better() {
+        for bg in [(255, 255, 255), (0, 0, 0), (244, 234, 217), (27, 36, 48), (194, 65, 12), (251, 139, 75)] {
+            let ink = ink_for(bg);
+            assert!(contrast(bg, ink) >= 4.5, "{bg:?}");
+        }
+        assert_eq!(ink_for((255, 255, 255)), (0, 0, 0));
+        assert_eq!(ink_for((20, 20, 24)), (255, 255, 255));
+    }
 
     const EDGES: [Edge; 4] = [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom];
     /// The window buttons' width on Windows.
