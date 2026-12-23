@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 use aurea::render::{CpuRasterizer, Renderer};
 
+use super::draw::Appearance;
 use super::find::{Find, Match};
 use super::lang::Lang;
 use super::text_input::TextInput;
@@ -74,9 +75,10 @@ fn sample_session() -> Session {
 
 /// A window with the sample data, animations settled, one finished download,
 /// and the selected tab loading.
-fn sample(lang: Lang) -> (Shell, FakeLog) {
+fn sample(lang: Lang, appearance: Appearance) -> (Shell, FakeLog) {
     let (mut shell, log) = Shell::for_test(sample_session(), lang);
     shell.anim.set_instant(true);
+    shell.appearance = appearance;
     let url = "https://example.com/files/annual-report-2026.pdf".to_string();
     shell.downloads.started(url.clone(), PathBuf::from("D:/Downloads/annual-report-2026.pdf"));
     shell.downloads.finished(url, Some(PathBuf::from("D:/Downloads/annual-report-2026.pdf")), true);
@@ -109,55 +111,60 @@ fn window_pictures() {
     let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-ui".into()));
     std::fs::create_dir_all(&dir).expect("the picture folder exists");
     let prefix = std::env::var("RUNE_SHOT_PREFIX").unwrap_or_default();
+    let themes = [(Appearance::Light, "light"), (Appearance::Dark, "dark")];
 
-    for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
-        for size in [WINDOW, NARROW] {
-            let (mut shell, _log) = sample(lang);
-            let rgba = render(&mut shell, size);
-            write_png(&dir, &format!("{prefix}{tag}-{}x{}.png", size.0, size.1), size, rgba);
+    for (appearance, theme) in themes {
+        for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
+            for size in [WINDOW, NARROW] {
+                let (mut shell, _log) = sample(lang, appearance);
+                let rgba = render(&mut shell, size);
+                write_png(&dir, &format!("{prefix}{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+            }
         }
     }
 
-    let (mut shell, _log) = sample(Lang::En);
-    shell.mouse = (120.0, 40.0);
-    shell.open_profile_menu();
-    let rgba = render(&mut shell, WINDOW);
-    write_png(&dir, &format!("{prefix}menu-profile-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+    for (appearance, theme) in themes {
+        let (mut shell, _log) = sample(Lang::En, appearance);
+        shell.mouse = (120.0, 40.0);
+        shell.open_profile_menu();
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-menu-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
 
-    let (mut shell, _log) = sample(Lang::En);
-    shell.find = Some(Find {
-        input: TextInput::start("rust"),
-        current: 0,
-        matches: vec![
-            Match { x: 300.0, y: 180.0, width: 52.0, height: 18.0 },
-            Match { x: 420.0, y: 260.0, width: 52.0, height: 18.0 },
-        ],
-    });
-    let rgba = render(&mut shell, WINDOW);
-    write_png(&dir, &format!("{prefix}find-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+        let (mut shell, _log) = sample(Lang::En, appearance);
+        shell.find = Some(Find {
+            input: TextInput::start("rust"),
+            current: 0,
+            matches: vec![
+                Match { x: 300.0, y: 180.0, width: 52.0, height: 18.0 },
+                Match { x: 420.0, y: 260.0, width: 52.0, height: 18.0 },
+            ],
+        });
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-find-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
 
-    let (mut shell, _log) = sample(Lang::En);
-    shell.command(Command::OpenTab { input: None });
-    shell.editing = true;
-    let rgba = render(&mut shell, WINDOW);
-    write_png(&dir, &format!("{prefix}newtab-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+        let (mut shell, _log) = sample(Lang::En, appearance);
+        shell.command(Command::OpenTab { input: None });
+        shell.editing = true;
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-newtab-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
 
-    let (mut shell, log) = sample(Lang::En);
-    // The selected tab's load is the last navigation the engine heard of.
-    let (tab, generation) = log
-        .take()
-        .into_iter()
-        .rev()
-        .find_map(|c| match c {
-            EngineCommand::Navigate { tab, generation, .. } => Some((tab, generation)),
-            _ => None,
-        })
-        .expect("the selected tab navigates");
-    shell.controller.handle_event(EngineEvent::LoadFailed {
-        tab,
-        generation,
-        message: "net::ERR_NAME_NOT_RESOLVED".to_string(),
-    });
-    let rgba = render(&mut shell, WINDOW);
-    write_png(&dir, &format!("{prefix}error-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+        let (mut shell, log) = sample(Lang::En, appearance);
+        // The selected tab's load is the last navigation the engine heard of.
+        let (tab, generation) = log
+            .take()
+            .into_iter()
+            .rev()
+            .find_map(|c| match c {
+                EngineCommand::Navigate { tab, generation, .. } => Some((tab, generation)),
+                _ => None,
+            })
+            .expect("the selected tab navigates");
+        shell.controller.handle_event(EngineEvent::LoadFailed {
+            tab,
+            generation,
+            message: "net::ERR_NAME_NOT_RESOLVED".to_string(),
+        });
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("{prefix}{theme}-error-en-{}x{}.png", WINDOW.0, WINDOW.1), WINDOW, rgba);
+    }
 }

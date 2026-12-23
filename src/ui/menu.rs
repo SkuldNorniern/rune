@@ -7,11 +7,11 @@ use aurea::AureaResult;
 use aurea::render::{DrawingContext, Font};
 
 use super::Request;
-use super::draw::{self, Area, color};
+use super::draw::{self, Area, POPUP_RADIUS, RADIUS, Theme};
 use super::view::SIDEBAR;
 use crate::app::Command;
 
-const ITEM: f32 = 30.0;
+const ITEM: f32 = 32.0;
 const WIDTH: f32 = SIDEBAR - 16.0;
 const PAD: f32 = 4.0;
 
@@ -147,23 +147,25 @@ impl Menu {
         mouse: (f32, f32),
         font: &Font,
         shown: f32,
+        theme: &Theme,
     ) -> AureaResult<()> {
         let rest = self.area(size);
         let a = Area::new(rest.x, rest.y - (1.0 - shown) * 6.0, rest.w, rest.h);
-        let fade = |c| draw::mix(color::SIDEBAR, c, shown);
-        draw::fill(ctx, a, fade(color::FIELD))?;
-        draw::outline(ctx, a, 1.0, fade(color::BORDER))?;
+        let fade = |c| draw::mix(theme.surface, c, shown);
+        draw::shadow(ctx, a, POPUP_RADIUS, theme.shadow)?;
+        draw::round(ctx, a, POPUP_RADIUS, fade(theme.raised))?;
+        draw::round_outline(ctx, a, POPUP_RADIUS, 1.0, fade(theme.border))?;
         let hovered = self.item_at(size, mouse).or(self.highlight).filter(|&i| !self.is_inert(i));
         for (i, (label, _)) in self.items.iter().enumerate() {
             let item = self.item(size, i);
             let item = Area::new(item.x, item.y - (1.0 - shown) * 6.0, item.w, item.h);
             if hovered == Some(i) {
-                draw::fill(ctx, item, fade(color::HOVER))?;
+                draw::round(ctx, item, RADIUS, fade(theme.hover))?;
             }
             let ink = match self.items[i].1 {
-                MenuAction::SelectGroup => color::DIM,
-                MenuAction::SelectDisabled => color::FAINT,
-                _ => color::TEXT,
+                MenuAction::SelectGroup => theme.dim,
+                MenuAction::SelectDisabled => theme.faint,
+                _ => theme.text,
             };
             let text = Area::new(item.x + 10.0, item.y, item.w - 20.0, item.h);
             draw::label(ctx, label, text, font, fade(ink))?;

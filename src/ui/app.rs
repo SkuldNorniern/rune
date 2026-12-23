@@ -9,7 +9,7 @@ use aurea::elements::{Axis, Stack};
 use aurea::render::{Canvas, RendererBackend, request_canvas_redraw};
 use aurea::{AureaResult, Container, Window, WindowEvent};
 
-use super::draw::{self, Area};
+use super::draw::{self, Appearance, Area};
 use super::lang::{Lang, Text};
 use super::text_input::TextInput;
 use super::{Shell, claim_shortcuts, view};
@@ -150,7 +150,9 @@ impl App {
     pub fn open_window(&self, kind: WindowKind, open: Option<String>) -> AureaResult<Rc<Window>> {
         let mut window = Window::new(&self.title(kind), (WIDTH as u32, HEIGHT as u32))?;
         let canvas = Canvas::new((WIDTH as u32, HEIGHT as u32), RendererBackend::Cpu)?;
-        canvas.set_background_color(draw::color::PAGE);
+        let dark = aurea::platform::prefers_dark().unwrap_or(false);
+        canvas.set_background_color(draw::Theme::of(dark).surface);
+        let reduced_motion = aurea::platform::reduced_motion();
         let id = canvas.id();
         let mut layout = Stack::new(Axis::Column)?;
         layout.add(canvas.clone())?;
@@ -199,7 +201,7 @@ impl App {
             cursor: aurea::CursorIcon::Default,
             anim: {
                 let mut anim = aurea::animation::Tweens::new();
-                anim.set_instant(aurea::platform::reduced_motion());
+                anim.set_instant(reduced_motion);
                 anim
             },
             console: HashMap::new(),
@@ -210,6 +212,11 @@ impl App {
             size: (WIDTH as f32, HEIGHT as f32),
             page: Area::default(),
             page_hover: false,
+            appearance: Appearance::System,
+            system_dark: dark,
+            reduced_motion,
+            tab_scroll: 0.0,
+            revealed: None,
             viewport_sent: None,
             writer,
             saved_revision: None,

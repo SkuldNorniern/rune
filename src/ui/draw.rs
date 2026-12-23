@@ -1,25 +1,109 @@
 //! Drawing helpers. Everything is in logical canvas pixels.
 
 use aurea::AureaResult;
-use aurea::render::{Color, DrawingContext, Font, Paint, PaintStyle, Point, Rect};
+use aurea::render::{Color, DrawingContext, Font, Paint, PaintStyle, Path, Point, Rect};
 
-pub mod color {
-    use aurea::render::Color;
+/// Corner radius of rows, fields, buttons and chips, and of the page card.
+pub const RADIUS: f32 = 8.0;
+/// Corner radius of menus, popups, tooltips and the find bar.
+pub const POPUP_RADIUS: f32 = 10.0;
+/// Space between the page card and the window's edges.
+pub const CARD_GAP: f32 = 6.0;
+/// Width of the focus ring around the focused field.
+pub const FOCUS_RING: f32 = 1.5;
+/// How soft the shadows under cards and popups are, in pixels.
+pub const SHADOW_BLUR: f32 = 8.0;
 
-    pub const SIDEBAR: Color = Color::rgb(236, 238, 241);
-    pub const TOOLBAR: Color = Color::rgb(247, 248, 250);
-    pub const PAGE: Color = Color::rgb(255, 255, 255);
-    pub const BORDER: Color = Color::rgb(216, 219, 224);
-    pub const HOVER: Color = Color::rgb(223, 226, 231);
-    pub const SELECTED: Color = Color::rgb(255, 255, 255);
-    pub const FIELD: Color = Color::rgb(255, 255, 255);
-    pub const ACCENT: Color = Color::rgb(56, 104, 214);
-    pub const TEXT: Color = Color::rgb(30, 32, 36);
-    pub const DIM: Color = Color::rgb(96, 101, 110);
-    pub const FAINT: Color = Color::rgb(160, 165, 173);
-    pub const ERROR: Color = Color::rgb(190, 40, 36);
-    pub const WARN: Color = Color::rgb(176, 100, 0);
-    pub const PRIVATE: Color = Color::rgb(128, 72, 200);
+/// Which colours the window draws with.
+// The setting that picks one is still to come, so nothing builds Light or Dark yet.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    /// Dark or light, as the system says.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+/// Every colour the window draws, by role. Chrome never names a colour
+/// directly; it takes one of these.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Theme {
+    /// The sidebar and toolbar: one background for all the chrome.
+    pub surface: Color,
+    /// The page card, and Rune's own pages on it.
+    pub page: Color,
+    /// The selected tab, the selected workspace, menus and the find bar.
+    pub raised: Color,
+    /// Text fields.
+    pub field: Color,
+    pub hover: Color,
+    pub pressed: Color,
+    /// Outlines of fields and popups.
+    pub border: Color,
+    pub text: Color,
+    /// Secondary text.
+    pub dim: Color,
+    /// Placeholders and quiet icons.
+    pub faint: Color,
+    pub accent: Color,
+    /// Text and icons on the accent colour.
+    pub on_accent: Color,
+    pub error: Color,
+    pub warn: Color,
+    /// Private browsing and its profile.
+    pub private: Color,
+    pub shadow: Color,
+    /// Translucent overlays such as scroll thumbs.
+    pub scrim: Color,
+}
+
+impl Theme {
+    pub const LIGHT: Self = Self {
+        surface: Color::rgb(240, 241, 244),
+        page: Color::rgb(255, 255, 255),
+        raised: Color::rgb(255, 255, 255),
+        field: Color::rgb(255, 255, 255),
+        hover: Color::rgb(226, 229, 234),
+        pressed: Color::rgb(212, 216, 222),
+        border: Color::rgb(206, 210, 217),
+        text: Color::rgb(28, 31, 36),
+        dim: Color::rgb(84, 90, 100),
+        faint: Color::rgb(104, 110, 120),
+        accent: Color::rgb(40, 92, 200),
+        on_accent: Color::rgb(255, 255, 255),
+        error: Color::rgb(180, 36, 32),
+        warn: Color::rgb(146, 84, 0),
+        private: Color::rgb(116, 60, 180),
+        shadow: Color::rgba(20, 24, 32, 46),
+        scrim: Color::rgba(0, 0, 0, 70),
+    };
+
+    pub const DARK: Self = Self {
+        surface: Color::rgb(30, 32, 36),
+        page: Color::rgb(24, 26, 30),
+        raised: Color::rgb(52, 55, 61),
+        field: Color::rgb(18, 20, 23),
+        hover: Color::rgb(46, 49, 55),
+        pressed: Color::rgb(60, 64, 71),
+        border: Color::rgb(66, 70, 78),
+        text: Color::rgb(232, 234, 238),
+        dim: Color::rgb(164, 170, 180),
+        faint: Color::rgb(140, 146, 156),
+        accent: Color::rgb(120, 170, 255),
+        on_accent: Color::rgb(12, 20, 36),
+        error: Color::rgb(255, 128, 118),
+        warn: Color::rgb(250, 184, 90),
+        private: Color::rgb(190, 150, 255),
+        shadow: Color::rgba(0, 0, 0, 120),
+        scrim: Color::rgba(255, 255, 255, 90),
+    };
+
+    /// The light or the dark theme.
+    pub const fn of(dark: bool) -> Self {
+        if dark { Self::DARK } else { Self::LIGHT }
+    }
 }
 
 /// `a` blended towards `b` by `t` (0..1).
@@ -32,26 +116,8 @@ pub fn mix(a: Color, b: Color, t: f32) -> Color {
     Color::rgb(m(a.r, b.r), m(a.g, b.g), m(a.b, b.b))
 }
 
-/// A steady colour for a site, from its host name.
-pub fn site_color(host: &str) -> Color {
-    const PALETTE: [Color; 8] = [
-        Color::rgb(66, 133, 244),
-        Color::rgb(219, 68, 55),
-        Color::rgb(15, 157, 88),
-        Color::rgb(171, 71, 188),
-        Color::rgb(0, 150, 136),
-        Color::rgb(239, 108, 0),
-        Color::rgb(92, 107, 192),
-        Color::rgb(124, 140, 40),
-    ];
-    let hash = host.bytes().fold(2_166_136_261u32, |h, b| {
-        (h ^ u32::from(b)).wrapping_mul(16_777_619)
-    });
-    PALETTE[(hash % PALETTE.len() as u32) as usize]
-}
-
-/// A profile's colour, the same wherever it is shown; private is purple.
-pub fn profile_color(profile: Option<crate::browser::ProfileId>) -> Color {
+/// A profile's colour, the same wherever it is shown; private uses the theme's.
+pub fn profile_color(theme: &Theme, profile: Option<crate::browser::ProfileId>) -> Color {
     const PALETTE: [Color; 6] = [
         Color::rgb(56, 104, 214),
         Color::rgb(30, 140, 100),
@@ -61,7 +127,7 @@ pub fn profile_color(profile: Option<crate::browser::ProfileId>) -> Color {
         Color::rgb(150, 120, 30),
     ];
     match profile {
-        None => color::PRIVATE,
+        None => theme.private,
         Some(p) => PALETTE[(p.get().saturating_sub(1) % PALETTE.len() as u64) as usize],
     }
 }
@@ -94,6 +160,15 @@ impl Area {
     pub fn rect(&self) -> Rect {
         Rect::new(self.x, self.y, self.w, self.h)
     }
+
+    /// The part of this area inside `other`; empty when they do not meet.
+    pub fn clipped(&self, other: Area) -> Area {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        let right = self.right().min(other.right());
+        let bottom = self.bottom().min(other.bottom());
+        Area::new(x, y, (right - x).max(0.0), (bottom - y).max(0.0))
+    }
 }
 
 pub fn fill_paint(c: Color) -> Paint {
@@ -102,6 +177,43 @@ pub fn fill_paint(c: Color) -> Paint {
 
 pub fn fill(ctx: &mut dyn DrawingContext, area: Area, c: Color) -> AureaResult<()> {
     ctx.draw_rect(area.rect(), &fill_paint(c))
+}
+
+/// `area` filled with corners of `radius`.
+pub fn round(ctx: &mut dyn DrawingContext, area: Area, radius: f32, c: Color) -> AureaResult<()> {
+    ctx.draw_round_rect(area.rect(), radius, &fill_paint(c))
+}
+
+/// The outline of `area` with corners of `radius`, drawn inside the area.
+pub fn round_outline(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    radius: f32,
+    width: f32,
+    c: Color,
+) -> AureaResult<()> {
+    let inset = width / 2.0;
+    let rect = Rect::new(
+        area.x + inset,
+        area.y + inset,
+        (area.w - width).max(0.0),
+        (area.h - width).max(0.0),
+    );
+    let paint = Paint::new()
+        .color(c)
+        .style(PaintStyle::Stroke)
+        .stroke_width(width);
+    ctx.draw_round_rect(rect, (radius - inset).max(0.0), &paint)
+}
+
+/// A soft shadow under `area`, as a card or popup casts it.
+pub fn shadow(ctx: &mut dyn DrawingContext, area: Area, radius: f32, c: Color) -> AureaResult<()> {
+    ctx.draw_shadow(area.rect(), radius, SHADOW_BLUR, c)
+}
+
+/// Clips what follows to `area` with rounded corners. Pair with `ctx.save()` and `ctx.restore()`.
+pub fn clip_round(ctx: &mut dyn DrawingContext, area: Area, radius: f32) -> AureaResult<()> {
+    ctx.clip_path(&Path::rounded_rect(area.rect(), radius))
 }
 
 pub fn outline(ctx: &mut dyn DrawingContext, area: Area, width: f32, c: Color) -> AureaResult<()> {
@@ -152,7 +264,7 @@ pub fn centred(
 }
 
 /// The longest prefix of `s` that fits `width`, with "…" when cut.
-fn fit(ctx: &mut dyn DrawingContext, s: &str, width: f32, font: &Font) -> AureaResult<String> {
+pub fn fit(ctx: &mut dyn DrawingContext, s: &str, width: f32, font: &Font) -> AureaResult<String> {
     if ctx.measure_text(s, font)?.width <= width {
         return Ok(s.to_string());
     }
@@ -168,4 +280,73 @@ fn fit(ctx: &mut dyn DrawingContext, s: &str, width: f32, font: &Font) -> AureaR
         }
     }
     Ok(chars[..lo].iter().chain(['…'].iter()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG relative luminance of an opaque colour.
+    fn luminance(c: Color) -> f64 {
+        let lin = |v: u8| {
+            let v = f64::from(v) / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+    }
+
+    /// WCAG contrast ratio between two opaque colours.
+    fn contrast(a: Color, b: Color) -> f64 {
+        let (la, lb) = (luminance(a), luminance(b));
+        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+    }
+
+    /// Text colours against the surfaces they sit on, with the least ratio each needs.
+    fn text_pairs(t: &Theme) -> Vec<(&'static str, Color, Color, f64)> {
+        let backgrounds = [
+            ("surface", t.surface),
+            ("page", t.page),
+            ("raised", t.raised),
+            ("field", t.field),
+            ("hover", t.hover),
+            ("pressed", t.pressed),
+        ];
+        let mut pairs = Vec::new();
+        for (_, bg) in backgrounds {
+            pairs.push(("text", t.text, bg, 4.5));
+            pairs.push(("dim", t.dim, bg, 3.0));
+            pairs.push(("faint", t.faint, bg, 3.0));
+        }
+        for bg in [t.surface, t.page, t.field] {
+            pairs.push(("error", t.error, bg, 4.5));
+            pairs.push(("warn", t.warn, bg, 4.5));
+            pairs.push(("accent", t.accent, bg, 4.5));
+        }
+        pairs.push(("private", t.private, t.surface, 4.5));
+        pairs.push(("on_accent", t.on_accent, t.accent, 4.5));
+        pairs
+    }
+
+    #[test]
+    fn both_themes_keep_text_readable() {
+        for (name, theme) in [("light", Theme::LIGHT), ("dark", Theme::DARK)] {
+            for (role, ink, bg, least) in text_pairs(&theme) {
+                let ratio = contrast(ink, bg);
+                assert!(ratio >= least, "{name} {role} on background is {ratio:.2}:1, needs {least}:1");
+            }
+        }
+    }
+
+    #[test]
+    fn the_system_choice_picks_a_theme() {
+        assert_eq!(Theme::of(false), Theme::LIGHT);
+        assert_eq!(Theme::of(true), Theme::DARK);
+    }
+
+    #[test]
+    fn clipping_an_area_keeps_only_the_overlap() {
+        let a = Area::new(0.0, 0.0, 10.0, 10.0);
+        assert_eq!(a.clipped(Area::new(5.0, 5.0, 10.0, 10.0)), Area::new(5.0, 5.0, 5.0, 5.0));
+        assert_eq!(a.clipped(Area::new(20.0, 0.0, 5.0, 5.0)).w, 0.0);
+    }
 }

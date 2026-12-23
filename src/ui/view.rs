@@ -1,9 +1,10 @@
 //! Window layout, hit testing and drawing.
 
 use aurea::AureaResult;
-use aurea::render::{DrawingContext, Font, FontWeight, Rect};
+use aurea::render::{Color, DrawingContext, Font, FontWeight, Rect};
 
-use super::draw::{self, Area, color};
+use super::draw::{self, Area, CARD_GAP, FOCUS_RING, POPUP_RADIUS, RADIUS, Theme};
+use super::icons::{self, Icon};
 use super::lang::Text;
 use super::text_input::TextInput;
 use super::{RenameTarget, Shell};
@@ -34,22 +35,27 @@ fn hover(shell: &mut Shell, hit: Hit, hovered: Option<Hit>) -> f32 {
 fn highlight(
     ctx: &mut dyn DrawingContext,
     area: Area,
-    under: aurea::render::Color,
+    under: Color,
     t: f32,
+    theme: &Theme,
 ) -> AureaResult<()> {
     if t <= 0.0 {
         return Ok(());
     }
-    draw::fill(ctx, area, draw::mix(under, color::HOVER, t))
+    draw::round(ctx, area, RADIUS, draw::mix(under, theme.hover, t))
 }
+
 const TOOLBAR: f32 = 46.0;
 const BUTTON: f32 = 32.0;
+/// Pitch of the tab rows; each row is two pixels shorter.
 const ROW: f32 = 34.0;
 const WORKSPACES_TOP: f32 = 40.0;
 const CHIP: f32 = 28.0;
 const NEW_TAB_TOP: f32 = 76.0;
-const ROWS_TOP: f32 = 118.0;
+const ROWS_TOP: f32 = 116.0;
 const CLOSE: f32 = 24.0;
+/// Where a row's text starts, after its icon.
+const TEXT_LEFT: f32 = 32.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hit {
@@ -75,6 +81,7 @@ pub struct Layout {
     pub forward: Area,
     pub reload: Area,
     pub omnibox: Area,
+    /// The page as a card: inset from the sidebar and the window's edges.
     pub page: Area,
     /// The console panel under the page, when open.
     pub console: Option<Area>,
@@ -93,34 +100,31 @@ pub fn layout((w, h): (f32, f32), console_open: bool) -> Layout {
     let top = (TOOLBAR - BUTTON) / 2.0;
     let button = |i: f32| Area::new(content_x + 8.0 + i * (BUTTON + 4.0), top, BUTTON, BUTTON);
     let omnibox_x = content_x + 8.0 + 3.0 * (BUTTON + 4.0) + 6.0;
+    let page = Area::new(
+        content_x + CARD_GAP,
+        TOOLBAR,
+        (w - content_x - 2.0 * CARD_GAP).max(0.0),
+        (h - TOOLBAR - console_h - CARD_GAP).max(0.0),
+    );
     Layout {
         sidebar: Area::new(0.0, 0.0, SIDEBAR, h),
         new_tab: Area::new(8.0, NEW_TAB_TOP, SIDEBAR - 16.0, ROW - 2.0),
         back: button(0.0),
         forward: button(1.0),
         reload: button(2.0),
-        omnibox: Area::new(omnibox_x, top, (w - omnibox_x - 12.0).max(0.0), BUTTON),
-        page: Area::new(
-            content_x,
-            TOOLBAR,
-            (w - content_x).max(0.0),
-            (h - TOOLBAR - console_h).max(0.0),
-        ),
+        omnibox: Area::new(omnibox_x, top, (w - CARD_GAP - omnibox_x).max(0.0), BUTTON),
+        page,
         console: console_open.then(|| {
-            Area::new(
-                content_x,
-                h - console_h,
-                (w - content_x).max(0.0),
-                console_h,
-            )
+            Area::new(page.x, h - console_h, page.w, (console_h - CARD_GAP).max(0.0))
         }),
     }
 }
 
-fn row(index: usize) -> Area {
+/// Tab row `index` as it sits when the list is scrolled down by `scroll`.
+fn row(index: usize, scroll: f32) -> Area {
     Area::new(
         8.0,
-        ROWS_TOP + index as f32 * ROW,
+        ROWS_TOP + index as f32 * ROW - scroll,
         SIDEBAR - 16.0,
         ROW - 2.0,
     )
@@ -147,8 +151,24 @@ fn downloads_top(height: f32, downloads: &[Download]) -> f32 {
     }
 }
 
+/// The area the tab rows are clipped to and scroll within.
+pub fn tab_list(height: f32, downloads: &[Download]) -> Area {
+    let end = if downloads.is_empty() {
+        height
+    } else {
+        downloads_top(height, downloads) - 8.0
+    };
+    Area::new(0.0, ROWS_TOP, SIDEBAR, (end - ROWS_TOP).max(0.0))
+}
+
+/// How far the tab list can scroll for `count` tabs in a window `height` tall.
+pub fn max_tab_scroll(height: f32, downloads: &[Download], count: usize) -> f32 {
+    let content = count as f32 * ROW - 2.0;
+    (content - tab_list(height, downloads).h).max(0.0)
+}
+
 fn profile_area() -> Area {
-    Area::new(8.0, 6.0, SIDEBAR - 16.0, 30.0)
+    Area::new(8.0, 4.0, SIDEBAR - 16.0, 32.0)
 }
 
 fn chip(index: usize) -> Area {
@@ -197,7 +217,7 @@ pub struct Hits {
 }
 
 impl Hits {
-    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32) -> Self {
+    fn new(size: (f32, f32), snapshot: &Snapshot, downloads: &[Download], zoom: f32, tab_scroll: f32) -> Self {
         let l = layout(size, false);
         let mut regions = vec![
             (l.back, Hit::Back),
@@ -224,14 +244,16 @@ impl Hits {
         if zoom != 1.0 {
             regions.insert(0, (zoom_area(&l), Hit::Zoom));
         }
-        let tabs_end = downloads_top(size.1, downloads);
+        let list = tab_list(size.1, downloads);
         for (i, tab) in snapshot.tabs.iter().enumerate() {
-            let area = row(i);
-            if area.bottom() > tabs_end {
-                break;
+            // Only the part of a row inside the list can be pointed at.
+            let full = row(i, tab_scroll);
+            let visible = full.clipped(list);
+            if visible.h <= 0.0 {
+                continue;
             }
-            regions.push((close_button(area), Hit::CloseTab(tab.id)));
-            regions.push((area, Hit::Tab(tab.id)));
+            regions.push((close_button(full).clipped(list), Hit::CloseTab(tab.id)));
+            regions.push((visible, Hit::Tab(tab.id)));
         }
         Self { regions }
     }
@@ -249,20 +271,43 @@ pub fn hit_test(
     snapshot: &Snapshot,
     downloads: &[Download],
     zoom: f32,
+    tab_scroll: f32,
     point: (f32, f32),
 ) -> Option<Hit> {
-    Hits::new(size, snapshot, downloads, zoom).at(point)
+    Hits::new(size, snapshot, downloads, zoom, tab_scroll).at(point)
 }
 
 /// The zoom indicator at the right end of the address field.
 fn zoom_area(l: &Layout) -> Area {
-    Area::new(l.omnibox.right() - 64.0, l.omnibox.y + 3.0, 60.0, (l.omnibox.h - 6.0).max(0.0))
+    Area::new(l.omnibox.right() - 64.0, l.omnibox.y + 4.0, 56.0, (l.omnibox.h - 8.0).max(0.0))
+}
+
+/// Moves the tab list so the selected row is on screen, when the selection has changed.
+fn reveal(shell: &mut Shell, snapshot: &Snapshot, list: Area) {
+    if shell.revealed == snapshot.selected {
+        return;
+    }
+    shell.revealed = snapshot.selected;
+    let Some(index) = snapshot
+        .selected
+        .and_then(|id| snapshot.tabs.iter().position(|t| t.id == id))
+    else {
+        return;
+    };
+    let top = index as f32 * ROW;
+    let bottom = top + ROW - 2.0;
+    if top < shell.tab_scroll {
+        shell.tab_scroll = top;
+    } else if bottom > shell.tab_scroll + list.h {
+        shell.tab_scroll = bottom - list.h;
+    }
 }
 
 pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> {
     shell.anim.frame();
     let size = (ctx.width() as f32, ctx.height() as f32);
     shell.size = size;
+    let theme = shell.theme();
     let l = layout(size, shell.console_open);
     shell.sync_viewport(l.page);
     let snapshot = shell.controller.snapshot();
@@ -270,16 +315,22 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let family = shell.lang.font_family();
     let ui = Font::new(family, 13.0);
     let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
-    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom);
+    let list = tab_list(size.1, shell.downloads.items());
+    reveal(shell, &snapshot, list);
+    shell.tab_scroll = shell
+        .tab_scroll
+        .clamp(0.0, max_tab_scroll(size.1, shell.downloads.items(), snapshot.tabs.len()));
+    shell.hits = Hits::new(size, &snapshot, shell.downloads.items(), zoom, shell.tab_scroll);
     let hovered = shell.hits.at(shell.mouse);
 
-    sidebar(ctx, &l, &snapshot, shell, hovered, &ui)?;
-    shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui)?;
-    zoom_indicator(ctx, &l, shell, hovered, &ui)?;
-    if let Some(caret) = rename_field(ctx, shell, &ui)? {
+    draw::fill(ctx, Area::new(0.0, 0.0, size.0, size.1), theme.surface)?;
+    sidebar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    shell.ime_area = toolbar(ctx, &l, &snapshot, shell, hovered, &ui, &theme)?;
+    if let Some(caret) = rename_field(ctx, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
     }
-    page(ctx, l.page, &snapshot, shell)?;
+    page(ctx, l.page, &snapshot, shell, &theme)?;
+    zoom_indicator(ctx, &l, shell, hovered, &ui, &theme)?;
     // A focused page field places the input method's candidate window beside it.
     #[cfg(feature = "celeris")]
     if shell.page_focus
@@ -291,15 +342,15 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         let scroll = shell.scroll_of(tab);
         shell.ime_area = Some(Rect::new(l.page.x + x, l.page.y + y - scroll, w, h));
     }
-    find_bar(ctx, &l, &snapshot, shell, &ui)?;
-    loading_bar(ctx, l.page, &snapshot, shell)?;
+    find_bar(ctx, &l, &snapshot, shell, &ui, &theme)?;
+    loading_bar(ctx, l.page, &snapshot, shell, &theme)?;
     if let Some(area) = l.console {
-        console(ctx, area, &snapshot, shell, &ui)?;
+        console(ctx, area, &snapshot, shell, &ui, &theme)?;
     }
     if shell.menu.is_some() {
         let t = shell.anim.to(Anim::Menu, 1.0, MENU_RATE);
         if let Some(menu) = &shell.menu {
-            menu.draw(ctx, size, shell.mouse, &ui, t)?;
+            menu.draw(ctx, size, shell.mouse, &ui, t, &theme)?;
         }
     }
     Ok(())
@@ -312,28 +363,18 @@ fn sidebar(
     shell: &mut Shell,
     hovered: Option<Hit>,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
-    draw::fill(ctx, l.sidebar, color::SIDEBAR)?;
-    draw::fill(
-        ctx,
-        Area::new(l.sidebar.right() - 1.0, 0.0, 1.0, l.sidebar.h),
-        color::BORDER,
-    )?;
-
     let profile = profile_area();
     let t = hover(shell, Hit::Profile, hovered);
-    highlight(ctx, profile, color::SIDEBAR, t)?;
-    let dot = draw::profile_color(snapshot.profile);
-    draw::fill(
-        ctx,
-        Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0),
-        dot,
-    )?;
+    highlight(ctx, profile, theme.surface, t, theme)?;
+    let dot = Area::new(profile.x + 8.0, profile.y + profile.h / 2.0 - 4.0, 8.0, 8.0);
+    draw::round(ctx, dot, 4.0, draw::profile_color(theme, snapshot.profile))?;
     let name = shell.profile_label();
-    let label = Area::new(profile.x + 24.0, profile.y, profile.w - 40.0, profile.h);
-    draw::label(ctx, &name, label, ui, color::DIM)?;
-    let caret = Area::new(profile.right() - 20.0, profile.y, 16.0, profile.h);
-    draw::centred(ctx, "▾", caret, ui, color::DIM)?;
+    let label = Area::new(profile.x + 24.0, profile.y, profile.w - 48.0, profile.h);
+    draw::label(ctx, &name, label, ui, theme.text)?;
+    let caret = Area::new(profile.right() - 24.0, profile.y, 16.0, profile.h);
+    icons::draw(ctx, caret, Icon::ChevronDown, theme.dim)?;
 
     for (i, workspace) in snapshot.workspaces.iter().enumerate() {
         let c = chip(i);
@@ -343,74 +384,109 @@ fn sidebar(
         let current = workspace.id == snapshot.workspace;
         let t = hover(shell, Hit::Workspace(workspace.id), hovered);
         if current {
-            draw::fill(ctx, c, color::SELECTED)?;
-            draw::outline(ctx, c, 2.0, color::ACCENT)?;
+            draw::round(ctx, c, RADIUS, theme.raised)?;
         } else {
-            highlight(ctx, c, color::SIDEBAR, t)?;
+            highlight(ctx, c, theme.surface, t, theme)?;
         }
-        let tint = if current { color::TEXT } else { color::DIM };
+        let tint = if current { theme.text } else { theme.dim };
         draw::centred(ctx, &chip_text(workspace, i), c, ui, tint)?;
         // Whose profile the workspace browses with.
         let dot = Area::new(c.right() - 7.0, c.bottom() - 7.0, 5.0, 5.0);
-        draw::fill(ctx, dot, draw::profile_color(workspace.profile))?;
+        draw::round(ctx, dot, 2.5, draw::profile_color(theme, workspace.profile))?;
     }
     let add = chip(snapshot.workspaces.len());
     if add.right() <= l.sidebar.right() {
         let t = hover(shell, Hit::NewWorkspace, hovered);
-        highlight(ctx, add, color::SIDEBAR, t)?;
-        draw::centred(ctx, "+", add, ui, color::DIM)?;
+        highlight(ctx, add, theme.surface, t, theme)?;
+        icons::draw(ctx, add, Icon::Plus, theme.dim)?;
     }
 
     let t = hover(shell, Hit::NewTab, hovered);
-    highlight(ctx, l.new_tab, color::SIDEBAR, t)?;
-    let plus = Area::new(l.new_tab.x + 10.0, l.new_tab.y, 16.0, l.new_tab.h);
-    draw::centred(ctx, "+", plus, ui, color::TEXT)?;
+    highlight(ctx, l.new_tab, theme.surface, t, theme)?;
+    let plus = Area::new(l.new_tab.x + 8.0, l.new_tab.y, icons::SIZE, l.new_tab.h);
+    icons::draw(ctx, plus, Icon::Plus, theme.text)?;
     let text = Area::new(
-        plus.right() + 8.0,
+        l.new_tab.x + TEXT_LEFT,
         l.new_tab.y,
-        l.new_tab.w - 40.0,
+        l.new_tab.w - TEXT_LEFT - 8.0,
         l.new_tab.h,
     );
-    draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, color::TEXT)?;
+    draw::label(ctx, shell.lang.text(Text::NewTab), text, ui, theme.text)?;
 
-    let tabs_end = downloads_top(l.sidebar.h, shell.downloads.items());
+    let list = tab_list(l.sidebar.h, shell.downloads.items());
+    ctx.save()?;
+    ctx.clip_rect(list.rect())?;
+    let result = tab_rows(ctx, &list, snapshot, shell, hovered, ui, theme);
+    let restored = ctx.restore();
+    result?;
+    restored?;
+    tab_scroll_thumb(ctx, list, snapshot.tabs.len(), shell, theme)?;
+    downloads(ctx, l.sidebar.h, shell, hovered, ui, theme)
+}
+
+/// The tab rows that fall inside `list`; the caller clips to it.
+fn tab_rows(
+    ctx: &mut dyn DrawingContext,
+    list: &Area,
+    snapshot: &Snapshot,
+    shell: &mut Shell,
+    hovered: Option<Hit>,
+    ui: &Font,
+    theme: &Theme,
+) -> AureaResult<()> {
     for (i, tab) in snapshot.tabs.iter().enumerate() {
-        let r = row(i);
-        if r.bottom() > tabs_end {
-            break;
+        let full = row(i, shell.tab_scroll);
+        if full.clipped(*list).h <= 0.0 {
+            continue;
         }
         let selected = snapshot.selected == Some(tab.id);
         let hot = matches!(hovered, Some(Hit::Tab(id) | Hit::CloseTab(id)) if id == tab.id);
         let row_hover = if hot { Some(Hit::Tab(tab.id)) } else { None };
         let t = hover(shell, Hit::Tab(tab.id), row_hover);
         if selected {
-            draw::fill(ctx, r, color::SELECTED)?;
-            draw::outline(ctx, r, 1.0, color::BORDER)?;
+            draw::round(ctx, full, RADIUS, theme.raised)?;
         } else {
-            highlight(ctx, r, color::SIDEBAR, t)?;
+            highlight(ctx, full, theme.surface, t, theme)?;
         }
-        site_icon(
-            ctx,
-            Area::new(r.x + 6.0, r.y + r.h / 2.0 - 8.0, 16.0, 16.0),
-            tab,
-            shell,
-        )?;
-        let text_w = r.w - 30.0 - if selected || hot { CLOSE + 4.0 } else { 0.0 };
-        let label = Area::new(r.x + 26.0, r.y, text_w, r.h);
-        draw::label(ctx, &tab_label(shell, tab), label, ui, color::TEXT)?;
-        if selected || hot {
-            let close = close_button(r);
+        let icon = Area::new(full.x + 8.0, full.y + (full.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        site_icon(ctx, icon, tab, shell, theme)?;
+        let shown_close = selected || hot;
+        let close_w = if shown_close { CLOSE + 4.0 } else { 0.0 };
+        let label = Area::new(full.x + TEXT_LEFT, full.y, full.w - TEXT_LEFT - close_w - 4.0, full.h);
+        draw::label(ctx, &tab_label(shell, tab), label, ui, theme.text)?;
+        if shown_close {
+            let close = close_button(full);
             let t = hover(shell, Hit::CloseTab(tab.id), hovered);
-            let under = if selected {
-                color::SELECTED
-            } else {
-                color::HOVER
-            };
-            highlight(ctx, close, under, t)?;
-            draw::centred(ctx, "×", close, ui, color::DIM)?;
+            let under = if selected { theme.raised } else { theme.hover };
+            if t > 0.0 {
+                draw::round(ctx, close, RADIUS, draw::mix(under, theme.pressed, t))?;
+            }
+            icons::draw(ctx, close, Icon::Close, theme.dim)?;
         }
     }
-    downloads(ctx, l.sidebar.h, shell, hovered, ui)
+    Ok(())
+}
+
+/// A thin thumb on the list's right edge while the pointer is over the list and it scrolls.
+fn tab_scroll_thumb(
+    ctx: &mut dyn DrawingContext,
+    list: Area,
+    count: usize,
+    shell: &Shell,
+    theme: &Theme,
+) -> AureaResult<()> {
+    let content = count as f32 * ROW - 2.0;
+    if content <= list.h || !list.contains(shell.mouse) {
+        return Ok(());
+    }
+    const INSET: f32 = 4.0;
+    const WIDTH: f32 = 4.0;
+    let track = (list.h - 2.0 * INSET).max(0.0);
+    let thumb_h = (list.h / content * track).max(24.0).min(track);
+    let fraction = (shell.tab_scroll / (content - list.h)).clamp(0.0, 1.0);
+    let y = list.y + INSET + fraction * (track - thumb_h);
+    let thumb = Area::new(list.right() - WIDTH - 2.0, y, WIDTH, thumb_h);
+    draw::round(ctx, thumb, WIDTH / 2.0, theme.scrim)
 }
 
 /// The latest downloads at the foot of the sidebar.
@@ -420,6 +496,7 @@ fn downloads(
     shell: &mut Shell,
     hovered: Option<Hit>,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
     let items: Vec<Download> = shell
         .downloads
@@ -432,70 +509,49 @@ fn downloads(
         return Ok(());
     }
     let top = downloads_top(height, &items);
-    draw::fill(
-        ctx,
-        Area::new(16.0, top, SIDEBAR - 32.0, 1.0),
-        color::BORDER,
-    )?;
-    let small = Font::new(shell.lang.font_family(), 11.0);
-    let header = Area::new(16.0, top + 2.0, SIDEBAR - 32.0, DOWNLOADS_HEADER - 2.0);
-    draw::label(
-        ctx,
-        shell.lang.text(Text::Downloads),
-        header,
-        &small,
-        color::DIM,
-    )?;
+    let small = Font::new(shell.lang.font_family(), 12.0);
+    let header = Area::new(16.0, top + 4.0, SIDEBAR - 32.0, DOWNLOADS_HEADER - 4.0);
+    draw::label(ctx, shell.lang.text(Text::Downloads), header, &small, theme.dim)?;
     for (r, download) in download_rows(height, &items) {
         let t = hover(shell, Hit::Download(download.id), hovered);
-        highlight(ctx, r, color::SIDEBAR, t)?;
-        let icon = Area::new(r.x + 6.0, r.y + r.h / 2.0 - 8.0, 16.0, 16.0);
-        let (glyph, mut tile, status) = match download.state {
-            DownloadState::Active => ("↓", color::ACCENT, Some(Text::Downloading)),
-            DownloadState::Done => ("↓", color::DIM, None),
-            DownloadState::Failed => ("!", color::ERROR, Some(Text::DownloadFailed)),
+        highlight(ctx, r, theme.surface, t, theme)?;
+        let (icon, mut tint, status) = match download.state {
+            DownloadState::Active => (Icon::Download, theme.accent, Some(Text::Downloading)),
+            DownloadState::Done => (Icon::Download, theme.dim, None),
+            DownloadState::Failed => (Icon::Warning, theme.error, Some(Text::DownloadFailed)),
         };
-        if download.state == DownloadState::Active {
+        if download.state == DownloadState::Active && !shell.reduced_motion {
             shell.anim.keep_busy();
             let pulse = (shell.anim.time() * 5.0).sin() * 0.5 + 0.5;
-            tile = draw::mix(tile, color::SIDEBAR, pulse * 0.5);
+            tint = draw::mix(tint, theme.surface, pulse * 0.5);
         }
-        draw::fill(ctx, icon, tile)?;
-        draw::centred(ctx, glyph, icon, &small, color::FIELD)?;
+        let glyph = Area::new(r.x + 8.0, r.y + (r.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+        icons::draw(ctx, glyph, icon, tint)?;
         let status_w = if status.is_some() { 76.0 } else { 0.0 };
-        let name = Area::new(r.x + 26.0, r.y, r.w - 30.0 - status_w, r.h);
-        draw::label(ctx, &download.name(), name, ui, color::TEXT)?;
+        let name = Area::new(r.x + TEXT_LEFT, r.y, r.w - TEXT_LEFT - status_w - 4.0, r.h);
+        draw::label(ctx, &download.name(), name, ui, theme.text)?;
         if let Some(status) = status {
-            let tint = if download.state == DownloadState::Failed {
-                color::ERROR
+            let ink = if download.state == DownloadState::Failed {
+                theme.error
             } else {
-                color::DIM
+                theme.dim
             };
-            let at = Area::new(r.right() - status_w, r.y, status_w - 4.0, r.h);
-            draw::label(ctx, shell.lang.text(status), at, &small, tint)?;
+            let at = Area::new(r.right() - status_w, r.y, status_w - 8.0, r.h);
+            draw::label(ctx, shell.lang.text(status), at, &small, ink)?;
         }
     }
     Ok(())
 }
 
-/// The host of a web URL, without `www.`.
-fn host(url: &str) -> Option<&str> {
-    let rest = url.split_once("://")?.1;
-    let host = rest.split(['/', '?', '#']).next()?;
-    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    (!host.is_empty()).then_some(host)
-}
-
-/// A tile with the site's initial, standing in for a favicon; it pulses
-/// while the page loads.
+/// A tab's favicon. Until it arrives, a loading ring while the page loads
+/// (still when reduced motion is on), and a globe otherwise.
 fn site_icon(
     ctx: &mut dyn DrawingContext,
     a: Area,
     tab: &TabSnapshot,
     shell: &mut Shell,
+    theme: &Theme,
 ) -> AureaResult<()> {
-    let small = Font::new(shell.lang.font_family(), 10.0);
     if let Some(icon) = tab
         .favicon
         .as_ref()
@@ -504,31 +560,25 @@ fn site_icon(
         let image = shell.images.favicon(tab.id, icon);
         return ctx.draw_image_rect(image, a.rect());
     }
-    let Some(host) = host(&tab.url).filter(|_| tab.state != LoadState::Internal) else {
-        draw::fill(ctx, a, color::HOVER)?;
-        return draw::centred(ctx, "+", a, &small, color::DIM);
-    };
-    let mut tile = draw::site_color(host);
     if tab.state == LoadState::Loading {
-        shell.anim.keep_busy();
-        let pulse = (shell.anim.time() * 5.0).sin() * 0.5 + 0.5;
-        tile = draw::mix(tile, color::SIDEBAR, pulse * 0.6);
+        let start = if shell.reduced_motion {
+            0.0
+        } else {
+            shell.anim.keep_busy();
+            (shell.anim.time() * 360.0 * 1.5) % 360.0
+        };
+        return icons::spinner(ctx, a, start, theme.accent);
     }
-    draw::fill(ctx, a, tile)?;
-    let letter: String = host
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().collect())
-        .unwrap_or_default();
-    draw::centred(ctx, &letter, a, &small, color::FIELD)
+    icons::draw(ctx, a, Icon::Globe, theme.dim)
 }
 
-/// A thin bar sliding along the top of the page while it loads.
+/// A thin bar under the toolbar while the page loads.
 fn loading_bar(
     ctx: &mut dyn DrawingContext,
     page: Area,
     snapshot: &Snapshot,
     shell: &mut Shell,
+    theme: &Theme,
 ) -> AureaResult<()> {
     if !snapshot
         .selected_tab()
@@ -537,7 +587,7 @@ fn loading_bar(
         return Ok(());
     }
     shell.anim.keep_busy();
-    let track = Area::new(page.x, page.y, page.w, 2.0);
+    let track = Area::new(page.x, TOOLBAR - 2.0, page.w, 2.0);
     let phase = (shell.anim.time() * 0.8).fract();
     let width = page.w * 0.3;
     let x = page.x + (phase * 1.3 - 0.3) * page.w;
@@ -547,7 +597,7 @@ fn loading_bar(
         draw::fill(
             ctx,
             Area::new(left, track.y, right - left, track.h),
-            color::ACCENT,
+            theme.accent,
         )?;
     }
     Ok(())
@@ -568,52 +618,58 @@ fn toolbar(
     shell: &mut Shell,
     hovered: Option<Hit>,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<Option<Rect>> {
-    let bar = Area::new(l.page.x, 0.0, l.page.w, TOOLBAR);
-    draw::fill(ctx, bar, color::TOOLBAR)?;
-    draw::fill(
-        ctx,
-        Area::new(bar.x, TOOLBAR - 1.0, bar.w, 1.0),
-        color::BORDER,
-    )?;
-
     let tab = snapshot.selected_tab();
     let can_back = tab.is_some_and(|t| t.can_go_back);
     let can_forward = tab.is_some_and(|t| t.can_go_forward);
     let loading = tab.is_some_and(|t| t.state == LoadState::Loading);
-    let arrows = Font::new(shell.lang.font_family(), 16.0);
     let t = hover(shell, Hit::Back, hovered);
-    button(ctx, l.back, "←", can_back, t, &arrows)?;
+    button(ctx, l.back, Icon::Back, can_back, t, theme)?;
     let t = hover(shell, Hit::Forward, hovered);
-    button(ctx, l.forward, "→", can_forward, t, &arrows)?;
-    let reload = if loading { "×" } else { "↻" };
+    button(ctx, l.forward, Icon::Forward, can_forward, t, theme)?;
+    let reload = if loading { Icon::Stop } else { Icon::Reload };
     let can_reload = tab.is_some_and(|t| t.state != LoadState::Internal);
     let t = hover(shell, Hit::Reload, hovered);
-    button(ctx, l.reload, reload, can_reload, t, &arrows)?;
+    button(ctx, l.reload, reload, can_reload, t, theme)?;
 
     let field = l.omnibox;
-    draw::fill(ctx, field, color::FIELD)?;
+    draw::round(ctx, field, RADIUS, theme.field)?;
     if shell.editing {
-        draw::outline(ctx, field, 2.0, color::ACCENT)?;
+        draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
     } else {
-        draw::outline(ctx, field, 1.0, color::BORDER)?;
-    }
-    let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
-    if shell.editing {
-        let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        return text_field(ctx, field, inner, &mut shell.omnibox, hint, ui).map(Some);
+        draw::round_outline(ctx, field, RADIUS, 1.0, theme.border)?;
     }
     let shown = tab
         .filter(|t| t.state != LoadState::Internal)
         .map(|t| t.url.clone())
         .unwrap_or_default();
+    security_icon(ctx, field, &shown, theme)?;
+    let inner = Area::new(field.x + 32.0, field.y, field.w - 44.0, field.h);
+    if shell.editing {
+        let hint = shell.lang.text(Text::OmniboxPlaceholder);
+        return text_field(ctx, field, inner, &mut shell.omnibox, hint, ui, theme).map(Some);
+    }
     if shown.is_empty() {
         let hint = shell.lang.text(Text::OmniboxPlaceholder);
-        draw::label(ctx, hint, inner, ui, color::FAINT)?;
+        draw::label(ctx, hint, inner, ui, theme.faint)?;
     } else {
-        origin(ctx, inner, &shown, shell, ui)?;
+        origin(ctx, inner, &shown, shell, ui, theme)?;
     }
     Ok(None)
+}
+
+/// The icon at the start of the address field: a lock for `https`, a warning
+/// for `http`, a globe for other pages and a search glyph where there is no page.
+fn security_icon(ctx: &mut dyn DrawingContext, field: Area, url: &str, theme: &Theme) -> AureaResult<()> {
+    let area = Area::new(field.x + 8.0, field.y + (field.h - icons::SIZE) / 2.0, icons::SIZE, icons::SIZE);
+    let (icon, tint) = match url.split_once("://").map(|(scheme, _)| scheme) {
+        Some("https") => (Icon::Lock, theme.dim),
+        Some("http") => (Icon::Warning, theme.warn),
+        Some(_) => (Icon::Globe, theme.dim),
+        None => (Icon::Search, theme.faint),
+    };
+    icons::draw(ctx, area, icon, tint)
 }
 
 /// The address at rest: the host stands out, the rest is quiet, `https://`
@@ -624,19 +680,20 @@ fn origin(
     url: &str,
     shell: &Shell,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
     let Some((scheme, rest)) = url.split_once("://") else {
-        return draw::label(ctx, url, inner, ui, color::TEXT);
+        return draw::label(ctx, url, inner, ui, theme.text);
     };
     let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (host, path) = rest.split_at(host_end);
     let mut x = inner.x;
     if scheme == "http" {
         let tag = shell.lang.text(Text::NotSecure);
-        let w = ctx.measure_text(tag, ui)?.width + 12.0;
-        let chip = Area::new(x - 4.0, inner.y + 8.0, w, inner.h - 16.0);
-        draw::fill(ctx, chip, draw::mix(color::FIELD, color::ERROR, 0.12))?;
-        draw::centred(ctx, tag, chip, ui, color::ERROR)?;
+        let w = ctx.measure_text(tag, ui)?.width + 16.0;
+        let chip = Area::new(x, inner.y + 6.0, w, inner.h - 12.0);
+        draw::round(ctx, chip, RADIUS, draw::mix(theme.field, theme.warn, 0.14))?;
+        draw::centred(ctx, tag, chip, ui, theme.warn)?;
         x = chip.right() + 8.0;
     } else if scheme != "https" {
         let prefix = format!("{scheme}://");
@@ -645,7 +702,7 @@ fn origin(
             &prefix,
             Area::new(x, inner.y, inner.right() - x, inner.h),
             ui,
-            color::DIM,
+            theme.dim,
         )?;
         x += ctx.measure_text(&prefix, ui)?.width;
     }
@@ -655,7 +712,7 @@ fn origin(
         host,
         Area::new(x, inner.y, inner.right() - x, inner.h),
         ui,
-        color::TEXT,
+        theme.text,
     )?;
     let x = x + host_w;
     if !path.is_empty() && x < inner.right() {
@@ -664,7 +721,7 @@ fn origin(
             path,
             Area::new(x, inner.y, inner.right() - x, inner.h),
             ui,
-            color::DIM,
+            theme.dim,
         )?;
     }
     Ok(())
@@ -679,6 +736,7 @@ fn text_field(
     input: &mut TextInput,
     placeholder: &str,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<Rect> {
     input.edit.clamp(&input.text);
     let preedit = input.edit.preedit();
@@ -723,12 +781,12 @@ fn text_field(
                 draw::fill(
                     ctx,
                     Area::new(x + left, line.y, right - left, line.h),
-                    aurea::render::Color::rgb(200, 218, 250),
+                    draw::mix(theme.field, theme.accent, 0.3),
                 )?;
             }
         }
         if shown.is_empty() {
-            draw::label(ctx, placeholder, inner, ui, color::FAINT)?;
+            draw::label(ctx, placeholder, inner, ui, theme.faint)?;
         } else {
             draw::text(
                 ctx,
@@ -736,7 +794,7 @@ fn text_field(
                 x,
                 inner.y + (inner.h - ui.size) / 2.0,
                 ui,
-                color::TEXT,
+                theme.text,
             )?;
         }
         if composing {
@@ -744,11 +802,11 @@ fn text_field(
                 draw::fill(
                     ctx,
                     Area::new(x + left, line.bottom() - 2.0, right - left, 2.0),
-                    color::TEXT,
+                    theme.text,
                 )?;
             }
         }
-        draw::fill(ctx, Area::new(caret_x, line.y, 1.0, line.h), color::TEXT)
+        draw::fill(ctx, Area::new(caret_x, line.y, 1.0, line.h), theme.text)
     })();
     let restored = ctx.restore();
     result?;
@@ -764,6 +822,7 @@ fn zoom_indicator(
     shell: &Shell,
     hovered: Option<Hit>,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
     let zoom = shell.zoom_of(shell.selected());
     if zoom == 1.0 {
@@ -771,14 +830,15 @@ fn zoom_indicator(
     }
     let area = zoom_area(l);
     let hover = hovered == Some(Hit::Zoom);
-    draw::fill(ctx, area, if hover { color::HOVER } else { color::FIELD })?;
+    draw::round(ctx, area, RADIUS, if hover { theme.hover } else { theme.field })?;
     let percent = format!("{}%", (zoom * 100.0).round());
-    draw::label(ctx, &percent, area, ui, color::ACCENT)?;
+    draw::centred(ctx, &percent, area, ui, theme.accent)?;
     if hover {
-        let tip = Area::new(area.right() - 200.0, TOOLBAR + 4.0, 200.0, 24.0);
-        draw::fill(ctx, tip, color::TEXT)?;
+        let tip = Area::new(area.right() - 200.0, TOOLBAR + 6.0, 200.0, 32.0);
+        draw::shadow(ctx, tip, POPUP_RADIUS, theme.shadow)?;
+        draw::round(ctx, tip, POPUP_RADIUS, theme.raised)?;
         let hint = shell.lang.text(Text::ZoomReset);
-        draw::label(ctx, hint, Area::new(tip.x + 8.0, tip.y, tip.w - 16.0, tip.h), ui, color::FIELD)?;
+        draw::label(ctx, hint, Area::new(tip.x + 12.0, tip.y, tip.w - 24.0, tip.h), ui, theme.text)?;
     }
     Ok(())
 }
@@ -791,6 +851,7 @@ fn find_bar(
     snapshot: &Snapshot,
     shell: &mut Shell,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
     let scroll = snapshot.selected_tab().map_or(0.0, |t| shell.scroll_of(t.id));
     let placeholder = shell.lang.text(Text::FindPlaceholder);
@@ -802,14 +863,15 @@ fn find_bar(
         if area.y < page.y || area.bottom() > page.bottom() {
             continue;
         }
-        let c = if index == find.current { color::ACCENT } else { color::FAINT };
+        let c = if index == find.current { theme.accent } else { theme.faint };
         draw::outline(ctx, area, 2.0, c)?;
     }
-    let bar = Area::new(page.right() - 300.0, page.y + 8.0, 288.0, 28.0);
-    draw::fill(ctx, bar, color::FIELD)?;
-    draw::outline(ctx, bar, 1.0, color::BORDER)?;
-    let inner = Area::new(bar.x + 6.0, bar.y, bar.w - 96.0, bar.h);
-    let caret = text_field(ctx, bar, inner, &mut find.input, placeholder, ui)?;
+    let bar = Area::new(page.right() - 304.0, page.y + 8.0, 296.0, 32.0);
+    draw::shadow(ctx, bar, POPUP_RADIUS, theme.shadow)?;
+    draw::round(ctx, bar, POPUP_RADIUS, theme.raised)?;
+    draw::round_outline(ctx, bar, POPUP_RADIUS, FOCUS_RING, theme.accent)?;
+    let inner = Area::new(bar.x + 10.0, bar.y, bar.w - 110.0, bar.h);
+    let caret = text_field(ctx, bar, inner, &mut find.input, placeholder, ui, theme)?;
     let count = if find.input.text.is_empty() {
         String::new()
     } else if find.matches.is_empty() {
@@ -817,7 +879,9 @@ fn find_bar(
     } else {
         format!("{}/{}", find.current + 1, find.matches.len())
     };
-    draw::label(ctx, &count, Area::new(bar.right() - 86.0, bar.y, 80.0, bar.h), ui, color::DIM)?;
+    let w = ctx.measure_text(&count, ui)?.width;
+    let count_area = Area::new(bar.right() - 12.0 - w, bar.y, w, bar.h);
+    draw::label(ctx, &count, count_area, ui, theme.dim)?;
     shell.ime_area = Some(caret);
     Ok(())
 }
@@ -836,66 +900,82 @@ fn rename_field(
     ctx: &mut dyn DrawingContext,
     shell: &mut Shell,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<Option<Rect>> {
     let Some(rename) = &mut shell.rename else {
         return Ok(None);
     };
     let field = rename_area(rename.target);
-    draw::fill(ctx, field, color::FIELD)?;
-    draw::outline(ctx, field, 2.0, color::ACCENT)?;
-    let inner = Area::new(field.x + 10.0, field.y, field.w - 20.0, field.h);
+    draw::round(ctx, field, RADIUS, theme.field)?;
+    draw::round_outline(ctx, field, RADIUS, FOCUS_RING, theme.accent)?;
+    let inner = Area::new(field.x + 12.0, field.y, field.w - 24.0, field.h);
     let hint = match rename.target {
         RenameTarget::Profile(_) => shell.lang.text(Text::ProfileName),
         RenameTarget::Workspace(_) => shell.lang.text(Text::WorkspaceName),
     };
-    text_field(ctx, field, inner, &mut rename.input, hint, ui).map(Some)
+    text_field(ctx, field, inner, &mut rename.input, hint, ui, theme).map(Some)
 }
 
 /// A toolbar button; `hot` is its eased hover, 0..1.
 fn button(
     ctx: &mut dyn DrawingContext,
     a: Area,
-    glyph: &str,
+    icon: Icon,
     enabled: bool,
     hot: f32,
-    font: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
     if enabled {
-        highlight(ctx, a, color::TOOLBAR, hot)?;
+        highlight(ctx, a, theme.surface, hot, theme)?;
     }
-    let c = if enabled { color::TEXT } else { color::FAINT };
-    draw::centred(ctx, glyph, a, font, c)
+    let c = if enabled { theme.text } else { theme.faint };
+    icons::draw(ctx, a, icon, c)
 }
 
+/// The page card: its shadow, what the page shows, and a hairline edge.
 fn page(
     ctx: &mut dyn DrawingContext,
     a: Area,
     snapshot: &Snapshot,
     shell: &Shell,
+    theme: &Theme,
+) -> AureaResult<()> {
+    draw::shadow(ctx, a, RADIUS, theme.shadow)?;
+    let shown = page_content(ctx, a, snapshot, shell, theme);
+    draw::round_outline(ctx, a, RADIUS, 1.0, theme.border)?;
+    shown
+}
+
+fn page_content(
+    ctx: &mut dyn DrawingContext,
+    a: Area,
+    snapshot: &Snapshot,
+    shell: &Shell,
+    theme: &Theme,
 ) -> AureaResult<()> {
     let family = shell.lang.font_family();
     let Some(tab) = snapshot.selected_tab() else {
-        return draw::fill(ctx, a, color::PAGE);
+        return draw::round(ctx, a, RADIUS, theme.page);
     };
     match &tab.state {
-        LoadState::Internal => new_tab_page(ctx, a, shell),
+        LoadState::Internal => new_tab_page(ctx, a, shell, theme),
         LoadState::Failed(message) => {
-            message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell)
+            message_page(ctx, a, shell.lang.text(Text::LoadFailed), message, shell, theme)
         }
-        LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell),
+        LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell, theme),
         LoadState::Loading | LoadState::Ready | LoadState::Unloaded => {
-            if shell.paint_frame(ctx, a, tab.id, family)? {
+            if shell.paint_frame(ctx, a, tab.id, family, theme)? {
                 return Ok(());
             }
-            draw::fill(ctx, a, color::PAGE)?;
+            draw::round(ctx, a, RADIUS, theme.page)?;
             let ui = Font::new(family, 14.0);
-            draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, color::DIM)
+            draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, theme.dim)
         }
     }
 }
 
-fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell) -> AureaResult<()> {
-    draw::fill(ctx, a, color::PAGE)?;
+fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell, theme: &Theme) -> AureaResult<()> {
+    draw::round(ctx, a, RADIUS, theme.page)?;
     let family = shell.lang.font_family();
     let title = Font::new(family, 40.0).weight(FontWeight::Bold);
     let hint = Font::new(family, 14.0);
@@ -905,7 +985,7 @@ fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell) -> AureaRe
         "Rune",
         Area::new(a.x, mid - 50.0, a.w, 50.0),
         &title,
-        color::TEXT,
+        theme.text,
     )?;
     let line = Area::new(a.x, mid + 10.0, a.w, 24.0);
     draw::centred(
@@ -913,7 +993,7 @@ fn new_tab_page(ctx: &mut dyn DrawingContext, a: Area, shell: &Shell) -> AureaRe
         shell.lang.text(Text::NewTabHint),
         line,
         &hint,
-        color::DIM,
+        theme.dim,
     )
 }
 
@@ -923,25 +1003,26 @@ fn message_page(
     headline: &str,
     detail: &str,
     shell: &Shell,
+    theme: &Theme,
 ) -> AureaResult<()> {
-    draw::fill(ctx, a, color::PAGE)?;
+    draw::round(ctx, a, RADIUS, theme.page)?;
     let family = shell.lang.font_family();
     let big = Font::new(family, 20.0).weight(FontWeight::Bold);
     let small = Font::new(family, 13.0);
     let x = a.x + 48.0;
     let y = a.y + a.h * 0.3;
-    draw::text(ctx, headline, x, y, &big, color::TEXT)?;
+    draw::text(ctx, headline, x, y, &big, theme.text)?;
     if !detail.is_empty() {
         draw::label(
             ctx,
             detail,
             Area::new(x, y + 36.0, a.w - 96.0, 20.0),
             &small,
-            color::ERROR,
+            theme.error,
         )?;
     }
     let hint = shell.lang.text(Text::ReloadHint);
-    draw::text(ctx, hint, x, y + 64.0, &small, color::DIM)
+    draw::text(ctx, hint, x, y + 64.0, &small, theme.dim)
 }
 
 /// Messages from the selected page's scripts, newest at the bottom.
@@ -951,11 +1032,11 @@ fn console(
     snapshot: &Snapshot,
     shell: &Shell,
     ui: &Font,
+    theme: &Theme,
 ) -> AureaResult<()> {
-    draw::fill(ctx, a, color::TOOLBAR)?;
-    draw::fill(ctx, Area::new(a.x, a.y, a.w, 1.0), color::BORDER)?;
-    let title = Area::new(a.x + 12.0, a.y + 4.0, a.w - 24.0, 22.0);
-    draw::label(ctx, shell.lang.text(Text::Console), title, ui, color::DIM)?;
+    draw::round(ctx, a, RADIUS, theme.raised)?;
+    let title = Area::new(a.x + 12.0, a.y + 8.0, a.w - 24.0, 22.0);
+    draw::label(ctx, shell.lang.text(Text::Console), title, ui, theme.dim)?;
 
     let mono_family = if cfg!(windows) {
         "Consolas"
@@ -965,14 +1046,14 @@ fn console(
         "DejaVuSansMono"
     };
     let mono = Font::new(mono_family, 12.0);
-    let body = Area::new(a.x + 12.0, a.y + 30.0, a.w - 24.0, a.h - 36.0);
+    let body = Area::new(a.x + 12.0, a.y + 34.0, a.w - 24.0, a.h - 42.0);
     let lines = snapshot
         .selected
         .and_then(|t| shell.console.get(&t))
         .map_or(&[][..], Vec::as_slice);
     if lines.is_empty() {
         let empty = shell.lang.text(Text::NoConsoleMessages);
-        return draw::text(ctx, empty, body.x, body.y, &mono, color::FAINT);
+        return draw::text(ctx, empty, body.x, body.y, &mono, theme.faint);
     }
     let fits = (body.h / CONSOLE_LINE).floor().max(0.0) as usize;
     let start = lines.len().saturating_sub(fits);
@@ -981,9 +1062,9 @@ fn console(
     let mut result = Ok(());
     for (i, (level, message)) in lines[start..].iter().enumerate() {
         let tint = match level.as_str() {
-            "error" => color::ERROR,
-            "warn" => color::WARN,
-            _ => color::TEXT,
+            "error" => theme.error,
+            "warn" => theme.warn,
+            _ => theme.text,
         };
         let y = body.y + i as f32 * CONSOLE_LINE;
         // One row per message: line breaks inside it become spaces.
@@ -1000,6 +1081,34 @@ fn console(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Command;
+    use crate::browser::DEFAULT_PROFILE;
+    use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
+    use crate::ui::lang::Lang;
+
+    const WINDOW: (f32, f32) = (1280.0, 820.0);
+
+    fn workspace(name: &str, tabs: usize, selected: usize) -> WorkspaceRecord {
+        WorkspaceRecord {
+            name: name.to_string(),
+            profile: Some(DEFAULT_PROFILE),
+            tabs: (0..tabs)
+                .map(|i| TabRecord {
+                    url: format!("https://t{i}.example/"),
+                    title: format!("Tab {i}"),
+                    pinned: false,
+                })
+                .collect(),
+            selected: Some(selected),
+        }
+    }
+
+    fn shell_with_tabs(count: usize, selected: usize) -> Shell {
+        let session = Session { workspaces: vec![workspace("", count, selected)], current: 0 };
+        let (mut shell, _) = Shell::for_test(session, Lang::En);
+        shell.size = WINDOW;
+        shell
+    }
 
     #[test]
     fn workspace_hits_only_cover_visible_chips() {
@@ -1017,12 +1126,56 @@ mod tests {
                 })
                 .collect(),
         };
-        let hits = Hits::new((1280.0, 820.0), &snapshot, &[], 1.0);
+        let hits = Hits::new((1280.0, 820.0), &snapshot, &[], 1.0, 0.0);
         assert_eq!(
             hits.at((20.0, 50.0)),
             Some(Hit::Workspace(WorkspaceId::new(1)))
         );
         assert_eq!(hits.at((260.0, 50.0)), None);
         assert!(hits.regions.len() < 15);
+    }
+
+    #[test]
+    fn the_last_of_forty_tabs_is_reachable_by_scrolling() {
+        let mut shell = shell_with_tabs(40, 0);
+        let last = shell.controller.snapshot().tabs[39].id;
+        let list = tab_list(WINDOW.1, &[]);
+        // Unscrolled, the last row lies below the list.
+        let below = (100.0, list.bottom() + 40.0);
+        assert_eq!(hit_test(WINDOW, &shell.controller.snapshot(), &[], 1.0, 0.0, below), None);
+        assert!(shell.scroll_tabs(10_000.0));
+        assert_eq!(shell.tab_scroll, max_tab_scroll(WINDOW.1, &[], 40));
+        let snapshot = shell.controller.snapshot();
+        let point = (100.0, list.bottom() - 10.0);
+        assert_eq!(hit_test(WINDOW, &snapshot, &[], 1.0, shell.tab_scroll, point), Some(Hit::Tab(last)));
+    }
+
+    #[test]
+    fn clicks_on_scrolled_rows_select_their_tab() {
+        let mut shell = shell_with_tabs(40, 0);
+        assert!(shell.scroll_tabs(300.0));
+        let snapshot = shell.controller.snapshot();
+        let target = snapshot.tabs[20].id;
+        let r = row(20, shell.tab_scroll);
+        shell.mouse = (r.x + 40.0, r.y + r.h / 2.0);
+        assert!(shell.click(aurea::MouseButton::Left, aurea::Modifiers::default(), 1));
+        assert_eq!(shell.controller.selected(), Some(target));
+    }
+
+    #[test]
+    fn a_selected_tab_is_scrolled_into_view() {
+        let mut shell = shell_with_tabs(40, 0);
+        let list = tab_list(WINDOW.1, &[]);
+        let far = shell.controller.snapshot().tabs[35].id;
+        shell.command(Command::SelectTab(far));
+        let snapshot = shell.controller.snapshot();
+        reveal(&mut shell, &snapshot, list);
+        let r = row(35, shell.tab_scroll);
+        assert_eq!(r.clipped(list).h, r.h, "the row is wholly inside the list");
+    }
+
+    #[test]
+    fn a_short_list_does_not_scroll() {
+        assert_eq!(max_tab_scroll(WINDOW.1, &[], 3), 0.0);
     }
 }

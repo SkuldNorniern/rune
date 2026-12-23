@@ -4,6 +4,7 @@
 mod app;
 mod draw;
 mod find;
+mod icons;
 mod images;
 mod lang;
 mod menu;
@@ -29,7 +30,7 @@ use crate::engine::{EngineEvent, EventQueue};
 use crate::storage::SessionWriter;
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
-use draw::Area;
+use draw::{Appearance, Area, Theme};
 use lang::{Lang, Text};
 use menu::{DownloadAction, MenuAction};
 use text_input::{Edit, TextInput};
@@ -125,6 +126,16 @@ pub struct Shell {
     /// Whether the pointer was last reported over the page.
     page_hover: bool,
     viewport_sent: Option<Viewport>,
+    /// The colours the user picked, or the system's.
+    appearance: Appearance,
+    /// Whether the system is in dark mode, as last reported.
+    system_dark: bool,
+    /// Whether the system asks for less motion: rings stop turning.
+    reduced_motion: bool,
+    /// How far the tab list is scrolled down, in pixels.
+    tab_scroll: f32,
+    /// The selected tab the list was last scrolled to show.
+    revealed: Option<TabId>,
     writer: Option<SessionWriter>,
     saved_revision: Option<u64>,
 }
@@ -477,6 +488,15 @@ impl Shell {
         self.command(Command::PagePointerMove { x, y });
     }
 
+    /// The colours to draw with: the user's choice, or the system's.
+    fn theme(&self) -> Theme {
+        match self.appearance {
+            Appearance::System => Theme::of(self.system_dark),
+            Appearance::Light => Theme::LIGHT,
+            Appearance::Dark => Theme::DARK,
+        }
+    }
+
     /// Paints the engine's latest frame for `tab`. False if there is none.
     fn paint_frame(
         &self,
@@ -484,15 +504,26 @@ impl Shell {
         _area: Area,
         _tab: TabId,
         _family: &str,
+        _theme: &Theme,
     ) -> AureaResult<bool> {
         #[cfg(feature = "celeris")]
         if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
             let scroll = self.scroll_of(_tab);
             let images = self.surfaces.as_ref().and_then(|s| s.images(_tab));
             page::paint(_ctx, _area, &frame, images.as_deref(), scroll, _family)?;
+            page::scroll_thumb(_ctx, _area, &frame, scroll, _theme)?;
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Scrolls the tab list by `dy` pixels, within its ends. True when it moved.
+    fn scroll_tabs(&mut self, dy: f32) -> bool {
+        let count = self.controller.snapshot().tabs.len();
+        let max = view::max_tab_scroll(self.size.1, self.downloads.items(), count);
+        let before = self.tab_scroll;
+        self.tab_scroll = (self.tab_scroll + dy).clamp(0.0, max);
+        self.tab_scroll != before
     }
 
     /// Scrolls the selected page by `dy` pixels. The engine keeps the offset
@@ -598,6 +629,11 @@ impl Shell {
                 // Ctrl with the wheel zooms the page and never reaches it.
                 self.page.contains(self.mouse) && scroll.delta_y != 0.0 && self.zoom_step(scroll.delta_y > 0.0)
             }
+            WindowEvent::Scroll(scroll)
+                if view::tab_list(self.size.1, self.downloads.items()).contains(self.mouse) =>
+            {
+                self.scroll_tabs(-scroll.delta_y as f32)
+            }
             WindowEvent::Scroll(scroll) => {
                 // The engine dispatches the wheel and scrolls unless the page prevents it.
                 if self.page.contains(self.mouse)
@@ -617,6 +653,10 @@ impl Shell {
                 modifiers.shift,
                 modifiers.alt,
             ),
+            WindowEvent::ThemeChanged { dark } => {
+                self.system_dark = *dark;
+                true
+            }
             _ => false,
         }
     }
@@ -985,7 +1025,7 @@ impl Shell {
         }
         let snapshot = self.controller.snapshot();
         let zoom = self.zoom_of(snapshot.selected_tab().map(|t| t.id));
-        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.mouse);
+        let hit = view::hit_test(self.size, &snapshot, self.downloads.items(), zoom, self.tab_scroll, self.mouse);
         let was_editing = std::mem::replace(&mut self.editing, false);
         let tab = self.selected();
         // Chrome takes the keyboard back; a click on the page gives it to the page below.
@@ -1359,6 +1399,11 @@ impl Shell {
             size: (800.0, 600.0),
             page: Area::new(0.0, 80.0, 800.0, 520.0),
             page_hover: false,
+            appearance: Appearance::System,
+            system_dark: false,
+            reduced_motion: false,
+            tab_scroll: 0.0,
+            revealed: None,
             viewport_sent: None,
             writer: None,
             saved_revision: None,
@@ -1815,7 +1860,6 @@ mod pointer_tests {
         assert_eq!(clamp_to_area(page, (-30.0, 50.0)), (0.0, 80.0));
         assert_eq!(clamp_to_area(page, (900.0, 700.0)), (799.0, 599.0));
     }
-    use crate::engine::fake::FakeEngine;
 
     fn shell() -> (Shell, crate::engine::fake::FakeLog) {
         Shell::for_test(crate::browser::session::Session::default(), Lang::En)

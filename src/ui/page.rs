@@ -4,11 +4,16 @@ use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, Font};
 use celeris::rendering::{DisplayItem, DisplayList};
 
-use super::draw::{self, Area, color};
+use super::draw::{self, Area, RADIUS, Theme};
 
-const SCROLLBAR: f32 = 8.0;
+// The page's own colours: a web page keeps its light look whatever the window's theme.
+const PAGE_WHITE: Color = Color::rgb(255, 255, 255);
 const PLACEHOLDER: Color = Color::rgb(210, 214, 220);
-const THUMB: Color = Color::rgb(190, 194, 200);
+const ALT_TEXT: Color = Color::rgb(84, 90, 100);
+const BUTTON_FACE: Color = Color::rgb(247, 248, 250);
+const BUTTON_EDGE: Color = Color::rgb(216, 219, 224);
+const BUTTON_INK: Color = Color::rgb(30, 32, 36);
+const THUMB_WIDTH: f32 = 4.0;
 
 /// The `href` of the link at `point`, in page content coordinates.
 pub fn link_at(list: &DisplayList, point: (f32, f32)) -> Option<&str> {
@@ -65,6 +70,7 @@ pub fn content_height(list: &DisplayList) -> f32 {
     })
 }
 
+/// Paints `list` scrolled by `scroll` into the card `area`, clipped to its rounded corners.
 pub fn paint(
     ctx: &mut dyn DrawingContext,
     area: Area,
@@ -73,12 +79,12 @@ pub fn paint(
     scroll: f32,
     family: &str,
 ) -> AureaResult<()> {
-    draw::fill(ctx, area, color::PAGE)?;
+    draw::round(ctx, area, RADIUS, PAGE_WHITE)?;
     let small = Font::new(family, 12.0);
     let (top, bottom) = (scroll, scroll + area.h);
 
     ctx.save()?;
-    ctx.clip_rect(area.rect())?;
+    draw::clip_round(ctx, area, RADIUS)?;
     ctx.translate(area.x, area.y - scroll)?;
     let mut result = Ok(());
     // Inside a transformed group the item's position is in layout coordinates, not on the
@@ -97,16 +103,28 @@ pub fn paint(
         }
     }
     ctx.restore()?;
-    result?;
+    result
+}
 
+/// The thin scroll thumb at the card's right edge, when the page is taller than the card.
+pub fn scroll_thumb(
+    ctx: &mut dyn DrawingContext,
+    area: Area,
+    list: &DisplayList,
+    scroll: f32,
+    theme: &Theme,
+) -> AureaResult<()> {
     let content = content_height(list);
-    if content > area.h && area.h > 0.0 {
-        let thumb_h = (area.h / content * area.h).max(24.0);
-        let thumb_y = area.y + scroll / (content - area.h) * (area.h - thumb_h);
-        let thumb = Area::new(area.right() - SCROLLBAR - 3.0, thumb_y, SCROLLBAR, thumb_h);
-        draw::fill(ctx, thumb, THUMB)?;
+    if content <= area.h || area.h <= 0.0 {
+        return Ok(());
     }
-    Ok(())
+    const INSET: f32 = 4.0;
+    let track = (area.h - 2.0 * INSET).max(0.0);
+    let thumb_h = (area.h / content * track).max(24.0).min(track);
+    let fraction = (scroll / (content - area.h)).clamp(0.0, 1.0);
+    let thumb_y = area.y + INSET + fraction * (track - thumb_h);
+    let thumb = Area::new(area.right() - THUMB_WIDTH - INSET, thumb_y, THUMB_WIDTH, thumb_h);
+    draw::round(ctx, thumb, THUMB_WIDTH / 2.0, theme.scrim)
 }
 
 fn item_paint(
@@ -175,7 +193,7 @@ fn item_paint(
             }
             let area = Area::new(*x, *y, width.max(1.0), height.max(1.0));
             draw::outline(ctx, area, 1.0, PLACEHOLDER)?;
-            draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, color::DIM)
+            draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, ALT_TEXT)
         }
         // Link regions are for hit testing; underlines come as rectangles.
         DisplayItem::Link { .. } | DisplayItem::Control { .. } => Ok(()),
@@ -285,9 +303,9 @@ fn item_paint(
                 return Ok(());
             }
             let area = Area::new(*x, *y, width.max(1.0), height.max(1.0));
-            draw::fill(ctx, area, color::TOOLBAR)?;
-            draw::outline(ctx, area, 1.0, color::BORDER)?;
-            draw::centred(ctx, text, area, small, color::TEXT)
+            draw::fill(ctx, area, BUTTON_FACE)?;
+            draw::outline(ctx, area, 1.0, BUTTON_EDGE)?;
+            draw::centred(ctx, text, area, small, BUTTON_INK)
         }
     }
 }
