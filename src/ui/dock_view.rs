@@ -120,8 +120,32 @@ pub(super) fn blend_theme(theme: &Theme, colour: (u8, u8, u8)) -> Theme {
     let ink = dock::ink_for(colour);
     let ink = aurea::render::Color::rgb(ink.0, ink.1, ink.2);
     let surface = aurea::render::Color::rgb(r, g, b);
-    // The accent mark keeps its colour only where it reads on the blend; else it turns to ink.
-    Theme { surface, text: ink, dim: ink, faint: ink, accent: draw::mark_on(theme.accent, surface), ..*theme }
+    // Fields and hovered buttons are the page's colour with a little ink in it, so a dark theme puts
+    // no black field on a white bar.
+    let toned = |ink_share: f32| draw::mix(surface, ink, ink_share);
+    let is_dark = ink.r > 127;
+    Theme {
+        surface,
+        field: toned(0.07),
+        hover: toned(0.11),
+        pressed: toned(0.16),
+        border: toned(0.15),
+        text: ink,
+        dim: ink,
+        faint: ink,
+        // The accent mark keeps its colour only where it reads on the blend; else it turns to ink.
+        accent: draw::mark_on(theme.accent, surface),
+        ..Theme::of(is_dark)
+    }
+}
+
+#[test]
+fn a_dark_theme_puts_no_dark_field_on_a_light_bar() {
+    let light = |c: aurea::render::Color| u32::from(c.r) + u32::from(c.g) + u32::from(c.b) > 382;
+    let bar = blend_theme(&Theme::DARK, (248, 249, 250));
+    assert!(light(bar.field) && light(bar.hover) && !light(bar.text) && !bar.is_dark);
+    let bar = blend_theme(&Theme::LIGHT, (20, 20, 24));
+    assert!(!light(bar.field) && !light(bar.hover) && light(bar.text) && bar.is_dark);
 }
 
 /// The tab a site's icon shows: the selected one when it is on the site, else its first.

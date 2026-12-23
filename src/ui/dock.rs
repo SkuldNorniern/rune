@@ -395,6 +395,13 @@ pub fn floating_island() -> bool {
     state().is_some_and(|st| !st.hidden && st.settings.bar_style == BarStyle::Floating)
 }
 
+/// The height of the fixed bar when it runs along the top of the window.
+pub fn top_strip(size: (f32, f32)) -> Option<f32> {
+    let st = state().filter(|st| !st.hidden && st.settings.bar_style == BarStyle::Fixed)?;
+    let bar = controls(size)?.0.bar;
+    (!is_vertical(st.settings.bar_edge) && bar.y <= 0.0).then_some(bar.h)
+}
+
 /// Whether the dock is the layout on screen.
 pub fn active() -> bool {
     state().is_some()

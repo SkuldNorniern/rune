@@ -623,11 +623,18 @@ fn caption_bar(ctx: &mut dyn DrawingContext, shell: &Shell, theme: &Theme, shown
     let buttons = caption_buttons(shell.size);
     let theme = &match blend {
         Some(colour) => {
+            let band = super::dock_view::blend_theme(theme, colour);
             if let (Some((_, first)), Some((_, last))) = (buttons.first(), buttons.last()) {
-                let band = super::dock_view::blend_theme(theme, colour);
-                draw::fill(ctx, first.union(*last), band.surface)?;
+                let corner = first.union(*last);
+                match super::dock::top_strip(shell.size) {
+                    // The strip along the top goes on behind the buttons.
+                    Some(h) => draw::fill(ctx, Area::new(corner.x, 0.0, corner.w, h.max(corner.h)), band.surface)?,
+                    // Over the page the band comes and goes with its buttons.
+                    None if shown > 0.0 => draw::fill(ctx, corner, draw::tint(band.surface, (255.0 * shown).round() as u8))?,
+                    None => {}
+                }
             }
-            super::dock_view::blend_theme(theme, colour)
+            band
         }
         None => *theme,
     };
