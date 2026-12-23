@@ -477,14 +477,23 @@ mod tests {
             browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
             browser.set_viewport_size(1280, 800);
             browser.set_language(crate::engine::celeris::page_language());
+            if std::env::var_os("CELERIS_PROFILE").is_some() {
+                let _ = celeris::logger::init(log::LevelFilter::Info);
+            }
+            let started = std::time::Instant::now();
+            let phase = |name: &str| eprintln!("shot: {name} done at {:.1} s", started.elapsed().as_secs_f32());
             let (frame, content) = browser.load_url(&url).await.unwrap();
+            phase("load");
             for _ in 0..150 {
                 browser.pump();
                 std::thread::sleep(std::time::Duration::from_millis(16));
             }
+            phase("pump");
             // The scripts pumped above changed the page after the load frame was made.
             browser.load_images().await;
+            phase("images");
             let frame = browser.reflow().unwrap_or(frame);
+            phase("layout");
             let mut images = crate::engine::celeris::PageImages::new();
             for item in frame.items() {
                 if let DisplayItem::Image { url, data: Some(data), .. } = item
