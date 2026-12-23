@@ -456,3 +456,59 @@ fn oneline_pictures() {
         }
     }
 }
+
+/// Rough frame costs and idle behaviour: the CPU rasterizer draws the window a few
+/// dozen times per state and prints the average. Run with `--nocapture`.
+#[test]
+#[ignore = "Measures frame costs; run with --ignored --nocapture"]
+fn frame_costs() {
+    use std::time::Instant;
+    const FRAMES: u32 = 60;
+    let (mut shell, _log) = sample(Lang::En, ThemeChoice::Light);
+    let size = WINDOW;
+    let _ = render(&mut shell, size);
+    let _ = render(&mut shell, size);
+    let idle_busy = shell.anim.busy();
+    let mut time = |label: &str, shell: &mut Shell, step: &dyn Fn(&mut Shell, u32)| {
+        let start = Instant::now();
+        for i in 0..FRAMES {
+            step(shell, i);
+            let _ = render(shell, size);
+        }
+        let per = start.elapsed().as_secs_f64() * 1000.0 / f64::from(FRAMES);
+        eprintln!("{label}: {per:.2} ms per frame (CPU rasterizer, {}x{})", size.0, size.1);
+    };
+    time("idle window", &mut shell, &|_, _| {});
+    eprintln!("animation busy while idle: {idle_busy} (selected loading: {}, tip: {:?}, ghosts: {})", shell.controller.snapshot().selected_tab().map(|t| t.state == crate::browser::tab::LoadState::Loading).unwrap_or(false), shell.tip.is_some(), shell.ghosts.len());
+    time("hover a tab", &mut shell, &|s, i| {
+        s.mouse = (100.0, 130.0 + (i % 2) as f32 * 36.0);
+    });
+    shell.mouse = (0.0, 0.0);
+    time("panel open (typing)", &mut shell, &|s, _| {
+        s.editing = true;
+        s.omnibox = TextInput::start("rust");
+    });
+    shell.editing = false;
+    time("tab switch", &mut shell, &|s, i| {
+        let ids: Vec<_> = s.controller.snapshot().tabs.iter().map(|t| t.id).collect();
+        let _ = s.command(Command::SelectTab(ids[(i as usize % 2) + 1]));
+    });
+    let (mut empty, _log) = Shell::for_test(sample_session(), Lang::En);
+    let _ = render(&mut empty, size);
+    let _ = render(&mut empty, size);
+    let idle_session = Session {
+        workspaces: vec![WorkspaceRecord {
+            name: String::new(),
+            profile: Some(DEFAULT_PROFILE),
+            tabs: vec![TabRecord { url: crate::browser::navigation::NEW_TAB_URL.to_string(), title: String::new(), pinned: false }],
+            selected: Some(0),
+        }],
+        current: 0,
+    };
+    let (mut settled, _log) = Shell::for_test(idle_session, Lang::En);
+    settled.anim.set_instant(true);
+    let _ = render(&mut settled, size);
+    let _ = render(&mut settled, size);
+    eprintln!("settled new-tab window busy: {}", settled.anim.busy());
+    eprintln!("sample window (loading tab) busy: {}", empty.anim.busy());
+}

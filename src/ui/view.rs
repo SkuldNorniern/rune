@@ -881,7 +881,6 @@ fn ghost_rows(
         kept.push((key, row, title));
     }
     shell.ghosts = kept;
-    shell.anim.keep_busy();
     Ok(())
 }
 
