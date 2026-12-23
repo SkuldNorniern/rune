@@ -23,6 +23,8 @@ pub const COLLAPSED: f32 = 56.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Anim {
     Hover(Hit),
+    /// The memory notice, fading in.
+    Notice,
     Menu,
     /// The suggestion popup, fading in.
     Popup,
@@ -125,6 +127,8 @@ pub enum Hit {
     /// The console panel's Clear and close buttons.
     ConsoleClear,
     ConsoleClose,
+    /// The notice's close cross.
+    NoticeClose,
 }
 
 pub struct Layout {
@@ -326,6 +330,7 @@ impl Hits {
         let mut regions: Vec<(Area, Hit)> = Vec::new();
         if let Some(notice) = l.notice {
             regions.push((super::dock::notice_reload(notice), Hit::MemoryReload));
+            regions.push((super::dock::notice_close(notice), Hit::NoticeClose));
         }
         if let Some(console) = l.console {
             let parts = super::dock::console_parts(console);
@@ -495,9 +500,12 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
         shell.ime_area = Some(caret);
     }
     page(ctx, l.page, &snapshot, shell, &theme)?;
+    // The notice fades in whenever it appears, and out of sight when it goes.
+    let fade = shell.anim.to(Anim::Notice, if l.notice.is_some() { 1.0 } else { 0.0 });
     if let Some(card) = l.notice {
-        let hot = shell.anim.to(Anim::Hover(Hit::MemoryReload), if hovered == Some(Hit::MemoryReload) { 1.0 } else { 0.0 });
-        notice(ctx, card, shell, floating, hot, &theme)?;
+        let reload = shell.anim.to(Anim::Hover(Hit::MemoryReload), if hovered == Some(Hit::MemoryReload) { 1.0 } else { 0.0 });
+        let close = shell.anim.to(Anim::Hover(Hit::NoticeClose), if hovered == Some(Hit::NoticeClose) { 1.0 } else { 0.0 });
+        notice(ctx, card, shell, fade, (reload, close), &theme)?;
     }
     if snapshot.selected_tab().is_some_and(|t| t.state == LoadState::Internal)
         && let Some(caret) = new_tab_content(ctx, &l, &snapshot, shell, &ui, &theme)?
@@ -1699,20 +1707,33 @@ fn page_content(
     }
 }
 
-/// The memory notice: a card when floating, else a strip; its text is cut to the room left
-/// by the Reload button.
-fn notice(ctx: &mut dyn DrawingContext, card: Area, shell: &Shell, floating: bool, hot: f32, theme: &Theme) -> AureaResult<()> {
-    surface(ctx, card, floating, theme)?;
+/// The memory notice: a small island card with a warning icon, one line of text, a quiet Reload
+/// and a close cross. `fade` is 0 hidden to 1 shown; the card slides down as it fades in.
+fn notice(ctx: &mut dyn DrawingContext, card: Area, shell: &Shell, fade: f32, hot: (f32, f32), theme: &Theme) -> AureaResult<()> {
+    let card = Area::new(card.x, card.y - (1.0 - fade) * 6.0, card.w, card.h);
+    let radius = super::dock_view::ISLAND_RADIUS;
+    draw::shadow(ctx, card, radius, theme.shadow)?;
+    draw::round(ctx, card, radius, draw::mix(theme.page, theme.surface, fade))?;
+    draw::round_outline(ctx, card, radius, 1.0, draw::mix(theme.page, theme.border, fade))?;
     let ui = Font::new(shell.lang.font_family(), 13.0);
-    let button = super::dock::notice_reload(card);
-    let text = Area::new(card.x + 16.0, card.y, (button.x - 8.0 - card.x - 16.0).max(0.0), card.h);
-    draw::label(ctx, shell.lang.text(Text::MemoryStopped), text, &ui, theme.text)?;
-    if hot > 0.0 {
-        draw::round(ctx, button, RADIUS, draw::mix(theme.field, theme.pressed, hot))?;
-    } else {
-        draw::round(ctx, button, RADIUS, theme.field)?;
+    let reload = super::dock::notice_reload(card);
+    let close = super::dock::notice_close(card);
+    icons::draw(ctx, super::dock::notice_icon(card), Icon::Warning, theme.warn)?;
+    draw::label(ctx, shell.lang.text(Text::MemoryStopped), super::dock::notice_text(card), &ui, theme.text)?;
+    // The Reload button is quiet: text in the accent, a faint fill only under the pointer.
+    if hot.0 > 0.0 {
+        draw::round(ctx, reload, RADIUS, draw::mix(theme.surface, theme.hover, hot.0))?;
     }
-    draw::centred(ctx, shell.lang.text(Text::ButtonReload), button, &ui, theme.text)
+    draw::centred(ctx, shell.lang.text(Text::ButtonReload), reload, &ui, theme.accent)?;
+    if hot.1 > 0.0 {
+        draw::round(ctx, close, RADIUS, draw::mix(theme.surface, theme.hover, hot.1))?;
+    }
+    icons::draw(ctx, centred_in(close, icons::SIZE), Icon::Close, theme.dim)
+}
+
+/// A square of `side` centred in `a`.
+fn centred_in(a: Area, side: f32) -> Area {
+    Area::new(a.x + (a.w - side) / 2.0, a.y + (a.h - side) / 2.0, side, side)
 }
 
 /// A card's surface: an island with a shadow and border when floating, else a flat strip with
@@ -2099,6 +2120,7 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), shown: Shown,
     let l = layout(size, shown, sb);
     match hit {
         Hit::MemoryReload => return l.notice.map(super::dock::notice_reload),
+        Hit::NoticeClose => return l.notice.map(super::dock::notice_close),
         Hit::ConsoleClear => return l.console.map(|c| super::dock::console_parts(c).clear),
         Hit::ConsoleClose => return l.console.map(|c| super::dock::console_parts(c).close),
         _ => {}

@@ -137,6 +137,8 @@ pub struct Shell {
     console: HashMap<TabId, Vec<(String, String)>>,
     /// How far the console's lines are scrolled up from the newest, in pixels.
     console_scroll: f32,
+    /// The tab whose memory notice the user closed; it shows again after the next stop.
+    notice_dismissed: Option<TabId>,
     /// What this window's pages downloaded.
     downloads: Downloads,
     images: images::Images,
@@ -1845,6 +1847,10 @@ impl Shell {
                 self.console_scroll = 0.0;
                 true
             }
+            (MouseButton::Left, Some(Hit::NoticeClose)) => {
+                self.notice_dismissed = self.selected();
+                true
+            }
             (MouseButton::Left, Some(Hit::ConsoleClose)) => {
                 self.console_open = false;
                 self.console_scroll = 0.0;
@@ -2303,28 +2309,40 @@ impl Shell {
         }
         let max = (sites.saturating_sub(1) as f32 * dock::CELL).max(0.0);
         self.site_scroll = self.site_scroll.clamp(0.0, max);
+        if !snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory) {
+            self.notice_dismissed = None;
+        }
         if !settings.hide_on_scroll {
             self.dock_hidden = false;
         }
-        dock::set_state(Some(dock::State {
-            settings,
-            sites,
-            downloads: !self.downloads.items().is_empty(),
-            scroll: self.site_scroll,
-            captions: view::CAPTIONS,
-            hidden: self.dock_hidden && settings.hide_on_scroll,
-            page_scroll: self.page_scroll,
-            shown: self.shown_of(snapshot),
-        }));
+        let (downloads, scroll, captions, hidden, page_scroll) = (!self.downloads.items().is_empty(), self.site_scroll, view::CAPTIONS, self.dock_hidden && settings.hide_on_scroll, self.page_scroll);
+        let state = |shown| dock::State { settings, sites, downloads, scroll, captions, hidden, page_scroll, shown };
+        let mut shown = self.shown_of(snapshot);
+        dock::set_state(Some(state(shown)));
+        // The find bar and an open site's panel share the room: when the bar cannot clear the
+        // panel, the panel closes.
+        if self.find.is_some()
+            && let Some((frame, _)) = dock::controls(self.size)
+            && let Some(open) = dock_view::pages(self.size, snapshot, self.open_site.as_deref())
+        {
+            let p = open.panel;
+            let bar = view::find_area(frame.room, Some(p));
+            if bar.x < p.right() && p.x < bar.right() && bar.y < p.bottom() && p.y < bar.bottom() {
+                self.open_site = None;
+                shown.panel = false;
+                dock::set_state(Some(state(shown)));
+            }
+        }
     }
 
     /// The cards over the page for `snapshot`: the memory notice of a page stopped for memory,
     /// and the console when open.
     pub(super) fn shown_of(&self, snapshot: &Snapshot) -> dock::Shown {
         let notice = snapshot.selected_tab().is_some_and(|t| {
-            t.stopped_for_memory && matches!(t.state, LoadState::Loading | LoadState::Ready | LoadState::Unloaded)
+            let dismissed = self.notice_dismissed == Some(t.id);
+            !dismissed && t.stopped_for_memory && matches!(t.state, LoadState::Loading | LoadState::Ready | LoadState::Unloaded)
         });
-        dock::Shown { notice, console: self.console_open }
+        dock::Shown { panel: self.open_site.is_some(), notice, console: self.console_open }
     }
 
     /// `shown_of` for the current snapshot.
@@ -2599,6 +2617,7 @@ impl Shell {
             next_ghost: 0,
             console: HashMap::new(),
             console_scroll: 0.0,
+            notice_dismissed: None,
             downloads: Default::default(),
             images: Default::default(),
             hits: Default::default(),

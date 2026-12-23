@@ -37,20 +37,25 @@ pub const CAPTION_ISLAND_H: f32 = 34.0;
 pub const CAPTION_BAND: f32 = 44.0;
 /// The longest a floating part gets along its edge.
 pub const FLOAT_MAX: f32 = 980.0;
-/// The memory notice: a card when floating, a strip at the page's top when fixed.
-pub const NOTICE_H: f32 = 44.0;
+/// The memory notice card: its height and its widest.
+pub const NOTICE_H: f32 = 40.0;
+pub const NOTICE_MAX_W: f32 = 420.0;
 /// The console panel's most height; it takes at most half the room above the bar.
 pub const CONSOLE_H: f32 = 200.0;
 /// The margin of a card from the window's edge, and the title row of the console.
 pub const CARD_INSET: f32 = 12.0;
 pub const CONSOLE_HEAD: f32 = 36.0;
+/// The least console height that still shows a line or two.
+const CONSOLE_MIN: f32 = 64.0;
 /// The height of one console line.
 pub const CONSOLE_LINE: f32 = 18.0;
 const CONSOLE_BUTTON: f32 = 22.0;
 const CONSOLE_CLEAR_W: f32 = 60.0;
-/// The reload button of the notice.
-const NOTICE_BUTTON_W: f32 = 92.0;
+const NOTICE_PAD: f32 = 12.0;
+const NOTICE_ICON: f32 = 16.0;
+const NOTICE_RELOAD_W: f32 = 84.0;
 const NOTICE_BUTTON_H: f32 = 28.0;
+const NOTICE_CLOSE: f32 = 24.0;
 
 /// A control of the dock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +99,8 @@ pub struct Frame {
 /// Which cards the window shows over the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Shown {
+    /// A site panel is open: its room is kept clear of the console.
+    pub panel: bool,
     pub notice: bool,
     pub console: bool,
 }
@@ -206,14 +213,14 @@ pub struct Cards {
 
 /// The cards of a page area with no dock: strips at its top and bottom.
 pub fn cards_in(page: Area, shown: Shown) -> Cards {
-    cards(page, page, false, Area::new(0.0, 0.0, 0.0, 0.0), shown)
+    cards(page, page, false, Area::new(0.0, 0.0, 0.0, 0.0), shown, 0.0)
 }
 
 /// Places the cards. `base` is what the dock leaves: floating, the window less the islands
 /// (the page still covers the window); fixed, the page. Floating cards sit inset from the
 /// window and the islands, clear of the window buttons' island. Fixed ones are strips at the
 /// page's top and bottom, and the page gives them up.
-fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown) -> Cards {
+fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, reserve: f32) -> Cards {
     if floating {
         let mut free = base;
         if caption.w > 0.0 {
@@ -229,51 +236,64 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown) 
         let top = side(free.y > 0.5);
         let bottom = side(free.bottom() < window.bottom() - 0.5);
         let inner = Area::new(free.x + left, free.y + top, (free.w - left - right).max(0.0), (free.h - top - bottom).max(0.0));
-        let notice = shown.notice.then(|| Area::new(inner.x, inner.y, inner.w, NOTICE_H.min(inner.h)));
-        let used = notice.map_or(0.0, |n| n.h + FLOAT_GAP);
-        let console_h = if shown.console { CONSOLE_H.min(((inner.h - used) * 0.5).max(0.0)) } else { 0.0 };
-        let console = shown.console.then(|| Area::new(inner.x, inner.bottom() - console_h, inner.w, console_h));
+        let notice = shown.notice.then(|| notice_card(inner, 0.0));
         let top_room = notice.map_or(inner.y, |n| n.bottom() + FLOAT_GAP);
+        let console_h = console_height(inner.bottom() - top_room, reserve);
+        let console = (shown.console && console_h > 0.0).then(|| Area::new(inner.x, inner.bottom() - console_h, inner.w, console_h));
         let bottom_room = console.map_or(inner.bottom(), |c| c.y - FLOAT_GAP);
         let room = Area::new(inner.x, top_room, inner.w, (bottom_room - top_room).max(0.0));
         let page_bottom = console.map_or(window.bottom(), |c| c.y - FLOAT_GAP);
         let page = Area::new(window.x, window.y, window.w, (page_bottom - window.y).max(0.0));
         return Cards { page, notice, console, room };
     }
-    let mut page = base;
-    let notice = shown.notice.then(|| {
-        let mut strip = Area::new(page.x, page.y, page.w, NOTICE_H.min(page.h));
-        // The window buttons' band keeps its corner: the strip stops at its edge.
-        if caption.w > 0.0 && caption.bottom() > strip.y && caption.x < strip.right() {
-            strip.w = (caption.x - strip.x).max(0.0);
-        }
-        page.y += strip.h;
-        page.h -= strip.h;
-        strip
-    });
-    let console = shown.console.then(|| {
-        let h = CONSOLE_H.min(page.h / 2.0);
-        page.h -= h;
-        Area::new(page.x, page.bottom(), page.w, h)
-    });
-    // Panels and the find bar keep below the window buttons' band too.
-    let mut room = page;
-    if caption.w > 0.0 && caption.bottom() > room.y {
-        room.h = (room.bottom() - caption.bottom()).max(0.0);
-        room.y = caption.bottom();
+    // Fixed: the page is not pushed by the notice; the card floats at the page's top, below the
+    // window buttons' band. The console keeps its strip at the page's bottom.
+    let mut region = base;
+    if caption.w > 0.0 && caption.bottom() > region.y {
+        region.h = (region.bottom() - caption.bottom()).max(0.0);
+        region.y = caption.bottom();
     }
+    let notice = shown.notice.then(|| notice_card(region, CARD_INSET));
+    let top_room = notice.map_or(region.y, |n| n.bottom() + FLOAT_GAP).max(region.y);
+    let mut page = base;
+    let console_h = console_height(base.bottom() - top_room, reserve);
+    let console = (shown.console && console_h > 0.0).then(|| {
+        page.h -= console_h;
+        Area::new(page.x, page.bottom(), page.w, console_h)
+    });
+    let room = Area::new(page.x, top_room, page.w, (page.bottom() - top_room).max(0.0));
     Cards { page, notice, console, room }
 }
 
+/// The console's height in `avail` px of room, keeping `reserve` px for a panel: at most half of
+/// what is left, and none when that is too short to read.
+fn console_height(avail: f32, reserve: f32) -> f32 {
+    let h = CONSOLE_H.min(((avail - reserve) * 0.5).max(0.0));
+    if h < CONSOLE_MIN { 0.0 } else { h }
+}
+
+/// The room a horizontal site panel needs above or below the sites, kept clear of the console.
+fn panel_reserve(settings: &Settings, shown: Shown) -> f32 {
+    if shown.panel && !is_vertical(settings.sites_edge) { PAGE_CARD_H + 2.0 * PANEL_PAD + FLOAT_GAP } else { 0.0 }
+}
+
+/// The notice card: centred in `region` at its top, `top` below it, and at most NOTICE_MAX_W wide.
+fn notice_card(region: Area, top: f32) -> Area {
+    let w = (region.w - 2.0 * CARD_INSET).clamp(0.0, NOTICE_MAX_W);
+    let h = NOTICE_H.min((region.h - top).max(0.0));
+    Area::new(region.x + (region.w - w) / 2.0, region.y + top, w, h)
+}
+
 /// The frame with its cards placed in the room the dock leaves.
-fn with_cards(frame: Frame, window: Area, base: Area, floating: bool, shown: Shown) -> Frame {
-    let c = cards(window, base, floating, frame.caption, shown);
+fn with_cards(frame: Frame, window: Area, base: Area, floating: bool, shown: Shown, reserve: f32) -> Frame {
+    let c = cards(window, base, floating, frame.caption, shown, reserve);
     Frame { page: c.page, notice: c.notice, console: c.console, room: c.room, ..frame }
 }
 
 /// The rectangles of the dock for a window of `size`, with the cards `shown`.
 pub fn frame_shown(size: (f32, f32), settings: &Settings, sites: usize, captions: f32, shown: Shown) -> Frame {
     let (w, h) = size;
+    let reserve = panel_reserve(settings, shown);
     let window = Area::new(0.0, 0.0, w, h);
     let fused = settings.sites_edge == settings.bar_edge;
     // Vertical edges are cut first, so a horizontal strip never runs under a column.
@@ -296,7 +316,7 @@ pub fn frame_shown(size: (f32, f32), settings: &Settings, sites: usize, captions
         if fused {
             let strip = float(&mut rest, window, settings.bar_edge, FLOAT_MAX, settings.bar_place, BAR_MARGIN, caption, false);
             let frame = Frame { sites: strip, bar: strip, page: window, fused, caption, notice: None, console: None, room: window };
-            return with_cards(frame, window, rest, true, shown);
+            return with_cards(frame, window, rest, true, shown, reserve);
         }
         for (edge, is_sites) in order {
             let (natural, margin) = if is_sites { (sites_natural(sites), SITES_MARGIN) } else { (FLOAT_MAX, BAR_MARGIN) };
@@ -310,12 +330,12 @@ pub fn frame_shown(size: (f32, f32), settings: &Settings, sites: usize, captions
             }
         }
         let frame = Frame { sites: sites_strip, bar: bar_strip, page: window, fused, caption, notice: None, console: None, room: window };
-        return with_cards(frame, window, rest, true, shown);
+        return with_cards(frame, window, rest, true, shown, reserve);
     }
     if fused {
         let strip = fixed_strip(&mut rest, settings.bar_edge, caption);
         let frame = Frame { sites: strip, bar: strip, page: rest, fused, caption, notice: None, console: None, room: rest };
-        return with_cards(frame, window, rest, false, shown);
+        return with_cards(frame, window, rest, false, shown, reserve);
     }
     for (edge, is_sites) in order {
         let strip = fixed_strip(&mut rest, edge, caption);
@@ -326,7 +346,7 @@ pub fn frame_shown(size: (f32, f32), settings: &Settings, sites: usize, captions
         }
     }
     let frame = Frame { sites: sites_strip, bar: bar_strip, page: rest, fused, caption, notice: None, console: None, room: rest };
-    with_cards(frame, window, rest, false, shown)
+    with_cards(frame, window, rest, false, shown, reserve)
 }
 
 /// A fixed strip at `edge`; it keeps clear of the window buttons' band in the top right.
@@ -415,7 +435,7 @@ pub fn controls(size: (f32, f32)) -> Option<(Frame, Vec<(Control, Area)>)> {
         let zero = Area::new(0.0, 0.0, 0.0, 0.0);
         let window = Area::new(0.0, 0.0, size.0, size.1);
         let bare = Frame { sites: zero, bar: zero, page: window, room: window, notice: None, console: None, ..frame };
-        frame = with_cards(bare, window, window, true, st.shown);
+        frame = with_cards(bare, window, window, true, st.shown, panel_reserve(&st.settings, st.shown));
         return Some((frame, Vec::new()));
     }
     let bar_vertical = is_vertical(st.settings.bar_edge);
@@ -538,9 +558,28 @@ pub fn reveal_page(frame: &Frame, sites_edge: Edge, cell: Area, count: usize, in
     scroll.clamp(0.0, max_page_scroll(frame.room, sites_edge, count))
 }
 
-/// The memory notice's Reload button, at the right end of the notice.
+/// The notice's close cross at its right end.
+pub fn notice_close(notice: Area) -> Area {
+    Area::new(notice.right() - NOTICE_PAD + 4.0 - NOTICE_CLOSE, notice.y + (notice.h - NOTICE_CLOSE) / 2.0, NOTICE_CLOSE, NOTICE_CLOSE)
+}
+
+/// The notice's quiet Reload button, left of the close cross. Its width never shrinks.
 pub fn notice_reload(notice: Area) -> Area {
-    Area::new(notice.right() - CARD_INSET - NOTICE_BUTTON_W, notice.y + (notice.h - NOTICE_BUTTON_H) / 2.0, NOTICE_BUTTON_W, NOTICE_BUTTON_H)
+    let close = notice_close(notice);
+    Area::new(close.x - 4.0 - NOTICE_RELOAD_W, notice.y + (notice.h - NOTICE_BUTTON_H) / 2.0, NOTICE_RELOAD_W, NOTICE_BUTTON_H)
+}
+
+/// The notice's warning icon at its start.
+pub fn notice_icon(notice: Area) -> Area {
+    Area::new(notice.x + NOTICE_PAD, notice.y + (notice.h - NOTICE_ICON) / 2.0, NOTICE_ICON, NOTICE_ICON)
+}
+
+/// The notice's one line of text: between the icon and the Reload button.
+pub fn notice_text(notice: Area) -> Area {
+    let icon = notice_icon(notice);
+    let reload = notice_reload(notice);
+    let x = icon.right() + 8.0;
+    Area::new(x, notice.y, (reload.x - 8.0 - x).max(0.0), notice.h)
 }
 
 /// The console's parts: its message area, and its Clear and close buttons in the title row.
@@ -1087,7 +1126,21 @@ mod tests {
     /// The chrome a configuration shows, named: the dock, the cards, the find bar and an open
     /// site's panel. The page is included only when fixed, where it is not under the islands.
     fn chrome_of(size: (f32, f32), s: &Settings, sites: usize, captions: f32, shown: Shown, pages: usize, find: bool) -> (Frame, Vec<(&'static str, Area)>) {
-        let f = frame_shown(size, s, sites, captions, shown);
+        let panel_of = |f: &Frame| (pages >= 2).then(|| {
+            let cell = Area::new(f.sites.x + PAD, f.sites.y + PAD, CELL, CELL);
+            pages_layout(f, s.sites_edge, cell, pages, 0.0).0
+        });
+        let with_panel = Shown { panel: pages >= 2, ..shown };
+        let mut f = frame_shown(size, s, sites, captions, with_panel);
+        let mut panel = panel_of(&f);
+        // A find bar that cannot clear an open panel closes the panel, as the window does.
+        if let (true, Some(p)) = (find, panel) {
+            let bar = crate::ui::view::find_area(f.room, Some(p));
+            if bar.x < p.right() && p.x < bar.right() && bar.y < p.bottom() && p.y < bar.bottom() {
+                f = frame_shown(size, s, sites, captions, Shown { panel: false, ..shown });
+                panel = None;
+            }
+        }
         let mut out = Vec::new();
         if !f.fused {
             out.push(("sites", f.sites));
@@ -1102,23 +1155,11 @@ mod tests {
         if let Some(c) = f.console {
             out.push(("console", c));
         }
-        let panel = (pages >= 2).then(|| {
-            let cell = Area::new(f.sites.x + PAD, f.sites.y + PAD, CELL, CELL);
-            pages_layout(&f, s.sites_edge, cell, pages, 0.0).0
-        });
-        // A find bar beside an open panel at the narrowest widths does not fit: that pair is open work.
-        let find_bar = find.then(|| crate::ui::view::find_area(f.room, panel));
-        let find_clear = match (find_bar, panel) {
-            (Some(bar), Some(p)) => !(bar.x < p.right() && p.x < bar.right() && bar.y < p.bottom() && p.y < bar.bottom()),
-            _ => true,
-        };
-        if let Some(bar) = find_bar.filter(|_| find_clear) {
-            out.push(("find", bar));
+        if find {
+            out.push(("find", crate::ui::view::find_area(f.room, panel)));
         }
-        // A panel taller or wider than the room left by the notice and console at the smallest
-        // windows does not fit beside them: that case is open work, not checked here.
-        if let Some(panel) = panel.filter(|p| p.h <= f.room.h + 0.01 && p.w <= f.room.w + 0.01) {
-            out.push(("panel", panel));
+        if let Some(p) = panel {
+            out.push(("panel", p));
         }
         (f, out)
     }
@@ -1127,10 +1168,10 @@ mod tests {
     fn cards_and_panels_never_overlap_the_dock_or_each_other() {
         let sizes = [(500.0, 400.0), (900.0, 600.0), (1280.0, 800.0), (1920.0, 1080.0)];
         let shown_cases = [
-            Shown { notice: false, console: false },
-            Shown { notice: true, console: false },
-            Shown { notice: false, console: true },
-            Shown { notice: true, console: true },
+            Shown { panel: false, notice: false, console: false },
+            Shown { panel: false, notice: true, console: false },
+            Shown { panel: false, notice: false, console: true },
+            Shown { panel: false, notice: true, console: true },
         ];
         for size in sizes {
             for &sites_edge in &EDGES {
@@ -1155,7 +1196,7 @@ mod tests {
                                                 }
                                                 if style == BarStyle::Fixed {
                                                     // The page keeps clear of every strip and card, but not of the window buttons' band.
-                                                    for (name, area) in chrome.iter().filter(|(n, _)| matches!(*n, "sites" | "bar" | "notice" | "console")) {
+                                                    for (name, area) in chrome.iter().filter(|(n, _)| matches!(*n, "sites" | "bar" | "console")) {
                                                         assert!(!overlaps(f.page, *area), "page under {name} {area:?}: {ctx}");
                                                     }
                                                 }
@@ -1163,6 +1204,7 @@ mod tests {
                                                 let mut buttons = Vec::new();
                                                 if let Some(n) = f.notice {
                                                     buttons.push(("reload", notice_reload(n), n));
+                                                    buttons.push(("close", notice_close(n), n));
                                                 }
                                                 if let Some(c) = f.console {
                                                     let p = console_parts(c);
@@ -1178,7 +1220,7 @@ mod tests {
                                                         }
                                                     }
                                                 }
-                                                if pages >= 2 {
+                                                if chrome.iter().any(|(n, _)| *n == "panel") {
                                                     let cell = Area::new(f.sites.x + PAD, f.sites.y + PAD, CELL, CELL);
                                                     let (panel, cards) = pages_layout(&f, s.sites_edge, cell, pages, 0.0);
                                                     for (_, close) in cards {

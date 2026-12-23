@@ -226,6 +226,7 @@ impl App {
             },
             console: HashMap::new(),
             console_scroll: 0.0,
+            notice_dismissed: None,
             downloads: Default::default(),
             images: Default::default(),
             hits: Default::default(),
