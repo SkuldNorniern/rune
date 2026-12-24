@@ -470,6 +470,53 @@ fn live_duckduckgo_search_box_submits_typed_text() {
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
 
+/// Needs the network. Opens `RUNE_CLICK_URL`, scrolls to the first link whose address contains
+/// `RUNE_CLICK_LINK`, clicks it as the window does and prints what the page asked for.
+#[test]
+#[ignore]
+fn live_click_on_a_link() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = celeris::logger::init(log::LevelFilter::Warn);
+    let (url, part) = (std::env::var("RUNE_CLICK_URL").unwrap(), std::env::var("RUNE_CLICK_LINK").unwrap());
+    let (mut engine, events) = rig();
+    resize(&mut engine, 1280);
+    navigate(&mut engine, 1, url);
+    let settle = |engine: &mut CelerisEngine, seconds: u64| {
+        let until = std::time::Instant::now() + Duration::from_secs(seconds);
+        while std::time::Instant::now() < until {
+            engine.handle(EngineCommand::PagePointerMove { tab: TAB, x: 3.0, y: 3.0 });
+            while let Some(event) = events.try_recv() {
+                let text = format!("{event:?}");
+                eprintln!("event: {}", text.chars().take(230).collect::<String>());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    settle(&mut engine, 12);
+    let find = |engine: &CelerisEngine| {
+        let frame = engine.surfaces().frame(TAB)?;
+        frame.items().iter().find_map(|item| match item {
+            celeris::rendering::DisplayItem::Link { x, y, width, height, href, .. } if href.contains(&part) && *width > 1.0 => {
+                Some((x + width / 2.0, y + height / 2.0, href.to_string()))
+            }
+            _ => None,
+        })
+    };
+    let (_, y, href) = find(&engine).expect("a link");
+    eprintln!("link {href} at y {y}");
+    if y > 560.0 {
+        engine.handle(EngineCommand::PageWheel { tab: TAB, x: 600.0, y: 300.0, dy: y - 300.0 });
+        settle(&mut engine, 2);
+    }
+    let (x, y, _) = find(&engine).expect("the link still there");
+    let frame = engine.surfaces().frame(TAB).unwrap();
+    eprintln!("click at {x},{y}: node {:?}", frame.node_at((x, y)));
+    engine.handle(EngineCommand::PagePointerMove { tab: TAB, x, y });
+    click_at(&mut engine, x, y);
+    settle(&mut engine, 5);
+    engine.handle(EngineCommand::CloseView { tab: TAB });
+}
+
 /// A press and release on the page at (x, y), as the window sends them.
 fn click_at(engine: &mut CelerisEngine, x: f32, y: f32) {
     engine.handle(EngineCommand::PagePointerDown { tab: TAB, x, y, button: 0, clicks: 1 });
