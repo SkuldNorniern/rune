@@ -785,7 +785,7 @@ mod tests {
             }
             let frame = browser.reflow().unwrap();
             phase("layout");
-            let images = crate::engine::celeris::decode_images(&frame, &Default::default());
+            let mut images = crate::engine::celeris::decode_images(&frame, &Default::default());
             let height = frame.height();
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
             let mut stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
@@ -806,11 +806,18 @@ mod tests {
                 }
                 let shot = render_part(&frame, &images, Some((&mut screen, &media)), 0.0, VIEWPORT_HEIGHT);
                 if playing.elapsed().as_secs() >= seconds {
+                    browser.load_images().await;
+                    images = crate::engine::celeris::decode_images(&frame, &images);
                     std::fs::write(dir.join(format!("{stem}-play{seconds}.png")), shot).unwrap();
                     eprintln!("shot: playing, {} items, players {:?}", frame.items().len(), media.report());
                     seconds += 2;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            // A script to put to the finished page; its answers are in the console output.
+            if let Some(script) = std::env::var("RUNE_SHOT_ASK").ok().and_then(|path| std::fs::read_to_string(path).ok()) {
+                let _ = browser.evaluate_script(&script, "shot question");
+                browser.pump();
             }
             let Some(part) = walk.next() else { break };
             step += 1;
