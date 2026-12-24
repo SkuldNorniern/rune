@@ -51,6 +51,8 @@ enum Command {
         x: f32,
         y: f32,
     },
+    /// The modifier keys held for the pointer events that follow.
+    Modifiers(crate::engine::KeyModifiers),
     /// A wheel turn of `dy` pixels over the document at (x, y).
     Wheel {
         x: f32,
@@ -152,6 +154,9 @@ impl View {
     }
     pub(super) fn pointer_move(&self, x: f32, y: f32) {
         let _ = self.tx.send(Command::PointerMove { x, y });
+    }
+    pub(super) fn modifiers(&self, modifiers: crate::engine::KeyModifiers) {
+        let _ = self.tx.send(Command::Modifiers(modifiers));
     }
     pub(super) fn wheel(&self, x: f32, y: f32, dy: f32) {
         let _ = self.tx.send(Command::Wheel { x, y, dy });
@@ -478,6 +483,10 @@ async fn load(
     }
 }
 
+fn page_modifiers(modifiers: crate::engine::KeyModifiers) -> celeris::Modifiers {
+    celeris::Modifiers { alt: modifiers.alt, ctrl: modifiers.ctrl, meta: modifiers.meta, shift: modifiers.shift }
+}
+
 /// Gives the page one command of the user's: pointer, keys, text, zoom and the like. Returns the
 /// command read behind it that is still to do.
 fn input(
@@ -529,6 +538,11 @@ fn input(
                 context.sink.send(EngineEvent::ContextMenu { tab, prevented: outcome.prevented, link: outcome.link, selection, field });
             }
         }
+        Command::Modifiers(modifiers) => {
+            if let Some(document) = page.as_mut() {
+                document.browser.set_pointer_modifiers(page_modifiers(modifiers));
+            }
+        }
         Command::PointerMove { mut x, mut y } => {
             // Only the latest of the moves waiting in a row matters.
             while let Ok(command) = rx.try_recv() {
@@ -547,8 +561,9 @@ fn input(
             context.surfaces.lock().cursors.insert(tab, cursor);
             let generation = document.generation;
             page_requests(context, tab, generation, &mut document.browser);
-            // A change of element can change `:hover` and a drag the selection; other moves repaint nothing.
-            if under != document.hovered || document.browser.is_dragging() {
+            // A change of element can change `:hover`, a drag the selection, and the page's own
+            // listeners anything; other moves repaint nothing.
+            if under != document.hovered || document.browser.is_dragging() || document.browser.needs_paint() {
                 document.hovered = under;
                 repaint(context, tab, page, viewport, rx);
             }
@@ -570,7 +585,7 @@ fn input(
                 let scrolled = document.browser.wheel(x, y, 0.0, dy).scrolled;
                 let generation = document.generation;
                 page_requests(context, tab, generation, &mut document.browser);
-                if scrolled {
+                if scrolled || document.browser.needs_paint() {
                     repaint(context, tab, page, viewport, rx);
                 }
             }
@@ -605,12 +620,7 @@ fn input(
         }
         Command::Key { key, code, modifiers, pressed } => {
             if let Some(document) = page.as_mut() {
-                let modifiers = celeris::Modifiers {
-                    alt: modifiers.alt,
-                    ctrl: modifiers.ctrl,
-                    meta: modifiers.meta,
-                    shift: modifiers.shift,
-                };
+                let modifiers = page_modifiers(modifiers);
                 let prevented = if pressed {
                     document.browser.key_down(&key, &code, modifiers).prevented
                 } else {
@@ -701,6 +711,7 @@ async fn run(
             | Command::PointerUp { .. }
             | Command::ContextMenu { .. }
             | Command::PointerMove { .. }
+            | Command::Modifiers(_)
             | Command::Wheel { .. }
             | Command::Scroll { .. }
             | Command::Zoom(_)
@@ -708,7 +719,15 @@ async fn run(
             | Command::SelectChoose(_)
             | Command::Key { .. }
             | Command::Text(_)
-            | Command::Composition(_)) => pending = input(context, tab, command, &mut page, viewport, &mut rx),
+            | Command::Composition(_)) => {
+                pending = input(context, tab, command, &mut page, viewport, &mut rx);
+                if let Some(document) = page.as_mut() {
+                    document.browser.follow_frame_links().await;
+                    if document.browser.needs_paint() {
+                        repaint(context, tab, &mut page, viewport, &mut rx);
+                    }
+                }
+            }
             Command::Navigate {
                 generation,
                 url,

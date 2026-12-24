@@ -116,6 +116,10 @@ pub enum Command {
         x: f32,
         y: f32,
     },
+    /// The modifier keys held for the pointer events that follow.
+    PageModifiers {
+        modifiers: crate::engine::KeyModifiers,
+    },
     /// A wheel turn of `dy` pixels over the selected page at (x, y).
     PageWheel {
         x: f32,
@@ -577,6 +581,12 @@ impl AppController {
                     .filter(|s| self.tab(*s).is_some_and(Tab::has_view))
                 {
                     self.engine.handle(EngineCommand::PagePointerMove { tab, x, y });
+                }
+                false
+            }
+            Command::PageModifiers { modifiers } => {
+                if let Some(tab) = self.selected {
+                    self.engine.handle(EngineCommand::PageModifiers { tab, modifiers });
                 }
                 false
             }

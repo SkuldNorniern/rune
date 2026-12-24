@@ -102,6 +102,8 @@ pub struct Shell {
     rename: Option<Rename>,
     /// Whether the press that is down began on the page, so its release goes there too.
     page_press: Option<u8>,
+    /// The tab and the modifier keys its page was last told of.
+    page_modifiers: (Option<TabId>, crate::engine::KeyModifiers),
     /// Where a right click on the page asked for a menu, until the page answers.
     pending_menu_at: Option<(f32, f32)>,
     /// The find bar over the page, while open.
@@ -660,13 +662,23 @@ impl Shell {
         }
     }
 
+    /// Tells the page which modifier keys are down, when that changed.
+    fn tell_modifiers(&mut self, held: aurea::Modifiers) {
+        let modifiers = crate::engine::KeyModifiers { alt: held.alt, ctrl: held.ctrl, meta: held.meta, shift: held.shift };
+        let now = (self.selected(), modifiers);
+        if self.page_modifiers != now {
+            self.page_modifiers = now;
+            self.command(Command::PageModifiers { modifiers });
+        }
+    }
+
     /// Reports the pointer's place over the page, so the engine can update
     /// hover state. Leaving the page reports a point off the page once.
     fn send_pointer_move(&mut self) {
-        // A drag that began on the page keeps reporting, clamped to the page, so a
-        // selection follows the pointer past the page's edge.
-        if self.page_press == Some(0) {
-            if let Some((x, y)) = self.page_point_at(clamp_to_area(self.page, self.mouse)) {
+        // A drag that began on the page keeps reporting past the page's edge: a slider or a
+        // selection follows the pointer there.
+        if self.page_press.is_some() {
+            if let Some((x, y)) = self.page_point() {
                 self.page_hover = self.on_page(self.mouse);
                 self.command(Command::PagePointerMove { x, y });
                 return;
@@ -790,7 +802,14 @@ impl Shell {
                 return true;
             }
         }
-        // The pointer left the window: nothing under it any more, so hover ends.
+        if let WindowEvent::MouseMove { modifiers, .. } | WindowEvent::MouseButton { modifiers, .. } | WindowEvent::KeyInput { modifiers, .. } = event {
+            self.tell_modifiers(*modifiers);
+        }
+        // The pointer left the window: nothing under it any more, so hover ends. A drag from the
+        // page goes on out there.
+        if matches!(event, WindowEvent::MouseExited) && self.page_press.is_some() {
+            return false;
+        }
         if matches!(event, WindowEvent::MouseExited) {
             self.mouse = (-1.0, -1.0);
             self.send_pointer_move();
@@ -1042,7 +1061,8 @@ impl Shell {
                 self.mouse = (*x as f32, *y as f32);
                 self.page_press = None;
                 // Released off the page, the press clicks nothing: the point is off the page.
-                let (x, y) = if self.on_page(self.mouse) { self.page_point().unwrap_or((-1.0, -1.0)) } else { (-1.0, -1.0) };
+                let over_chrome = self.page.contains(self.mouse) && !self.on_page(self.mouse);
+                let (x, y) = if over_chrome { None } else { self.page_point() }.unwrap_or((-1.0, -1.0));
                 self.command(Command::PagePointerUp { x, y, button: button_code(*button).unwrap_or(0) })
             }
             WindowEvent::Scroll(scroll) if self.settings_open => {
@@ -2557,6 +2577,7 @@ impl Shell {
             editing: false,
             rename: None,
             page_press: None,
+            page_modifiers: Default::default(),
             pending_menu_at: None,
             find: None,
             page_focus: false,
@@ -2625,7 +2646,7 @@ impl Shell {
 fn cursor_icon(css: &str) -> aurea::CursorIcon {
     use aurea::CursorIcon as I;
     match css {
-        "pointer" => I::Pointer,
+        "pointer" | "grab" | "grabbing" => I::Pointer,
         "text" | "vertical-text" => I::Text,
         "crosshair" => I::Crosshair,
         "move" | "all-scroll" => I::Move,
@@ -2646,11 +2667,6 @@ fn is_text_control(kind: &celeris::rendering::ControlKind) -> bool {
 }
 
 /// Whether a key press is one of the window's browser shortcuts.
-/// `at` moved to the nearest point inside `area`.
-fn clamp_to_area(area: Area, at: (f32, f32)) -> (f32, f32) {
-    (at.0.clamp(area.x, area.right() - 1.0), at.1.clamp(area.y, area.bottom() - 1.0))
-}
-
 /// Zoom stops, from smallest to largest.
 const ZOOM_STEPS: [f32; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
 
@@ -3096,13 +3112,6 @@ mod pointer_tests {
     }
 
 
-    #[test]
-    fn a_drag_point_outside_the_page_is_clamped_to_its_edge() {
-        let page = Area::new(0.0, 80.0, 800.0, 520.0);
-        assert_eq!(clamp_to_area(page, (400.0, 300.0)), (400.0, 300.0));
-        assert_eq!(clamp_to_area(page, (-30.0, 50.0)), (0.0, 80.0));
-        assert_eq!(clamp_to_area(page, (900.0, 700.0)), (799.0, 599.0));
-    }
 
     fn shell() -> (Shell, crate::engine::fake::FakeLog) {
         Shell::for_test(crate::browser::session::Session::default(), Lang::En)
@@ -3827,7 +3836,7 @@ mod input_path_tests {
             _ => None,
         });
         let (x, y) = up.expect("the page hears the release");
-        assert!(x < 0.0 && y < 0.0, "a release off the page clicks nothing, got {x},{y}");
+        assert!(x < 0.0 || y < 0.0 || x >= shell.page.w || y >= shell.page.h, "a release off the page is off the page, got {x},{y}");
     }
 
     #[test]

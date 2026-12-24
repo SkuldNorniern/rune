@@ -105,11 +105,17 @@ pub enum EngineCommand {
         y: f32,
     },
     /// The pointer moved over the page, at (x, y) in page content coordinates.
-    /// The engine updates `:hover` and runs the page's mouse-move listeners.
+    /// The engine updates `:hover` and runs the page's mouse-move listeners. While a button
+    /// is held the point may be outside the page's area.
     PagePointerMove {
         tab: TabId,
         x: f32,
         y: f32,
+    },
+    /// The modifier keys that are down changed, for the pointer events that follow.
+    PageModifiers {
+        tab: TabId,
+        modifiers: KeyModifiers,
     },
     /// A wheel turn of `dy` pixels (positive is down) over the page at (x, y).
     /// The engine runs the page's wheel listeners and, unless one prevents

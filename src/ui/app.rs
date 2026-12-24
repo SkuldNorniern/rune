@@ -204,6 +204,7 @@ impl App {
             omnibox: TextInput::default(),
             rename: None,
             page_press: None,
+            page_modifiers: Default::default(),
             pending_menu_at: None,
             find: None,
             page_focus: false,

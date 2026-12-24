@@ -590,6 +590,11 @@ impl Engine for CelerisEngine {
                     view.context_menu(x, y);
                 }
             }
+            EngineCommand::PageModifiers { tab, modifiers } => {
+                if let Some(view) = self.views.get(&tab) {
+                    view.modifiers(modifiers);
+                }
+            }
             EngineCommand::PagePointerMove { tab, x, y } => {
                 if let Some(view) = self.views.get(&tab) {
                     view.pointer_move(x, y);
