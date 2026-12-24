@@ -7,6 +7,9 @@ use std::sync::Arc;
 use rune::engine::NoEngine;
 use rune::ui::{self, EngineHost, EngineSetup};
 
+#[global_allocator]
+static ALLOCATOR: rune::memory::Allocator = rune::memory::Allocator;
+
 fn main() -> ExitCode {
     let initial_url = std::env::args().nth(1);
     match initial_url.as_deref() {
