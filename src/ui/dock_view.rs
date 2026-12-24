@@ -87,7 +87,7 @@ fn thumbnail(shell: &mut Shell, tab: TabId, size: (u32, u32), page: Area) -> Opt
     {
         let mut ctx = raster.begin_frame().ok()?;
         ctx.scale(scale, scale).ok()?;
-        super::page::paint(ctx.as_mut(), Area::new(0.0, 0.0, page.w, page.h), &frame, images.as_deref(), scroll, family).ok()?;
+        super::page::paint(ctx.as_mut(), Area::new(0.0, 0.0, page.w, page.h), &frame, images.as_deref(), None, scroll, family).ok()?;
     }
     raster.end_frame().ok()?;
     let rgba: Vec<u8> = raster

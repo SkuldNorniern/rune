@@ -89,6 +89,9 @@ pub struct Shell {
     events: EventQueue,
     #[cfg(feature = "celeris")]
     surfaces: Option<crate::engine::celeris::Surfaces>,
+    /// Draws the pages' videos.
+    #[cfg(feature = "celeris")]
+    screen: RefCell<crate::engine::celeris::media::Screen>,
     /// The page pictures of the open site's cards, by tab.
     #[cfg(feature = "celeris")]
     thumbs: HashMap<TabId, dock_view::Thumb>,
@@ -725,7 +728,10 @@ impl Shell {
         if let Some(frame) = self.surfaces.as_ref().and_then(|s| s.frame(_tab)) {
             let scroll = self.scroll_of(_tab);
             let images = self.surfaces.as_ref().and_then(|s| s.images(_tab));
-            page::paint(_ctx, _area, &frame, images.as_deref(), scroll, _family)?;
+            let media = self.surfaces.as_ref().map(|s| s.media());
+            let mut screen = self.screen.borrow_mut();
+            let videos = media.as_deref().map(|media| (&mut *screen, media));
+            page::paint(_ctx, _area, &frame, images.as_deref(), videos, scroll, _family)?;
             page::scroll_thumb(_ctx, _area, &frame, scroll, _theme)?;
             return Ok(true);
         }
@@ -2568,6 +2574,8 @@ impl Shell {
             events,
             #[cfg(feature = "celeris")]
             surfaces: None,
+            #[cfg(feature = "celeris")]
+            screen: Default::default(),
             #[cfg(feature = "celeris")]
             thumbs: Default::default(),
             kind: WindowKind::Normal,

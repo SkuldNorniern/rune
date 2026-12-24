@@ -15,6 +15,7 @@ mod input_tests;
 #[cfg(test)]
 mod leak_tests;
 mod icon;
+pub mod media;
 mod session;
 #[cfg(test)]
 pub(crate) use session::decode_images;
@@ -46,6 +47,8 @@ pub struct Surfaces(Arc<Mutex<SurfaceState>>);
 
 #[derive(Default)]
 struct SurfaceState {
+    /// The players of the pages' video and sound.
+    media: Arc<media::Media>,
     frames: HashMap<TabId, Arc<DisplayList>>,
     /// The navigation each tab is waiting for. Results for any other are
     /// dropped, which is how stop and superseded loads are handled.
@@ -274,6 +277,11 @@ impl SurfaceState {
 impl Surfaces {
     fn lock(&self) -> MutexGuard<'_, SurfaceState> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The players of the pages' video and sound.
+    pub fn media(&self) -> Arc<media::Media> {
+        Arc::clone(&self.lock().media)
     }
 
     /// The latest display list for `tab`.

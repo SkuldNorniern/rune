@@ -4,6 +4,8 @@ use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, FillRule, Font, GradientStop, Paint, Path, PathCommand, Point, RadialGradient, Rect};
 use celeris::rendering::{BackgroundFill, DisplayItem, DisplayList, GradientShape};
 
+use crate::engine::celeris::media::{Media, Screen};
+
 use super::draw::{self, Area, Theme};
 
 // The page's own colours: a web page keeps its light look whatever the window's theme.
@@ -65,6 +67,7 @@ pub fn paint(
     area: Area,
     list: &DisplayList,
     images: Option<&crate::engine::celeris::PageImages>,
+    mut videos: Option<(&mut Screen, &Media)>,
     scroll: f32,
     family: &str,
 ) -> AureaResult<()> {
@@ -93,6 +96,13 @@ pub fn paint(
             DisplayItem::PopOpacity => {
                 fades.pop();
                 ctx.restore()?;
+                continue;
+            }
+            DisplayItem::Video { player, x, y, width, height } => {
+                let shows = depth > 0 || (y + height >= top && *y <= bottom);
+                if let Some((screen, media)) = videos.as_mut().filter(|_| shows) {
+                    screen.paint(ctx, media, *player, Rect::new(*x, *y, *width, *height))?;
+                }
                 continue;
             }
             _ => {}
@@ -400,7 +410,7 @@ fn item_paint(
             draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, ALT_TEXT)
         }
         // Link regions are for hit testing; underlines come as rectangles.
-        DisplayItem::Link { .. } | DisplayItem::Control { .. } => Ok(()),
+        DisplayItem::Link { .. } | DisplayItem::Control { .. } | DisplayItem::Video { .. } => Ok(()),
         DisplayItem::RoundedBox {
             x,
             y,
@@ -572,6 +582,7 @@ fn with_vector(
 #[cfg(test)]
 mod tests {
     use crate::engine::celeris::LOAD_STACK;
+    use crate::engine::celeris::media::{Backend, Media, Screen};
 
     /// Width of every screenshot, in pixels.
     const SHOT_WIDTH: u32 = 1280;
@@ -581,13 +592,13 @@ mod tests {
     const VIEWPORT_HEIGHT: u32 = 800;
 
     /// A PNG of `height` pixels of `frame` from `top` down, drawn through the page painter.
-    fn render_part(frame: &celeris::rendering::DisplayList, images: &crate::engine::celeris::PageImages, top: f32, height: u32) -> Vec<u8> {
+    fn render_part(frame: &celeris::rendering::DisplayList, images: &crate::engine::celeris::PageImages, videos: Option<(&mut Screen, &Media)>, top: f32, height: u32) -> Vec<u8> {
         use aurea::render::{CpuRasterizer, Renderer};
         let mut raster = CpuRasterizer::with_size((SHOT_WIDTH, height));
         raster.set_blend_space(aurea::render::BlendSpace::Srgb);
         {
             let mut ctx = raster.begin_frame().unwrap();
-            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), frame, Some(images), top, "Segoe UI").unwrap();
+            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), frame, Some(images), videos, top, "Segoe UI").unwrap();
         }
         raster.end_frame().unwrap();
         let rgba: Vec<u8> = raster.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
@@ -600,16 +611,16 @@ mod tests {
         std::fs::create_dir_all(dir).unwrap();
         let total = (page_height.ceil() as u32).max(VIEWPORT_HEIGHT);
         if total <= PART_HEIGHT {
-            std::fs::write(dir.join(format!("{stem}.png")), render_part(frame, images, 0.0, total)).unwrap();
+            std::fs::write(dir.join(format!("{stem}.png")), render_part(frame, images, None, 0.0, total)).unwrap();
         } else {
             for part in 0..total.div_ceil(PART_HEIGHT) {
                 let top = part * PART_HEIGHT;
                 let height = (total - top).min(PART_HEIGHT);
-                let png = render_part(frame, images, top as f32, height);
+                let png = render_part(frame, images, None, top as f32, height);
                 std::fs::write(dir.join(format!("{stem}-part-{part:02}.png")), png).unwrap();
             }
         }
-        std::fs::write(dir.join(format!("{stem}-viewport.png")), render_part(frame, images, 0.0, VIEWPORT_HEIGHT)).unwrap();
+        std::fs::write(dir.join(format!("{stem}-viewport.png")), render_part(frame, images, None, 0.0, VIEWPORT_HEIGHT)).unwrap();
     }
 
     /// A file-name stem for `url`: its host and path, with anything awkward as `_`.
@@ -678,7 +689,7 @@ mod tests {
             raster.set_blend_space(aurea::render::BlendSpace::Srgb);
             {
                 let mut ctx = raster.begin_frame().unwrap();
-                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 400.0, 300.0), &list, None, 0.0, "Segoe UI").unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 400.0, 300.0), &list, None, None, 0.0, "Segoe UI").unwrap();
             }
             raster.end_frame().unwrap();
             let at = |x: usize, y: usize| raster.pixels()[y * 400 + x];
@@ -690,7 +701,7 @@ mod tests {
             // The 80x40 box at (20, 200) scales by 1.5 about its centre (60, 220): x now reaches 120.
             assert!(blue(at(110, 240)), "the scaled box grew past its layout width");
             if let Ok(path) = std::env::var("RUNE_TRANSFORM_SHOT") {
-                let png = render_part(&list, &crate::engine::celeris::PageImages::new(), 0.0, 300);
+                let png = render_part(&list, &crate::engine::celeris::PageImages::new(), None, 0.0, 300);
                 std::fs::write(path, png).unwrap();
             }
         });
@@ -712,6 +723,12 @@ mod tests {
             browser.set_console_log_sender(tx);
             browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
             browser.set_viewport_size(1280, 800);
+            let media = std::sync::Arc::new(Media::default());
+            browser.set_media_backend(std::sync::Arc::new(Backend(std::sync::Arc::clone(&media))));
+            browser.set_user_active();
+            // How many seconds to play the page's video for, once it is there.
+            let play = std::env::var("RUNE_SHOT_PLAY").ok().and_then(|n| n.parse().ok()).unwrap_or(0.0f32);
+            let mut screen = Screen::default();
             browser.set_language(crate::engine::celeris::page_language());
             if let Some(level) = std::env::var("RUNE_SHOT_LOG").ok().and_then(|level| level.parse().ok()) {
                 let _ = celeris::logger::init(level);
@@ -777,6 +794,24 @@ mod tests {
             }
             write_shots(&dir, &stem, &frame, &images, height);
             std::fs::write(out.with_extension("dom.html"), browser.document_html().unwrap_or_default()).unwrap();
+            let playing = std::time::Instant::now();
+            let mut seconds = 0;
+            while playing.elapsed().as_secs_f32() < play {
+                browser.pump();
+                let frame = browser.reflow().unwrap();
+                let mut raster = aurea::render::CpuRasterizer::with_size((8, 8));
+                {
+                    let mut ctx = aurea::render::Renderer::begin_frame(&mut raster).unwrap();
+                    screen.run_hidden(ctx.as_mut(), &media, (0.0, 0.0)).unwrap();
+                }
+                let shot = render_part(&frame, &images, Some((&mut screen, &media)), 0.0, VIEWPORT_HEIGHT);
+                if playing.elapsed().as_secs() >= seconds {
+                    std::fs::write(dir.join(format!("{stem}-play{seconds}.png")), shot).unwrap();
+                    eprintln!("shot: playing, {} items, players {:?}", frame.items().len(), media.report());
+                    seconds += 2;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
             let Some(part) = walk.next() else { break };
             step += 1;
             let place = frame.items().iter().find_map(|item| match item {
@@ -865,7 +900,7 @@ mod tests {
             raster.set_blend_space(aurea::render::BlendSpace::Srgb);
             {
                 let mut ctx = raster.begin_frame().unwrap();
-                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, 800.0), &frame, Some(&images), scroll, "Segoe UI").unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, 800.0), &frame, Some(&images), None, scroll, "Segoe UI").unwrap();
             }
             raster.end_frame().unwrap();
             let mut bytes = b"P6\n1280 800\n255\n".to_vec();
@@ -932,7 +967,7 @@ mod tests {
             {
                 let mut ctx = raster.begin_frame().unwrap();
                 ctx.clear(Color::rgb(17, 23, 31)).unwrap();
-                paint(ctx.as_mut(), area, &frame, None, 16.0, family).unwrap();
+                paint(ctx.as_mut(), area, &frame, None, None, 16.0, family).unwrap();
             }
             raster.end_frame().unwrap();
             let mut ink_top = 200;

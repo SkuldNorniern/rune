@@ -182,6 +182,10 @@ impl App {
             window: Rc::clone(&window),
             kind,
         });
+        #[cfg(feature = "celeris")]
+        if let Some(surfaces) = &setup.surfaces {
+            surfaces.media().attach(id);
+        }
         let (session, writer) = Self::storage(kind);
         let default_profile = match kind {
             WindowKind::Normal => Some(DEFAULT_PROFILE),
@@ -196,6 +200,8 @@ impl App {
             events,
             #[cfg(feature = "celeris")]
             surfaces: setup.surfaces,
+            #[cfg(feature = "celeris")]
+            screen: Default::default(),
             #[cfg(feature = "celeris")]
             thumbs: Default::default(),
             kind,
@@ -294,7 +300,15 @@ impl App {
             };
             s.drain_events();
             s.persist();
+            #[cfg(feature = "celeris")]
+            if let Some(surfaces) = &s.surfaces {
+                s.screen.borrow_mut().run_hidden(ctx, &surfaces.media(), (0.0, 0.0))?;
+            }
             let result = view::draw(ctx, &mut s);
+            #[cfg(feature = "celeris")]
+            if let Some(at) = s.screen.borrow().next_frame_at() {
+                aurea::render::request_canvas_redraw_at(id, at);
+            }
             // Something is still easing or loading: draw again next frame.
             if s.anim.busy() {
                 request_canvas_redraw(id);

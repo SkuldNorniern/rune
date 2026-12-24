@@ -755,6 +755,10 @@ async fn run(
                 let mut browser = match Browser::with_network(config, context.network.clone()) {
                     Ok(mut browser) => {
                         browser.set_language(super::page_language());
+                        if page.as_ref().is_some_and(|before| before.browser.user_acted_near(&url)) {
+                            browser.set_user_active();
+                        }
+                        browser.set_media_backend(Arc::new(super::media::Backend(context.surfaces.media())));
                         browser
                     }
                     Err(error) => {
