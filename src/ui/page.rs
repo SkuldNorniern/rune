@@ -713,7 +713,9 @@ mod tests {
             browser.set_text_measure(std::sync::Arc::new(crate::engine::celeris::AureaMeasure::new("Segoe UI")));
             browser.set_viewport_size(1280, 800);
             browser.set_language(crate::engine::celeris::page_language());
-            if std::env::var_os("CELERIS_PROFILE").is_some() {
+            if let Some(level) = std::env::var("RUNE_SHOT_LOG").ok().and_then(|level| level.parse().ok()) {
+                let _ = celeris::logger::init(level);
+            } else if std::env::var_os("CELERIS_PROFILE").is_some() {
                 let _ = celeris::logger::init(log::LevelFilter::Info);
             }
             let started = std::time::Instant::now();
@@ -721,6 +723,12 @@ mod tests {
             // As the window does it: in steps, going where the page asks to go.
             let mut loading = Some(browser.begin_url(&url).await.unwrap());
             phase("shown");
+            // Links to click one after another once the page is there, by a part of their address.
+            let walk = std::env::var("RUNE_SHOT_WALK").unwrap_or_default();
+            let mut walk = walk.split('|').filter(|part| !part.is_empty());
+            let mut step = 0;
+            loop {
+            let started = std::time::Instant::now();
             let mut loaded = std::time::Instant::now();
             while started.elapsed().as_secs() < 25 && (loading.is_some() || loaded.elapsed().as_millis() < 2400) {
                 if let Some(rest) = loading.as_mut()
@@ -760,9 +768,29 @@ mod tests {
             let images = crate::engine::celeris::decode_images(&frame, &Default::default());
             let height = frame.height();
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
-            let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
+            let mut stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("shot").to_string();
+            if step > 0 {
+                stem.push_str(&format!("-{step}"));
+            }
             write_shots(&dir, &stem, &frame, &images, height);
             std::fs::write(out.with_extension("dom.html"), browser.document_html().unwrap_or_default()).unwrap();
+            let Some(part) = walk.next() else { break };
+            step += 1;
+            let place = frame.items().iter().find_map(|item| match item {
+                celeris::rendering::DisplayItem::Link { href, x, y, width, height } if href.contains(part) => Some((x + width / 2.0, y + height / 2.0)),
+                _ => None,
+            });
+            let Some((x, y)) = place else {
+                eprintln!("shot: no link to {part}");
+                break;
+            };
+            browser.pointer_move(x, y);
+            browser.pointer_down(x, y);
+            let clicked = browser.pointer_up(x, y);
+            // A followed link is among the page's requests, taken above.
+            phase(&format!("click on {part}, prevented {}, going to {:?},", clicked.default_prevented, clicked.navigate));
+            loaded = std::time::Instant::now();
+            }
             let mut console = std::fs::File::create(out.with_extension("console.txt")).unwrap();
             for (level, message) in rx.try_iter() {
                 writeln!(console, "{level}: {message}").unwrap();
