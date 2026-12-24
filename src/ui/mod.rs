@@ -37,7 +37,7 @@ use crate::storage::SessionWriter;
 use crate::storage::icons::IconStore;
 use crate::storage::history::HistoryStore;
 use suggest::{Pick, Row};
-use crate::storage::settings::{Edge, LanguageChoice, ThemeChoice};
+use crate::storage::settings::{LanguageChoice, ThemeChoice};
 use crate::storage::registry::Registry;
 pub use app::{App, EngineFactory, EngineHost, EngineSetup, Request, WindowKind};
 use draw::{Area, Theme};
@@ -1086,7 +1086,7 @@ impl Shell {
             }
             WindowEvent::Scroll(scroll) => {
                 // Scrolling the page down hides a dock that asks for it; scrolling up brings it back.
-                if self.on_page(self.mouse) && scroll.delta_y != 0.0 && self.registry.borrow().settings().hide_on_scroll {
+                if self.on_page(self.mouse) && scroll.delta_y != 0.0 {
                     let hide = scroll.delta_y < 0.0;
                     self.dock_hidden = hide;
                 }
@@ -1253,12 +1253,6 @@ impl Shell {
                         let _ = aurea::window::clipboard::set_text(&text);
                     }
                     Some(MenuAction::SetLanguage(choice)) => self.set_language(choice),
-                    Some(MenuAction::SetSitesEdge(edge)) => {
-                        self.registry.borrow_mut().change_settings(|s| s.sites_edge = edge);
-                    }
-                    Some(MenuAction::SetBarEdge(edge)) => {
-                        self.registry.borrow_mut().change_settings(|s| s.bar_edge = edge);
-                    }
                     Some(MenuAction::SetTheme(choice)) => {
                         self.registry.borrow_mut().change_settings(|s| s.theme = choice);
                     }
@@ -1581,49 +1575,9 @@ impl Shell {
         if button != MouseButton::Left {
             return false;
         }
-        use crate::storage::settings::{BarStyle, TabLayout};
         match settings::item_at(size, self.mouse, self.settings_scroll) {
             Some(settings::Item::Theme(choice)) => {
                 self.registry.borrow_mut().change_settings(|s| s.theme = choice);
-            }
-            Some(settings::Item::Preset(preset)) => {
-                let (sites, bar) = preset.edges();
-                self.registry.borrow_mut().change_settings(|s| {
-                    s.tabs = TabLayout::Dock;
-                    s.sites_edge = sites;
-                    s.bar_edge = bar;
-                });
-            }
-            Some(settings::Item::Mode(layout)) => {
-                self.registry.borrow_mut().change_settings(|s| s.tabs = layout);
-            }
-            Some(item @ (settings::Item::SitesEdge | settings::Item::BarEdge)) => {
-                let sites = item == settings::Item::SitesEdge;
-                let mut items = Vec::new();
-                for (edge, text) in [
-                    (Edge::Left, Text::EdgeLeft),
-                    (Edge::Top, Text::EdgeTop),
-                    (Edge::Right, Text::EdgeRight),
-                    (Edge::Bottom, Text::EdgeBottom),
-                ] {
-                    let action = if sites { MenuAction::SetSitesEdge(edge) } else { MenuAction::SetBarEdge(edge) };
-                    items.push((self.lang.text(text).to_string(), action));
-                }
-                self.menu = menu::Menu::anchored(settings::menu_at(size, self.settings_scroll, item), items);
-                self.anim.set(view::Anim::Menu, 0.0);
-            }
-            Some(settings::Item::Floating) => {
-                self.registry.borrow_mut().change_settings(|s| {
-                    s.bar_style = if s.bar_style == BarStyle::Floating { BarStyle::Fixed } else { BarStyle::Floating };
-                });
-            }
-            Some(settings::Item::Place(place)) => {
-                if self.registry.borrow().settings().bar_style == BarStyle::Floating {
-                    self.registry.borrow_mut().change_settings(|s| s.bar_place = place);
-                }
-            }
-            Some(settings::Item::HideScroll) => {
-                self.registry.borrow_mut().change_settings(|s| s.hide_on_scroll = !s.hide_on_scroll);
             }
             Some(settings::Item::PagePictures) => {
                 self.registry.borrow_mut().change_settings(|s| s.page_pictures = !s.page_pictures);
@@ -1651,6 +1605,13 @@ impl Shell {
                 self.anim.set(view::Anim::Menu, 0.0);
             }
             Some(settings::Item::Done) => self.settings_open = false,
+            // The rest place the sites and the address bar.
+            Some(item) => {
+                self.dock_hidden = false;
+                self.registry.borrow_mut().change_settings(|s| {
+                    settings::apply(item, s);
+                });
+            }
             None => {
                 if !settings::card_contains(size, self.mouse) {
                     self.settings_open = false;
@@ -2312,10 +2273,7 @@ impl Shell {
         if !snapshot.selected_tab().is_some_and(|t| t.stopped_for_memory) {
             self.notice_dismissed = None;
         }
-        if !settings.hide_on_scroll {
-            self.dock_hidden = false;
-        }
-        let (downloads, scroll, captions, hidden, page_scroll) = (!self.downloads.items().is_empty(), self.site_scroll, view::CAPTIONS, self.dock_hidden && settings.hide_on_scroll, self.page_scroll);
+        let (downloads, scroll, captions, hidden, page_scroll) = (!self.downloads.items().is_empty(), self.site_scroll, view::CAPTIONS, dock::Hidden::of(&settings, self.dock_hidden), self.page_scroll);
         let state = |shown| dock::State { settings, sites, downloads, scroll, captions, hidden, page_scroll, shown };
         let mut shown = self.shown_of(snapshot);
         dock::set_state(Some(state(shown)));
@@ -3800,6 +3758,7 @@ mod input_path_tests {
             s.sites_edge = Edge::Bottom;
             s.bar_edge = Edge::Bottom;
             s.bar_style = BarStyle::Floating;
+            s.sites_style = BarStyle::Floating;
         });
         shell.size = WINDOW;
         shell.anim.set_instant(true);

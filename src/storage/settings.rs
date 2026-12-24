@@ -204,8 +204,14 @@ pub struct Settings {
     pub bar_style: BarStyle,
     /// Where a floating bar sits along its edge.
     pub bar_place: Place,
-    /// Whether the dock hides while the page scrolls down.
+    /// Whether the bar hides while the page scrolls down.
     pub hide_on_scroll: bool,
+    /// The same choices for the sites; on the bar's edge and in its style they share its strip.
+    pub sites_style: BarStyle,
+    pub sites_place: Place,
+    pub sites_hide: bool,
+    /// Whether sites on a side edge are a wide list with the names of pages.
+    pub sites_names: bool,
     /// Whether a joined bar takes the colour of the page.
     pub blend: bool,
     /// Whether the page cards show a small picture of each page.
@@ -227,6 +233,10 @@ impl Default for Settings {
             bar_style: BarStyle::Fixed,
             bar_place: Place::Middle,
             hide_on_scroll: false,
+            sites_style: BarStyle::Fixed,
+            sites_place: Place::Start,
+            sites_hide: false,
+            sites_names: false,
             blend: true,
             page_pictures: true,
         }
@@ -240,8 +250,14 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
     let pairs = query
         .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Before the sites had their own style, the bar's was for both.
+    let old = !pairs.iter().any(|(key, _)| key == "sites_style");
     for (key, value) in pairs {
         match key.as_str() {
+            "sites_style" => settings.sites_style = BarStyle::parse(&value).unwrap_or_default(),
+            "sites_place" => settings.sites_place = Place::parse(&value).unwrap_or(Place::Start),
+            "sites_hide" => settings.sites_hide = value == "1",
+            "sites_names" => settings.sites_names = value == "1",
             "show_icons" => settings.show_icons = value != "0",
             "theme" => settings.theme = ThemeChoice::parse(&value).unwrap_or_default(),
             "sidebar_width" => {
@@ -262,6 +278,10 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
             "page_pictures" => settings.page_pictures = value != "0",
             _ => {}
         }
+    }
+    if old {
+        settings.sites_style = settings.bar_style;
+        settings.sites_hide = settings.hide_on_scroll;
     }
     Ok(settings)
 }
@@ -307,6 +327,10 @@ pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> 
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('bar_style', ?1)", params![settings.bar_style.as_str()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('bar_place', ?1)", params![settings.bar_place.as_str()])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('hide_on_scroll', ?1)", params![if settings.hide_on_scroll { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sites_style', ?1)", params![settings.sites_style.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sites_place', ?1)", params![settings.sites_place.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sites_hide', ?1)", params![if settings.sites_hide { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sites_names', ?1)", params![if settings.sites_names { "1" } else { "0" }])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('blend', ?1)", params![if settings.blend { "1" } else { "0" }])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('page_pictures', ?1)", params![if settings.page_pictures { "1" } else { "0" }])?;
     tx.commit()
@@ -334,6 +358,10 @@ mod tests {
             bar_style: BarStyle::Floating,
             bar_place: Place::End,
             hide_on_scroll: true,
+            sites_style: BarStyle::Fixed,
+            sites_place: Place::Middle,
+            sites_hide: false,
+            sites_names: true,
             blend: false,
             page_pictures: false,
         };

@@ -4,6 +4,7 @@ use aurea::AureaResult;
 use aurea::render::{Color, DrawingContext, Font, FontWeight, Rect};
 
 use super::dock::Shown;
+use crate::storage::settings::BarStyle;
 use super::draw::{self, Area, CARD_GAP, FOCUS_RING, PAGE_RADIUS, POPUP_RADIUS, RADIUS, Theme};
 use super::icons::{self, Icon};
 use super::lang::Text;
@@ -468,7 +469,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     let ui = Font::new(family, 13.0);
     let zoom = shell.zoom_of(snapshot.selected_tab().map(|t| t.id));
     let dock = super::dock::active();
-    let floating = super::dock::state().is_some_and(|st| st.settings.bar_style == crate::storage::settings::BarStyle::Floating);
+    let floating = super::dock::state().is_some_and(|st| st.settings.bar_style == BarStyle::Floating || st.settings.sites_style == BarStyle::Floating);
     let one_line = super::line::active(sb);
     if one_line {
         // Along the line, the scroll follows the selection only when the selection changes.

@@ -179,6 +179,11 @@ impl Area {
         self.y + self.h
     }
 
+    /// This area less `by` on every side.
+    pub fn inset(&self, by: f32) -> Area {
+        Area::new(self.x + by, self.y + by, (self.w - 2.0 * by).max(0.0), (self.h - 2.0 * by).max(0.0))
+    }
+
     pub fn rect(&self) -> Rect {
         Rect::new(self.x, self.y, self.w, self.h)
     }

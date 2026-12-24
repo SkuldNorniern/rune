@@ -113,6 +113,36 @@ const fn thickness(edge: Edge) -> f32 {
     if is_vertical(edge) { RAIL_THICK } else { BAR_THICK }
 }
 
+/// Whether the sites are a wide list with the names of pages.
+pub fn wide(settings: &Settings) -> bool {
+    settings.sites_names && is_vertical(settings.sites_edge)
+}
+
+/// Whether the sites and the bar share one strip: the same edge, in the same style.
+pub fn shares_strip(settings: &Settings) -> bool {
+    settings.sites_edge == settings.bar_edge && settings.sites_style == settings.bar_style && !wide(settings)
+}
+
+/// The parts of the dock hidden while the page scrolls down.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hidden {
+    pub sites: bool,
+    pub bar: bool,
+}
+
+impl Hidden {
+    /// The parts that hide when asked to; a shared strip hides as the bar does.
+    pub fn of(settings: &Settings, scrolled: bool) -> Self {
+        let bar = scrolled && settings.hide_on_scroll;
+        Self { bar, sites: if shares_strip(settings) { bar } else { scrolled && settings.sites_hide } }
+    }
+}
+
+/// Whether the window buttons get an island of their own: no part is fixed.
+fn caption_floats(settings: &Settings) -> bool {
+    settings.bar_style == BarStyle::Floating && settings.sites_style == BarStyle::Floating
+}
+
 /// Cuts a strip off `rest` at `edge`, and shrinks `rest` by the strip and `gap`.
 fn take(rest: &mut Area, edge: Edge, thick: f32, gap: f32) -> Area {
     let strip = match edge {
@@ -141,14 +171,16 @@ fn take(rest: &mut Area, edge: Edge, thick: f32, gap: f32) -> Area {
 /// The room runs from the neighbouring island (or the window's edge) to the other one, and clear
 /// of the window buttons' island `caption`. A sites island with `cells` ends after its last
 /// whole cell and its plus, never short of them.
-fn float(rest: &mut Area, window: Area, edge: Edge, natural: f32, place: Place, margin: f32, caption: Area, cells: bool) -> Area {
-    let thick = thickness(edge);
+#[allow(clippy::too_many_arguments)]
+fn float(rest: &mut Area, window: Area, edge: Edge, thick: f32, natural: f32, place: Place, margin: f32, caption: Area, cells: bool) -> Area {
+    // Only a strip above it keeps an island clear of the window buttons without more room.
+    let beside_caption = caption.w > 0.0 && rest.y < caption.bottom();
     let strip = match edge {
         Edge::Left | Edge::Right => {
-            let top = if edge == Edge::Right && caption.w > 0.0 {
+            let top = if edge == Edge::Right && beside_caption {
                 caption.bottom() + CAPTION_GAP
             } else {
-                rest.y + if rest.y > 0.5 { 0.0 } else { margin }
+                rest.y + if rest.y > window.y + 0.5 { 0.0 } else { margin }
             };
             let bottom = rest.bottom() - if rest.bottom() < window.bottom() - 0.5 { 0.0 } else { margin };
             let room = (bottom - top).max(0.0);
@@ -158,12 +190,11 @@ fn float(rest: &mut Area, window: Area, edge: Edge, natural: f32, place: Place, 
             Area::new(x, top + offset, thick, len)
         }
         Edge::Top | Edge::Bottom => {
-            let start = rest.x + if rest.x > 0.5 { 0.0 } else { margin };
-            let end = if edge == Edge::Top && caption.w > 0.0 {
-                caption.x - CAPTION_GAP
-            } else {
-                rest.right() - if rest.right() < window.right() - 0.5 { 0.0 } else { margin }
-            };
+            let start = rest.x + if rest.x > window.x + 0.5 { 0.0 } else { margin };
+            let mut end = rest.right() - if rest.right() < window.right() - 0.5 { 0.0 } else { margin };
+            if edge == Edge::Top && beside_caption {
+                end = end.min(caption.x - CAPTION_GAP);
+            }
             let room = (end - start).max(0.0);
             let len = fit(natural.min(FLOAT_MAX).min(room), cells);
             let offset = along_offset(room, len, place);
@@ -199,6 +230,7 @@ fn sites_natural(count: usize) -> f32 {
 
 /// The rectangles of the dock for a window of `size`, with `sites` site icons and the
 /// window buttons `captions` wide, and no notice or console.
+#[cfg(test)]
 pub fn frame(size: (f32, f32), settings: &Settings, sites: usize, captions: f32) -> Frame {
     frame_shown(size, settings, sites, captions, Shown::default())
 }
@@ -231,9 +263,9 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
             }
         }
         let side = |near: bool| if near { FLOAT_GAP } else { CARD_INSET };
-        let left = side(free.x > 0.5);
+        let left = side(free.x > window.x + 0.5);
         let right = side(free.right() < window.right() - 0.5);
-        let top = side(free.y > 0.5);
+        let top = side(free.y > window.y + 0.5);
         let bottom = side(free.bottom() < window.bottom() - 0.5);
         let inner = Area::new(free.x + left, free.y + top, (free.w - left - right).max(0.0), (free.h - top - bottom).max(0.0));
         let notice = shown.notice.then(|| notice_card(inner, 0.0));
@@ -291,72 +323,81 @@ fn with_cards(frame: Frame, window: Area, base: Area, floating: bool, shown: Sho
 }
 
 /// The rectangles of the dock for a window of `size`, with the cards `shown`.
+#[cfg(test)]
 pub fn frame_shown(size: (f32, f32), settings: &Settings, sites: usize, captions: f32, shown: Shown) -> Frame {
+    frame_hiding(size, settings, sites, captions, shown, Hidden::default())
+}
+
+/// The same with some parts hidden; a hidden part is empty and its room goes to the page.
+fn frame_hiding(size: (f32, f32), settings: &Settings, sites: usize, captions: f32, shown: Shown, hidden: Hidden) -> Frame {
+    struct Part {
+        sites: bool,
+        edge: Edge,
+        thick: f32,
+        floating: bool,
+    }
     let (w, h) = size;
     let reserve = panel_reserve(settings, shown);
     let window = Area::new(0.0, 0.0, w, h);
-    let fused = settings.sites_edge == settings.bar_edge;
-    // Vertical edges are cut first, so a horizontal strip never runs under a column.
-    let mut order = [(settings.sites_edge, true), (settings.bar_edge, false)];
-    if !is_vertical(settings.sites_edge) && is_vertical(settings.bar_edge) {
-        order.swap(0, 1);
-    }
-    let floating = settings.bar_style == BarStyle::Floating;
+    let fused = shares_strip(settings);
     let caption = if captions <= 0.0 {
         Area::new(w, 0.0, 0.0, 0.0)
-    } else if floating {
+    } else if caption_floats(settings) {
         Area::new(w - CAPTION_MARGIN - captions, CAPTION_MARGIN, captions, CAPTION_ISLAND_H)
     } else {
         Area::new(w - captions, 0.0, captions, CAPTION_BAND)
     };
+    let mut parts = Vec::with_capacity(2);
+    if !fused && !hidden.sites {
+        let thick = if wide(settings) { (settings.sidebar_width as f32).min(w * 0.4) } else { thickness(settings.sites_edge) };
+        parts.push(Part { sites: true, edge: settings.sites_edge, thick, floating: settings.sites_style == BarStyle::Floating });
+    }
+    if !hidden.bar {
+        parts.push(Part { sites: false, edge: settings.bar_edge, thick: thickness(settings.bar_edge), floating: settings.bar_style == BarStyle::Floating });
+    }
+    // Fixed strips take their room first. Vertical edges are cut before horizontal ones, so a
+    // horizontal strip never runs under a column.
+    parts.sort_by_key(|p| (p.floating, !is_vertical(p.edge)));
+    let none = Area::new(0.0, 0.0, 0.0, 0.0);
+    let (mut sites_strip, mut bar_strip) = (none, none);
     let mut rest = window;
-    let mut sites_strip = window;
-    let mut bar_strip = window;
-    if floating {
-        if fused {
-            let strip = float(&mut rest, window, settings.bar_edge, FLOAT_MAX, settings.bar_place, BAR_MARGIN, caption, false);
-            let frame = Frame { sites: strip, bar: strip, page: window, fused, caption, notice: None, console: None, room: window };
-            return with_cards(frame, window, rest, true, shown, reserve);
-        }
-        for (edge, is_sites) in order {
-            let (natural, margin) = if is_sites { (sites_natural(sites), SITES_MARGIN) } else { (FLOAT_MAX, BAR_MARGIN) };
-            // The place applies to the bar only; the sites island always starts at its edge.
-            let place = if is_sites { Place::Start } else { settings.bar_place };
-            let strip = float(&mut rest, window, edge, natural, place, margin, caption, is_sites);
-            if is_sites {
-                sites_strip = strip;
+    // The room the fixed strips leave: the page's, with the islands over it.
+    let mut base = window;
+    for part in &parts {
+        let strip = if part.floating {
+            let (natural, place, margin) = if part.sites {
+                (sites_natural(sites), settings.sites_place, SITES_MARGIN)
             } else {
-                bar_strip = strip;
-            }
-        }
-        let frame = Frame { sites: sites_strip, bar: bar_strip, page: window, fused, caption, notice: None, console: None, room: window };
-        return with_cards(frame, window, rest, true, shown, reserve);
-    }
-    if fused {
-        let strip = fixed_strip(&mut rest, settings.bar_edge, caption);
-        let frame = Frame { sites: strip, bar: strip, page: rest, fused, caption, notice: None, console: None, room: rest };
-        return with_cards(frame, window, rest, false, shown, reserve);
-    }
-    for (edge, is_sites) in order {
-        let strip = fixed_strip(&mut rest, edge, caption);
-        if is_sites {
+                (FLOAT_MAX, settings.bar_place, BAR_MARGIN)
+            };
+            float(&mut rest, base, part.edge, part.thick, natural, place, margin, caption, part.sites)
+        } else {
+            let strip = fixed_strip(&mut rest, part.edge, part.thick, caption);
+            base = rest;
+            strip
+        };
+        if part.sites {
             sites_strip = strip;
         } else {
             bar_strip = strip;
         }
     }
-    let frame = Frame { sites: sites_strip, bar: bar_strip, page: rest, fused, caption, notice: None, console: None, room: rest };
-    with_cards(frame, window, rest, false, shown, reserve)
+    if fused {
+        sites_strip = bar_strip;
+    }
+    let floating = hidden != Hidden::default() || parts.iter().any(|p| p.floating);
+    let frame = Frame { sites: sites_strip, bar: bar_strip, page: base, fused, caption, notice: None, console: None, room: rest };
+    with_cards(frame, base, rest, floating, shown, reserve)
 }
 
 /// A fixed strip at `edge`; it keeps clear of the window buttons' band in the top right.
-fn fixed_strip(rest: &mut Area, edge: Edge, caption: Area) -> Area {
-    let mut strip = take(rest, edge, thickness(edge), 0.0);
-    if caption.w > 0.0 {
+fn fixed_strip(rest: &mut Area, edge: Edge, thick: f32, caption: Area) -> Area {
+    let mut strip = take(rest, edge, thick, 0.0);
+    if caption.w > 0.0 && strip.y < caption.bottom() {
         if edge == Edge::Top {
             strip.w = (caption.x - strip.x).min(strip.w).max(0.0);
         }
-        if edge == Edge::Right && strip.y < caption.bottom() {
+        if edge == Edge::Right {
             let cut = caption.bottom() - strip.y;
             strip.y = caption.bottom();
             strip.h = (strip.h - cut).max(0.0);
@@ -377,8 +418,8 @@ pub struct State {
     pub scroll: f32,
     /// The window buttons' width; zero where the system draws none.
     pub captions: f32,
-    /// Whether the dock is hidden while the page scrolls down.
-    pub hidden: bool,
+    /// The parts hidden while the page scrolls down.
+    pub hidden: Hidden,
     /// How far the open site's page cards are scrolled, in pixels.
     pub page_scroll: f32,
     /// The notice and the console.
@@ -398,26 +439,28 @@ pub fn state() -> Option<State> {
     STATE.with(Cell::get)
 }
 
-/// Whether `point` is at the edge where the dock sits, close enough to bring it back.
+/// Whether `point` is at an edge with a hidden part, close enough to bring it back.
 pub fn near_edge(size: (f32, f32), settings: &Settings, point: (f32, f32)) -> bool {
     const REVEAL: f32 = 6.0;
     let (x, y) = point;
-    match settings.bar_edge {
+    let at = |edge: Edge| match edge {
         Edge::Left => x < REVEAL,
         Edge::Right => x > size.0 - REVEAL,
         Edge::Top => y < REVEAL,
         Edge::Bottom => y > size.1 - REVEAL,
-    }
+    };
+    let hidden = Hidden::of(settings, true);
+    (hidden.bar && at(settings.bar_edge)) || (hidden.sites && at(settings.sites_edge))
 }
 
 /// Whether the window buttons sit in a floating island now (the dock shows, floating, not hidden).
 pub fn floating_island() -> bool {
-    state().is_some_and(|st| !st.hidden && st.settings.bar_style == BarStyle::Floating)
+    state().is_some_and(|st| !(st.hidden.bar && st.hidden.sites) && caption_floats(&st.settings))
 }
 
 /// The height of the fixed bar when it runs along the top of the window.
 pub fn top_strip(size: (f32, f32)) -> Option<f32> {
-    let st = state().filter(|st| !st.hidden && st.settings.bar_style == BarStyle::Fixed)?;
+    let st = state().filter(|st| !st.hidden.bar && st.settings.bar_style == BarStyle::Fixed)?;
     let bar = controls(size)?.0.bar;
     (!is_vertical(st.settings.bar_edge) && bar.y <= 0.0).then_some(bar.h)
 }
@@ -430,22 +473,15 @@ pub fn active() -> bool {
 /// The dock's rectangles and controls for a window of `size`, when the dock is shown.
 pub fn controls(size: (f32, f32)) -> Option<(Frame, Vec<(Control, Area)>)> {
     let st = state()?;
-    let mut frame = frame_shown(size, &st.settings, st.sites, st.captions, st.shown);
-    if st.hidden {
-        let zero = Area::new(0.0, 0.0, 0.0, 0.0);
-        let window = Area::new(0.0, 0.0, size.0, size.1);
-        let bare = Frame { sites: zero, bar: zero, page: window, room: window, notice: None, console: None, ..frame };
-        frame = with_cards(bare, window, window, true, st.shown, panel_reserve(&st.settings, st.shown));
-        return Some((frame, Vec::new()));
-    }
+    let frame = frame_hiding(size, &st.settings, st.sites, st.captions, st.shown, st.hidden);
     let bar_vertical = is_vertical(st.settings.bar_edge);
-    let mut out = if frame.fused {
-        bar_controls(frame.bar, bar_vertical, Some(st.sites), st.downloads)
-    } else {
-        let mut bar = bar_controls(frame.bar, bar_vertical, None, st.downloads);
-        bar.extend(sites_controls(frame.sites, is_vertical(st.settings.sites_edge), st.sites));
-        bar
-    };
+    let mut out = Vec::new();
+    if !st.hidden.bar {
+        out.extend(bar_controls(frame.bar, bar_vertical, frame.fused.then_some(st.sites), st.downloads));
+    }
+    if !frame.fused && !st.hidden.sites {
+        out.extend(sites_controls(frame.sites, is_vertical(st.settings.sites_edge), st.sites));
+    }
     // The cells move with the scroll; the region stays put.
     let mut cells = Vec::new();
     for (control, area) in &out {
@@ -743,11 +779,13 @@ fn whole_cells(len: f32) -> f32 {
 /// The controls of a strip that holds only the sites: the cells and the plus.
 pub fn sites_controls(strip: Area, vertical: bool, count: usize) -> Vec<(Control, Area)> {
     if vertical {
-        let cell_x = strip.x + (strip.w - CELL) / 2.0;
+        // A wide list's rows fill the strip; a rail's cells are square.
+        let cell_w = if strip.w > RAIL_THICK + 1.0 { strip.w - 2.0 * PAD } else { CELL };
+        let cell_x = strip.x + (strip.w - cell_w) / 2.0;
         let room = strip.h - 2.0 * PAD - CELL;
         let region_h = whole_cells((count as f32 * CELL).min(room.max(0.0)));
-        let region = Area::new(cell_x, strip.y + PAD, CELL, region_h);
-        let plus = Area::new(cell_x, region.bottom(), CELL, CELL);
+        let region = Area::new(cell_x, strip.y + PAD, cell_w, region_h);
+        let plus = Area::new(cell_x, region.bottom(), cell_w, CELL);
         vec![(Control::Sites, region), (Control::Plus, plus)]
     } else {
         let cell_y = strip.y + (strip.h - CELL) / 2.0;
@@ -760,13 +798,13 @@ pub fn sites_controls(strip: Area, vertical: bool, count: usize) -> Vec<(Control
 }
 
 /// The cells of a sites region, with the first cell `scroll` pixels before the region's
-/// start. Cells are CELL square and run along the region's long axis.
+/// start. Cells are CELL long (square but in a wide list) and run along the region's long axis.
 pub fn site_cells(region: Area, vertical: bool, count: usize, scroll: f32) -> Vec<(usize, Area)> {
     (0..count)
         .map(|i| {
             let offset = i as f32 * CELL - scroll;
             let cell = if vertical {
-                Area::new(region.x, region.y + offset, CELL, CELL)
+                Area::new(region.x, region.y + offset, region.w, CELL)
             } else {
                 Area::new(region.x + offset, region.y, CELL, CELL)
             };
@@ -820,7 +858,7 @@ mod tests {
     }
 
     fn settings(sites: Edge, bar: Edge, style: BarStyle, place: Place) -> Settings {
-        Settings { sites_edge: sites, bar_edge: bar, bar_style: style, bar_place: place, ..Settings::default() }
+        Settings { sites_edge: sites, bar_edge: bar, bar_style: style, sites_style: style, bar_place: place, ..Settings::default() }
     }
 
     /// Checks one configuration: parts inside the window, page clear of the parts when fixed,
@@ -836,17 +874,15 @@ mod tests {
         for part in &parts {
             assert!(inside(*part, size), "part {part:?} leaves {size:?} for {s:?}");
         }
-        if s.bar_style == BarStyle::Fixed {
-            assert!(inside(f.page, size), "page leaves {size:?} for {s:?}");
-            for part in &parts {
-                assert!(!overlaps(f.page, *part), "page under {part:?} at {size:?} for {s:?}");
-            }
+        assert!(inside(f.page, size), "page leaves {size:?} for {s:?}");
+        for (part, style) in [(f.bar, s.bar_style), (f.sites, s.sites_style)] {
+            assert!(style == BarStyle::Floating || !overlaps(f.page, part), "page under {part:?} at {size:?} for {s:?}");
         }
         if !f.fused {
             assert!(!overlaps(f.sites, f.bar), "parts overlap at {size:?} for {s:?}");
         }
         // Islands never touch, not even in a corner.
-        if s.bar_style == BarStyle::Floating {
+        if s.bar_style == BarStyle::Floating && s.sites_style == BarStyle::Floating {
             let mut islands = parts.clone();
             if captions > 0.0 {
                 islands.push(f.caption);
@@ -928,6 +964,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn parts_with_their_own_styles_never_overlap() {
+        for &sites_edge in &EDGES {
+            for &bar_edge in &EDGES {
+                for (sites_style, bar_style) in [(BarStyle::Fixed, BarStyle::Fixed), (BarStyle::Fixed, BarStyle::Floating), (BarStyle::Floating, BarStyle::Fixed), (BarStyle::Floating, BarStyle::Floating)] {
+                    for place in [Place::Start, Place::Middle, Place::End] {
+                        for names in [false, true] {
+                            let s = Settings { sites_style, sites_place: place, sites_names: names, ..settings(sites_edge, bar_edge, bar_style, place) };
+                            for width in (640..=1920).step_by(64) {
+                                for sites in [0, 4, 30] {
+                                    check((width as f32, 700.0), &s, sites, true, 0.0);
+                                    check((width as f32, 700.0), &s, sites, true, CAPTIONS);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_hidden_part_gives_its_room_and_the_other_stays() {
+        let s = Settings { hide_on_scroll: true, ..settings(Edge::Left, Edge::Bottom, BarStyle::Fixed, Place::Middle) };
+        let hidden = Hidden::of(&s, true);
+        assert_eq!(hidden, Hidden { sites: false, bar: true });
+        let f = frame_hiding((800.0, 600.0), &s, 3, 0.0, Shown::default(), hidden);
+        assert_eq!(f.page, Area::new(RAIL_THICK, 0.0, 800.0 - RAIL_THICK, 600.0));
+        assert!(!near_edge((800.0, 600.0), &s, (2.0, 300.0)));
     }
 
     #[test]
@@ -1101,12 +1168,13 @@ mod tests {
     #[test]
     fn a_hidden_dock_leaves_the_page_the_whole_window() {
         let s = settings(Edge::Bottom, Edge::Bottom, BarStyle::Fixed, Place::Middle);
-        let st = State { settings: s, sites: 3, downloads: false, scroll: 0.0, captions: 0.0, hidden: true, page_scroll: 0.0, shown: Shown::default() };
+        let st = State { settings: s, sites: 3, downloads: false, scroll: 0.0, captions: 0.0, hidden: Hidden { sites: true, bar: true }, page_scroll: 0.0, shown: Shown::default() };
         set_state(Some(st));
         let (frame, controls) = controls((800.0, 600.0)).expect("the dock is on");
         set_state(None);
         assert!(controls.is_empty());
         assert_eq!(frame.page, Area::new(0.0, 0.0, 800.0, 600.0));
+        let s = Settings { hide_on_scroll: true, ..s };
         assert!(near_edge((800.0, 600.0), &s, (400.0, 597.0)));
         assert!(!near_edge((800.0, 600.0), &s, (400.0, 300.0)));
     }

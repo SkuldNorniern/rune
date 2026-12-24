@@ -9,6 +9,7 @@ use aurea::render::{CpuRasterizer, DrawingContext, Font, Image, Renderer};
 use super::dock::{self, Control, SiteGroup};
 use super::draw::{self, Area, RADIUS, Theme};
 use super::icons::{self, Icon};
+use super::lang::Text;
 use super::view::{self, Hit};
 use super::Shell;
 use crate::app::Snapshot;
@@ -165,11 +166,8 @@ pub fn draw(
     theme: &Theme,
 ) -> AureaResult<()> {
     let Some(st) = dock::state() else { return Ok(()) };
-    if st.hidden {
-        return Ok(());
-    }
     let Some((frame, controls)) = dock::controls(size) else { return Ok(()) };
-    let floating = st.settings.bar_style == crate::storage::settings::BarStyle::Floating;
+    let floats = |style| style == crate::storage::settings::BarStyle::Floating;
     let bar_vertical = dock::is_vertical(st.settings.bar_edge);
     let groups = groups(snapshot);
 
@@ -184,20 +182,20 @@ pub fn draw(
     };
 
     // The surfaces: one strip when fused, otherwise one per part. Islands float with a shadow.
-    if floating {
-        for part in if frame.fused { vec![frame.bar] } else { vec![frame.sites, frame.bar] } {
+    // A blended bar takes the page's colour; the theme's surface when the page gives none.
+    for (part, floating, fill) in [(frame.sites, floats(st.settings.sites_style), theme.surface), (frame.bar, floats(st.settings.bar_style), bar_theme.surface)] {
+        if part.w <= 0.0 || part.h <= 0.0 || (frame.fused && part == frame.sites && fill != bar_theme.surface) {
+            continue;
+        }
+        if floating {
             draw::shadow(ctx, part, ISLAND_RADIUS, theme.shadow)?;
             draw::round(ctx, part, ISLAND_RADIUS, theme.surface)?;
             draw::round_outline(ctx, part, ISLAND_RADIUS, 1.0, theme.border)?;
-        }
-    } else {
-        // A blended bar takes the page's colour; the theme's surface when the page gives none.
-        draw::fill(ctx, frame.bar, bar_theme.surface)?;
-        if !frame.fused {
-            draw::fill(ctx, frame.sites, theme.surface)?;
+        } else {
+            draw::fill(ctx, part, fill)?;
         }
     }
-    if floating && st.captions > 0.0 {
+    if dock::floating_island() && st.captions > 0.0 {
         // The island fades in with the window buttons it holds, so an idle window shows none.
         let shown = super::view::caption_shown(shell);
         if shown > 0.0 {
@@ -278,7 +276,13 @@ pub fn draw(
                 if t > 0.0 {
                     draw::round(ctx, area, RADIUS, draw::mix(bar_theme.surface, bar_theme.pressed, t))?;
                 }
-                icons::draw(ctx, centred(area, icons::SIZE), Icon::Plus, bar_theme.dim)?;
+                if area.w > dock::CELL {
+                    let icon = Area::new(area.x + 9.0, area.y, ICON, area.h);
+                    icons::draw(ctx, centred(icon, icons::SIZE), Icon::Plus, bar_theme.dim)?;
+                    draw::label(ctx, shell.lang.text(Text::NewTab), Area::new(icon.right() + 10.0, area.y, (area.w - 52.0).max(0.0), area.h), ui, theme.dim)?;
+                } else {
+                    icons::draw(ctx, centred(area, icons::SIZE), Icon::Plus, bar_theme.dim)?;
+                }
             }
             Control::Address if bar_vertical => {
                 if t > 0.0 {
@@ -298,10 +302,16 @@ pub fn draw(
             Control::Sites => {}
             Control::Site(i) => {
                 let Some(group) = groups.get(i) else { continue };
-                if t > 0.0 {
+                // A row of the wide list: the icon, the page's name, and its count at the end.
+                let wide = area.w > dock::CELL + 0.5;
+                let current = snapshot.selected.is_some_and(|id| group.tabs.contains(&id));
+                if wide && current {
+                    draw::round(ctx, area, RADIUS, theme.pressed)?;
+                } else if t > 0.0 {
                     draw::round(ctx, area, RADIUS, draw::mix(bar_theme.surface, bar_theme.hover, t))?;
                 }
-                let icon = Area::new(area.x + (area.w - ICON) / 2.0, area.y + (area.h - ICON) / 2.0, ICON, ICON);
+                let icon_x = if wide { area.x + 9.0 } else { area.x + (area.w - ICON) / 2.0 };
+                let icon = Area::new(icon_x, area.y + (area.h - ICON) / 2.0, ICON, ICON);
                 // An opaque plate under the icon, and the unblended theme's ink, so a letter or a
                 // transparent favicon stays readable on a coloured bar.
                 draw::round(ctx, icon, 4.0, theme.surface)?;
@@ -313,11 +323,21 @@ pub fn draw(
                     None => icons::draw(ctx, icon, Icon::Globe, theme.dim)?,
                 }
                 if group.tabs.len() > 1 {
-                    let badge = Area::new(area.right() - 16.0, area.bottom() - 14.0, 16.0, 14.0);
+                    let badge = if wide {
+                        Area::new(area.right() - 30.0, area.y + (area.h - 18.0) / 2.0, 20.0, 18.0)
+                    } else {
+                        Area::new(area.right() - 16.0, area.bottom() - 14.0, 16.0, 14.0)
+                    };
                     draw::round(ctx, badge, 4.0, theme.field)?;
                     draw::centred(ctx, &group.tabs.len().to_string(), badge, &small, theme.dim)?;
                 }
-                if snapshot.selected.is_some_and(|id| group.tabs.contains(&id)) {
+                if wide && let Some(index) = representative(group, snapshot) {
+                    let end = if group.tabs.len() > 1 { 38.0 } else { 10.0 };
+                    let x = icon.right() + 10.0;
+                    let name = Area::new(x, area.y, (area.right() - end - x).max(0.0), area.h);
+                    draw::label(ctx, snapshot.tabs[index].label(), name, ui, if current { theme.text } else { theme.dim })?;
+                }
+                if current {
                     // The accent mark sits on the sites' edge of the strip.
                     let mark = match st.settings.sites_edge {
                         crate::storage::settings::Edge::Left => Area::new(frame.sites.x, area.y + 8.0, 3.0, area.h - 16.0),

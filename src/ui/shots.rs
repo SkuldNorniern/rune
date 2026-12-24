@@ -469,6 +469,16 @@ fn settings_pictures() {
                 shell.settings_open = true;
                 let rgba = render(&mut shell, size);
                 write_png(&dir, &format!("{prefix}{theme}-settings-{tag}-{}x{}.png", size.0, size.1), size, rgba);
+                // The sites as a floating list, scrolled to the address bar's part.
+                shell.registry.borrow_mut().change_settings(|s| {
+                    s.sites_edge = crate::storage::settings::Edge::Left;
+                    s.sites_names = true;
+                    s.sites_style = crate::storage::settings::BarStyle::Floating;
+                    s.bar_edge = crate::storage::settings::Edge::Top;
+                });
+                shell.settings_scroll = 420.0;
+                let rgba = render(&mut shell, size);
+                write_png(&dir, &format!("{prefix}{theme}-settings-bar-{tag}-{}x{}.png", size.0, size.1), size, rgba);
             }
         }
     }
@@ -569,6 +579,7 @@ fn sample_dock_pictures() {
                     s.sites_edge = Edge::Bottom;
                     s.bar_edge = Edge::Bottom;
                     s.bar_style = BarStyle::Floating;
+                    s.sites_style = BarStyle::Floating;
                 });
                 let sb = shell.sidebar_w();
                 let (_engine, _events) = load_sample_page(&mut shell, size, sb);
@@ -579,6 +590,7 @@ fn sample_dock_pictures() {
                 shell.registry.borrow_mut().change_settings(|s| {
                     s.tabs = TabLayout::Dock;
                     s.bar_style = BarStyle::Floating;
+                    s.sites_style = BarStyle::Floating;
                 });
                 let sb = shell.sidebar_w();
                 let loaded = shell.controller.snapshot().tabs[0].id;
@@ -635,6 +647,9 @@ fn dock_pictures() {
         ("float-left-top", Edge::Left, Edge::Top, BarStyle::Floating, false),
         ("pages-bottom", Edge::Bottom, Edge::Bottom, BarStyle::Fixed, true),
         ("pages-left", Edge::Left, Edge::Bottom, BarStyle::Fixed, true),
+        ("wide-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Fixed, false),
+        ("wide-right-top", Edge::Right, Edge::Top, BarStyle::Floating, true),
+        ("mixed-left-bottom", Edge::Left, Edge::Bottom, BarStyle::Floating, false),
     ];
     for (appearance, theme) in [(ThemeChoice::Light, "light"), (ThemeChoice::Dark, "dark")] {
         for (lang, tag) in [(Lang::En, "en"), (Lang::Ko, "ko")] {
@@ -646,6 +661,8 @@ fn dock_pictures() {
                         s.sites_edge = sites;
                         s.bar_edge = bar;
                         s.bar_style = style;
+                        s.sites_style = if name.starts_with("mixed") { BarStyle::Fixed } else { style };
+                        s.sites_names = name.starts_with("wide");
                     });
                     if pages {
                         shell.command(Command::OpenTab { input: None });
@@ -694,6 +711,7 @@ fn notice_console_pictures() {
                     s.sites_edge = sites;
                     s.bar_edge = bar;
                     s.bar_style = style;
+                    s.sites_style = style;
                 });
                 let sb = shell.sidebar_w();
                 let (_engine, _events) = load_sample_page(&mut shell, size, sb);
