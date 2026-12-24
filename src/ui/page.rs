@@ -739,7 +739,10 @@ mod tests {
                     loaded = std::time::Instant::now();
                     phase("load");
                 }
-                browser.pump();
+                // As the app does: a page that changed is painted, which also moves its animations on.
+                if browser.pump() {
+                    let _ = browser.reflow();
+                }
                 let next = browser.take_page_requests().into_iter().find_map(|request| match request {
                     celeris::PageRequest::Navigate { url, .. } => Some(url),
                     _ => None,
