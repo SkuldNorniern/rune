@@ -691,6 +691,40 @@ fn pages_change_their_address_and_navigate_from_script() {
 }
 
 #[test]
+fn a_form_is_sent_in_its_tab_or_in_a_new_one() {
+    let (mut c, log) = controller();
+    let tab = selected(&c);
+    go(&mut c, "a.com");
+    let generation = generation_of(&log);
+    let post = crate::engine::FormPost {
+        content_type: "application/x-www-form-urlencoded".into(),
+        body: b"password=secret".to_vec(),
+        origin: "https://a.com".into(),
+        referrer: None,
+    };
+    assert!(!format!("{post:?}").contains("secret"));
+    let form = |url: &str, new_tab| EngineEvent::FormSubmitted { tab, generation, url: url.into(), post: post.clone(), new_tab };
+    assert!(!c.handle_event(form("file:///etc/passwd", false)));
+    log.take();
+    assert!(c.handle_event(form("https://a.com/popup", true)));
+    let opened = selected(&c);
+    assert_ne!(opened, tab);
+    let sent = |commands: Vec<EngineCommand>| commands.into_iter().find_map(|command| match command {
+        EngineCommand::Navigate { tab, url, post: Some(post), .. } => Some((tab, url, post)),
+        _ => None,
+    });
+    assert_eq!(sent(log.take()), Some((opened, "https://a.com/popup".into(), post.clone())));
+    assert!(c.handle_event(form("https://a.com/session", false)));
+    assert_eq!(sent(log.take()), Some((tab, "https://a.com/session".into(), post.clone())));
+    // Going there again, as reload does, sends nothing twice.
+    assert!(!c.handle_event(form("https://a.com/session", false)), "the page that sent it is gone");
+    assert!(c.dispatch(Command::SelectTab(tab)));
+    log.take();
+    assert!(c.dispatch(Command::Reload(tab)));
+    assert!(log.take().iter().any(|command| matches!(command, EngineCommand::Navigate { post: None, .. })));
+}
+
+#[test]
 fn memory_stop_marks_the_tab_until_it_navigates_again() {
     let (mut c, _log) = controller();
     let tab = selected(&c);

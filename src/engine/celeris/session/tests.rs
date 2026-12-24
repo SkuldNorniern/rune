@@ -60,6 +60,7 @@ fn navigate(engine: &mut CelerisEngine, generation: u64, url: String) {
         tab: TAB,
         generation,
         url,
+        post: None,
     });
 }
 
@@ -268,7 +269,7 @@ fn serve_cookies() -> String {
 }
 
 fn title_after(engine: &mut CelerisEngine, events: &EventQueue, tab: TabId, generation: u64, url: String) -> String {
-    engine.handle(EngineCommand::Navigate { tab, generation, url });
+    engine.handle(EngineCommand::Navigate { tab, generation, url, post: None });
     let mut title = None;
     wait(|| {
         while let Some(event) = events.try_recv() {
@@ -481,18 +482,31 @@ fn live_click_on_a_link() {
     let (mut engine, events) = rig();
     resize(&mut engine, 1280);
     navigate(&mut engine, 1, url);
+    let since = std::cell::Cell::new(std::time::Instant::now());
+    let buffered = std::cell::Cell::new(false);
+    let generation = std::cell::Cell::new(1);
     let settle = |engine: &mut CelerisEngine, seconds: u64| {
         let until = std::time::Instant::now() + Duration::from_secs(seconds);
         while std::time::Instant::now() < until {
             engine.handle(EngineCommand::PagePointerMove { tab: TAB, x: 3.0, y: 3.0 });
             while let Some(event) = events.try_recv() {
                 let text = format!("{event:?}");
-                eprintln!("event: {}", text.chars().take(230).collect::<String>());
+                eprintln!("{:.2} s event: {}", since.get().elapsed().as_secs_f32(), text.chars().take(230).collect::<String>());
+                // As the window does it: the page is taken where it asks to go.
+                if let EngineEvent::PageNavigation { url, .. } = event {
+                    generation.set(generation.get() + 1);
+                    navigate(engine, generation.get(), url);
+                }
+            }
+            let ready = engine.surfaces().media().report().iter().any(|(_, ranges)| ranges.iter().any(|(from, to)| to - from > 1.0));
+            if ready && !buffered.replace(true) {
+                eprintln!("{:.2} s a second of media is there", since.get().elapsed().as_secs_f32());
             }
             std::thread::sleep(Duration::from_millis(100));
         }
     };
     settle(&mut engine, 12);
+    buffered.set(false);
     let find = |engine: &CelerisEngine| {
         let frame = engine.surfaces().frame(TAB)?;
         frame.items().iter().find_map(|item| match item {
@@ -512,8 +526,10 @@ fn live_click_on_a_link() {
     let frame = engine.surfaces().frame(TAB).unwrap();
     eprintln!("click at {x},{y}: node {:?}", frame.node_at((x, y)));
     engine.handle(EngineCommand::PagePointerMove { tab: TAB, x, y });
+    since.set(std::time::Instant::now());
+    eprintln!("clicked");
     click_at(&mut engine, x, y);
-    settle(&mut engine, 5);
+    settle(&mut engine, std::env::var("RUNE_CLICK_WAIT").ok().and_then(|wait| wait.parse().ok()).unwrap_or(5));
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
 

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::browser::navigation::{DEFAULT_SEARCH, is_internal, resolve_input};
 use crate::browser::session::{Session, TabRecord, WorkspaceRecord};
 use crate::browser::{LoadState, ProfileId, Tab, TabId, WorkspaceId};
-use crate::engine::{Engine, EngineCommand, EngineEvent};
+use crate::engine::{Engine, EngineCommand, EngineEvent, FormPost};
 
 /// How many closed tabs can be reopened.
 const RECENTLY_CLOSED: usize = 25;
@@ -719,6 +719,21 @@ impl AppController {
                 let web = url.starts_with("https://") || url.starts_with("http://");
                 return current && web && self.navigate(*tab, url, !replace);
             }
+            EngineEvent::FormSubmitted { tab, generation, url, post, new_tab } => {
+                let current = self.tab(*tab).is_some_and(|t| t.generation() == *generation);
+                let web = url.starts_with("https://") || url.starts_with("http://");
+                if !current || !web {
+                    return false;
+                }
+                let mut to = *tab;
+                if *new_tab {
+                    self.open_tab(None);
+                    let Some(opened) = self.selected else { return false };
+                    self.set_opener(opened, *tab);
+                    to = opened;
+                }
+                return self.send(to, url, Some(post.clone()), true);
+            }
             EngineEvent::HistoryStep { tab, generation, delta } => {
                 if !self.tab(*tab).is_some_and(|t| t.generation() == *generation) {
                     return false;
@@ -765,7 +780,7 @@ impl AppController {
             }
             EngineEvent::FrameReady { tab: id } => return Some(id) == selected,
             EngineEvent::PageUrlChanged { url, replace, .. } => tab.change_url(&url, replace),
-            EngineEvent::PageNavigation { .. } | EngineEvent::HistoryStep { .. } => return false,
+            EngineEvent::PageNavigation { .. } | EngineEvent::FormSubmitted { .. } | EngineEvent::HistoryStep { .. } => return false,
             // Window concerns, handled before events reach the controller.
             EngineEvent::OpenTabRequested { .. }
             | EngineEvent::ContextMenu { .. }
@@ -938,6 +953,11 @@ impl AppController {
     }
 
     fn navigate(&mut self, id: TabId, url: &str, record: bool) -> bool {
+        self.send(id, url, None, record)
+    }
+
+    /// Loads `url` in a tab, sending the form `post` there when there is one.
+    fn send(&mut self, id: TabId, url: &str, post: Option<FormPost>, record: bool) -> bool {
         let generation = self.next_generation();
         let visible = self.selected == Some(id);
         let viewport = self.viewport;
@@ -976,6 +996,7 @@ impl AppController {
             tab: id,
             generation,
             url: url.to_string(),
+            post,
         });
         true
     }

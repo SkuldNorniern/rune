@@ -491,13 +491,13 @@ impl CelerisEngine {
         Ok(())
     }
 
-    fn navigate(&mut self, tab: TabId, generation: u64, url: String) {
+    fn navigate(&mut self, tab: TabId, generation: u64, url: String, post: Option<super::FormPost>) {
         self.surfaces.lock().wanted.insert(tab, generation);
         let result = self.ensure_view(tab).and_then(|()| {
             self.views
                 .get_mut(&tab)
                 .ok_or_else(|| std::io::Error::other("Page worker unavailable. / 페이지 작업자를 사용할 수 없습니다."))?
-                .navigate(generation, url)
+                .navigate(generation, url, post)
         });
         if let Err(error) = result {
             self.sink.post(EngineEvent::LoadFailed {
@@ -547,7 +547,8 @@ impl Engine for CelerisEngine {
                 tab,
                 generation,
                 url,
-            } => self.navigate(tab, generation, url),
+                post,
+            } => self.navigate(tab, generation, url, post),
             EngineCommand::Stop { tab, .. } => {
                 self.surfaces.lock().wanted.remove(&tab);
                 if let Some(view) = self.views.get(&tab) {

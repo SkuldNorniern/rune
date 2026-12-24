@@ -25,6 +25,21 @@ pub struct EngineCapabilities {
     pub javascript: bool,
 }
 
+/// A form on its way to a site. Logs show its size only: forms carry passwords.
+#[derive(Clone, PartialEq)]
+pub struct FormPost {
+    pub content_type: String,
+    pub body: Vec<u8>,
+    pub origin: String,
+    pub referrer: Option<String>,
+}
+
+impl std::fmt::Debug for FormPost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FormPost").field("bytes", &self.body.len()).finish_non_exhaustive()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum EngineCommand {
     /// A view browsing as `profile`; `None` is private: nothing kept.
@@ -36,6 +51,8 @@ pub enum EngineCommand {
         tab: TabId,
         generation: u64,
         url: String,
+        /// The form to send there; a plain load without one.
+        post: Option<FormPost>,
     },
     /// Drops the engine's stored copy of `url` for this tab's profile, so the next load fetches it again.
     ForgetCached {
@@ -329,6 +346,14 @@ pub enum EngineEvent {
         url: String,
         replace: bool,
     },
+    /// The page sent a form: `url` answers it, in a new tab when `new_tab` is set.
+    FormSubmitted {
+        tab: TabId,
+        generation: u64,
+        url: String,
+        post: FormPost,
+        new_tab: bool,
+    },
     /// The page changed its address without loading (`history.pushState`,
     /// a fragment change): the address bar and history follow.
     PageUrlChanged {
@@ -368,6 +393,7 @@ impl EngineEvent {
             | Self::DownloadStarted { tab, .. }
             | Self::DownloadFinished { tab, .. }
             | Self::PageNavigation { tab, .. }
+            | Self::FormSubmitted { tab, .. }
             | Self::PageUrlChanged { tab, .. }
             | Self::HistoryStep { tab, .. } => *tab,
         }
@@ -384,6 +410,7 @@ impl EngineEvent {
             | Self::MemoryStopped { generation, .. }
             | Self::FaviconChanged { generation, .. }
             | Self::PageNavigation { generation, .. }
+            | Self::FormSubmitted { generation, .. }
             | Self::PageUrlChanged { generation, .. }
             | Self::HistoryStep { generation, .. }
             | Self::SelectPopup { generation, .. } => Some(*generation),

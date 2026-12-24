@@ -17,6 +17,7 @@ enum Command {
     Navigate {
         generation: u64,
         url: String,
+        post: Option<celeris::FormPost>,
         interrupt: Arc<AtomicBool>,
     },
     Resize((u32, u32)),
@@ -111,7 +112,7 @@ impl View {
         self.tx.is_closed()
     }
 
-    pub(super) fn navigate(&mut self, generation: u64, url: String) -> std::io::Result<()> {
+    pub(super) fn navigate(&mut self, generation: u64, url: String, post: Option<crate::engine::FormPost>) -> std::io::Result<()> {
         self.interrupt();
         let interrupt = Arc::new(AtomicBool::new(false));
         self.interrupt = Some(interrupt.clone());
@@ -119,6 +120,7 @@ impl View {
             .send(Command::Navigate {
                 generation,
                 url,
+                post: post.map(|p| celeris::FormPost { content_type: p.content_type, body: p.body, origin: p.origin, referrer: p.referrer }),
                 interrupt,
             })
             .map_err(|_| std::io::Error::other("Page worker disconnected. / 페이지 작업자 연결이 끊어졌습니다."))
@@ -259,6 +261,10 @@ fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &m
     for request in browser.take_page_requests() {
         let event = match request {
             celeris::PageRequest::Navigate { url, replace } => EngineEvent::PageNavigation { tab, generation, url, replace },
+            celeris::PageRequest::Submit { url, post, new_tab } => {
+                let post = crate::engine::FormPost { content_type: post.content_type, body: post.body, origin: post.origin, referrer: post.referrer };
+                EngineEvent::FormSubmitted { tab, generation, url, post, new_tab }
+            }
             celeris::PageRequest::UrlChanged { url, replace } => EngineEvent::PageUrlChanged { tab, generation, url, replace },
             celeris::PageRequest::Traverse { delta } => EngineEvent::HistoryStep { tab, generation, delta },
             celeris::PageRequest::OpenTab { url, background } => EngineEvent::OpenTabRequested { tab, url, background },
@@ -445,6 +451,7 @@ struct PageLoad<'a> {
     tab: TabId,
     generation: u64,
     url: &'a str,
+    post: Option<&'a celeris::FormPost>,
     output: &'a std::sync::mpsc::Receiver<(String, String)>,
 }
 
@@ -460,10 +467,11 @@ async fn load(
         tab,
         generation,
         url,
+        post,
         output,
     } = scope;
     let mut pending = None;
-    let future = browser.begin_url(url);
+    let future = browser.begin_from(url, post);
     tokio::pin!(future);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(20));
     loop {
@@ -731,6 +739,7 @@ async fn run(
             Command::Navigate {
                 generation,
                 url,
+                post,
                 interrupt,
             } => {
                 if interrupt.load(Ordering::Relaxed) || !wanted(context, tab, generation) {
@@ -785,6 +794,7 @@ async fn run(
                         tab,
                         generation,
                         url: &url,
+                        post: post.as_ref(),
                         output: &output,
                     },
                     &mut viewport,

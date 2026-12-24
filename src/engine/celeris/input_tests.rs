@@ -57,7 +57,7 @@ impl Rig {
         let mut rig = Self { engine, events, tab: TabId::new(TAB) };
         rig.engine.handle(EngineCommand::CreateView { tab: rig.tab, profile: Some(ProfileId::new(88)) });
         rig.engine.handle(EngineCommand::SetVisible { tab: rig.tab, visible: true });
-        rig.engine.handle(EngineCommand::Navigate { tab: rig.tab, generation: 1, url });
+        rig.engine.handle(EngineCommand::Navigate { tab: rig.tab, generation: 1, url, post: None });
         rig.wait("the page to load", |e| matches!(e, EngineEvent::NavigationFinished { .. }));
         rig.settle();
         rig

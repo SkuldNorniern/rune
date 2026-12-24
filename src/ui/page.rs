@@ -740,7 +740,8 @@ mod tests {
             // As the window does it: in steps, going where the page asks to go.
             let mut loading = Some(browser.begin_url(&url).await.unwrap());
             phase("shown");
-            // Links to click one after another once the page is there, by a part of their address.
+            // Links to click one after another once the page is there, by a part of their address;
+            // `js:...` runs a script instead.
             let walk = std::env::var("RUNE_SHOT_WALK").unwrap_or_default();
             let mut walk = walk.split('|').filter(|part| !part.is_empty());
             let mut step = 0;
@@ -761,12 +762,13 @@ mod tests {
                     let _ = browser.reflow();
                 }
                 let next = browser.take_page_requests().into_iter().find_map(|request| match request {
-                    celeris::PageRequest::Navigate { url, .. } => Some(url),
+                    celeris::PageRequest::Navigate { url, .. } => Some((url, None)),
+                    celeris::PageRequest::Submit { url, post, .. } => Some((url, Some(post))),
                     _ => None,
                 });
-                if let Some(next) = next {
+                if let Some((next, post)) = next {
                     phase(&format!("way to {}", next.chars().take(90).collect::<String>()));
-                    loading = Some(browser.begin_url(&next).await.unwrap());
+                    loading = Some(browser.begin_from(&next, post.as_ref()).await.unwrap());
                 }
                 if loading.is_none() {
                     std::thread::sleep(std::time::Duration::from_millis(16));
@@ -821,6 +823,13 @@ mod tests {
             }
             let Some(part) = walk.next() else { break };
             step += 1;
+            // `js:` and a script does by hand what is no click on a link.
+            if let Some(script) = part.strip_prefix("js:") {
+                let _ = browser.evaluate_script(script, "shot step");
+                phase("script");
+                loaded = std::time::Instant::now();
+                continue;
+            }
             let place = frame.items().iter().find_map(|item| match item {
                 celeris::rendering::DisplayItem::Link { href, x, y, width, height } if href.contains(part) => Some((x + width / 2.0, y + height / 2.0)),
                 _ => None,

@@ -389,7 +389,7 @@ fn load_sample_page(shell: &mut Shell, size: (u32, u32), sb: f32) -> (crate::eng
     engine.handle(EngineCommand::CreateView { tab, profile: None });
     let page = layout((size.0 as f32, size.1 as f32), super::dock::Shown::default(), sb).page;
     engine.handle(EngineCommand::Resize { tab, x: 0, y: 0, width: page.w as u32, height: page.h as u32 });
-    engine.handle(EngineCommand::Navigate { tab, generation: 1, url });
+    engine.handle(EngineCommand::Navigate { tab, generation: 1, url, post: None });
     let end = std::time::Instant::now() + Duration::from_secs(15);
     while engine.surfaces().frame(tab).is_none() {
         while events.try_recv().is_some() {}

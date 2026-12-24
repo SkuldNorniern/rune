@@ -60,6 +60,7 @@ fn cycle(engine: &mut CelerisEngine, events: &EventQueue, tab: TabId, url: &str)
         tab,
         generation: 1,
         url: url.to_string(),
+        post: None,
     });
     wait("the page to load", || {
         std::iter::from_fn(|| events.try_recv())
