@@ -737,6 +737,7 @@ mod tests {
             }
             let started = std::time::Instant::now();
             let phase = |name: &str| eprintln!("shot: {name} done at {:.1} s", started.elapsed().as_secs_f32());
+            crate::test_alloc::start_profile();
             // As the window does it: in steps, going where the page asks to go.
             let mut loading = Some(browser.begin_url(&url).await.unwrap());
             phase("shown");
@@ -787,6 +788,7 @@ mod tests {
             }
             let frame = browser.reflow().unwrap();
             phase("layout");
+            crate::test_alloc::write_profile();
             let mut images = crate::engine::celeris::decode_images(&frame, &Default::default());
             let height = frame.height();
             let dir = out.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
@@ -809,7 +811,8 @@ mod tests {
                 let shot = render_part(&frame, &images, Some((&mut screen, &media)), 0.0, VIEWPORT_HEIGHT);
                 if playing.elapsed().as_secs() >= seconds {
                     browser.load_images().await;
-                    images = crate::engine::celeris::decode_images(&frame, &images);
+                    let fresh = crate::engine::celeris::decode_images(&frame, &images);
+                    images.extend(fresh);
                     std::fs::write(dir.join(format!("{stem}-play{seconds}.png")), shot).unwrap();
                     eprintln!("shot: playing, {} items, players {:?}", frame.items().len(), media.report());
                     seconds += 2;
