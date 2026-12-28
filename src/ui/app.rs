@@ -163,7 +163,7 @@ impl App {
         // Pages are written for blending in sRGB, as other browsers do.
         canvas.set_blend_space(aurea::render::BlendSpace::Srgb)?;
         canvas.set_background_color(draw::Theme::of(dark).surface);
-        let reduced_motion = aurea::platform::reduced_motion();
+        let reduced_motion = aurea::platform::is_motion_reduced();
         let id = canvas.id();
         let mut layout = Stack::new(Axis::Column)?;
         layout.add(canvas.clone())?;
