@@ -477,7 +477,7 @@ fn live_duckduckgo_search_box_submits_typed_text() {
 #[ignore]
 fn live_click_on_a_link() {
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let _ = celeris::logger::init(log::LevelFilter::Warn);
+    let _ = celeris::logger::init(std::env::var("RUNE_SHOT_LOG").ok().and_then(|level| level.parse().ok()).unwrap_or(log::LevelFilter::Warn));
     let (url, part) = (std::env::var("RUNE_CLICK_URL").unwrap(), std::env::var("RUNE_CLICK_LINK").unwrap());
     let (mut engine, events) = rig();
     resize(&mut engine, 1280);
@@ -485,13 +485,16 @@ fn live_click_on_a_link() {
     let since = std::cell::Cell::new(std::time::Instant::now());
     let buffered = std::cell::Cell::new(false);
     let generation = std::cell::Cell::new(1);
-    let settle = |engine: &mut CelerisEngine, seconds: u64| {
+    // The window's painting is what plays the videos.
+    let mut screen = crate::engine::celeris::media::Screen::default();
+    let mut told = 0;
+    let mut settle = |engine: &mut CelerisEngine, seconds: u64| {
         let until = std::time::Instant::now() + Duration::from_secs(seconds);
         while std::time::Instant::now() < until {
             engine.handle(EngineCommand::PagePointerMove { tab: TAB, x: 3.0, y: 3.0 });
             while let Some(event) = events.try_recv() {
                 let text = format!("{event:?}");
-                eprintln!("{:.2} s event: {}", since.get().elapsed().as_secs_f32(), text.chars().take(230).collect::<String>());
+                eprintln!("{:.2} s event: {}", since.get().elapsed().as_secs_f32(), text.chars().take(4000).collect::<String>());
                 // As the window does it: the page is taken where it asks to go.
                 if let EngineEvent::PageNavigation { url, .. } = event {
                     generation.set(generation.get() + 1);
@@ -502,7 +505,20 @@ fn live_click_on_a_link() {
             if ready && !buffered.replace(true) {
                 eprintln!("{:.2} s a second of media is there", since.get().elapsed().as_secs_f32());
             }
-            std::thread::sleep(Duration::from_millis(100));
+            for _ in 0..6 {
+                let mut raster = aurea::render::CpuRasterizer::with_size((8, 8));
+                let mut ctx = aurea::render::Renderer::begin_frame(&mut raster).unwrap();
+                screen.run_hidden(ctx.as_mut(), &engine.surfaces().media(), (0.0, 0.0)).unwrap();
+                drop(ctx);
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            let now = since.get().elapsed().as_secs();
+            if now != told {
+                told = now;
+                for (status, _) in engine.surfaces().media().report().iter().filter(|(status, _)| status.position > 0.0) {
+                    eprintln!("{:.2} s playing at {:.2} of {:?}, picture {:?}, sound {}", since.get().elapsed().as_secs_f32(), status.position, status.duration, status.size, status.has_sound);
+                }
+            }
         }
     };
     settle(&mut engine, 12);
@@ -530,6 +546,11 @@ fn live_click_on_a_link() {
     eprintln!("clicked");
     click_at(&mut engine, x, y);
     settle(&mut engine, std::env::var("RUNE_CLICK_WAIT").ok().and_then(|wait| wait.parse().ok()).unwrap_or(5));
+    // A script to put to the page then; its answers are among the console's events.
+    if let Some(source) = std::env::var("RUNE_CLICK_ASK").ok().and_then(|path| std::fs::read_to_string(path).ok()) {
+        engine.handle(EngineCommand::Inspect { tab: TAB, ask: crate::engine::inspect::InspectAsk::Run { source, node: None } });
+        settle(&mut engine, 2);
+    }
     engine.handle(EngineCommand::CloseView { tab: TAB });
 }
 
