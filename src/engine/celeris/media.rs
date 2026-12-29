@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use aurea::AureaResult;
-use aurea::media::{MediaBuffer, MediaSource, Track};
+use aurea::media::{MediaBuffer, MediaSource, Next, Track};
 use aurea::render::{CanvasId, DrawingContext, Rect, request_canvas_redraw};
 use aurea::sound::{Playback, Sound};
 use aurea::ui::{Theme, UiState, Video, VideoState};
@@ -128,7 +128,7 @@ impl Backend {
             source,
             buffers: Mutex::default(),
             started: AtomicBool::new(false),
-            state: Mutex::new(State { output, plays: false, volume: 1.0, start: Duration::ZERO }),
+            state: Mutex::new(State { output, plays: false, volume: 1.0, start: Duration::ZERO, told_size: None }),
         });
         lock(&self.0.players).insert(player.id, Arc::downgrade(&player));
         player
@@ -178,6 +178,8 @@ struct State {
     volume: f32,
     /// Where to start, when it was moved before there was something to play.
     start: Duration,
+    /// The picture's size by the head of the stream.
+    told_size: Option<(u32, u32)>,
 }
 
 struct Player {
@@ -225,6 +227,25 @@ impl Player {
         state.output = output;
     }
 
+    /// The size of a stream's picture before one is decoded: a live stream has none at the start,
+    /// and the page only goes to where it has some once it knows the size. None until each buffer
+    /// has something.
+    fn told_size(&self) -> Option<(u32, u32)> {
+        let source = self.source.as_ref()?;
+        let buffers = lock(&self.buffers);
+        if buffers.iter().any(|buffer| [Track::Video, Track::Sound].iter().all(|track| buffer.buffered(*track).is_empty())) {
+            return None;
+        }
+        let first = buffers.iter().find_map(|buffer| Some(buffer.buffered(Track::Video).first()?.start))?;
+        drop(buffers);
+        let mut reader = source.reader(Track::Video);
+        reader.seek(first);
+        let Next::Packet(packet) = reader.poll(std::task::Waker::noop()) else { return None };
+        let (width, height) = packet.format.size;
+        let size = if packet.format.quarter_turns.is_multiple_of(2) { (width, height) } else { (height, width) };
+        (size.0 > 0 && size.1 > 0).then_some(size)
+    }
+
     fn buffer(&self, index: usize) -> Option<MediaBuffer> {
         lock(&self.buffers).get(index).cloned()
     }
@@ -251,16 +272,19 @@ impl MediaPlayer for Player {
         let has_sound = |playing: bool| self.source.as_ref().map_or(playing, |source| source.has(Track::Sound));
         let known = self.source.as_ref().and_then(MediaSource::duration);
         let seconds = |duration: Option<Duration>| known.or(duration).map(|d| d.as_secs_f64());
+        if state.told_size.is_none() && matches!(&state.output, Output::Video(video) if video.size().is_none()) {
+            state.told_size = self.told_size();
+        }
         match &state.output {
             Output::None => MediaStatus { position: state.start.as_secs_f64(), duration: seconds(None), ..MediaStatus::default() },
             Output::Broken => MediaStatus { failed: true, ..MediaStatus::default() },
             Output::Video(video) => {
-                let size = video.size();
+                let size = video.size().map(|size| (size.width, size.height)).or(state.told_size);
                 let failed = self.started.load(Ordering::Relaxed) && matches!(video.state(), VideoState::Failed(_));
                 MediaStatus {
                     position: video.position().as_secs_f64(),
                     duration: seconds(video.duration()),
-                    size: size.map(|size| (size.width, size.height)),
+                    size,
                     // Told together with the size: the page learns of both at once.
                     has_sound: size.is_some() && has_sound(true),
                     ended: video.is_ended(),
@@ -453,6 +477,20 @@ fn codec_plays(codec: &str, webm: bool, video: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_stream_tells_its_size_far_from_the_start() {
+        let player = Backend(Arc::default()).stream();
+        let (picture, more) = (player.add_buffer(true), player.add_buffer(true));
+        player.set_offset(picture, 46_790.0);
+        player.append(picture, include_bytes!("testdata/picture.webm")).unwrap();
+        assert!(player.buffered(None)[0].0 >= 46_790.0);
+        assert_eq!(player.status().size, None, "the other buffer has nothing yet");
+        player.append(more, include_bytes!("testdata/picture.webm")).unwrap();
+        let (width, height) = player.status().size.unwrap();
+        assert!(width > 0 && height > 0);
+        assert_eq!(player.status().position, 0.0);
+    }
 
     #[test]
     fn types_that_play_and_ones_that_do_not() {
