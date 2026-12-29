@@ -2,6 +2,7 @@
 //! controller snapshots; input becomes controller commands.
 
 mod app;
+mod devtools;
 mod dock;
 mod dock_view;
 mod draw;
@@ -59,8 +60,6 @@ pub struct Rename {
 }
 
 const WHEEL_STEP: f32 = 48.0;
-/// Console messages kept per tab.
-const CONSOLE_LINES: usize = 500;
 
 /// Window state: the controller plus what only the UI cares about.
 /// A `<select>` popup open over the page: the tab it belongs to and the letters typed so far.
@@ -127,8 +126,8 @@ pub struct Shell {
     requests: Vec<Request>,
     /// Whether the window is fullscreen, as the window last reported it.
     fullscreen: bool,
-    /// Whether the console panel under the page is showing.
-    console_open: bool,
+    /// The developer tools beside or under the page.
+    tools: devtools::DevTools,
     /// Eased values for hover, menus and loading.
     anim: motion::Motion<view::Anim>,
     /// The tab list as last drawn: id and title, to notice tabs added or closed.
@@ -138,10 +137,6 @@ pub struct Shell {
     next_ghost: u64,
     /// The pointer shape the window should show.
     cursor: aurea::CursorIcon,
-    /// Page script messages per tab, newest last.
-    console: HashMap<TabId, Vec<(String, String)>>,
-    /// How far the console's lines are scrolled up from the newest, in pixels.
-    console_scroll: f32,
     /// The tab whose memory notice the user closed; it shows again after the next stop.
     notice_dismissed: Option<TabId>,
     /// What this window's pages downloaded.
@@ -222,12 +217,14 @@ impl Shell {
                     level,
                     message,
                 } => {
-                    let lines = self.console.entry(tab).or_default();
-                    if lines.len() == CONSOLE_LINES {
-                        lines.remove(0);
-                    }
-                    lines.push((level, message));
-                    self.console_open
+                    self.tools.consoles.entry(tab).or_default().push(level, message);
+                    self.tools.open && self.tools.pane == devtools::Pane::Console && self.selected() == Some(tab)
+                }
+                EngineEvent::Inspected { tab, reply } => self.tools_answer(tab, reply),
+                EngineEvent::NavigationCommitted { tab, .. } => {
+                    let changed = self.controller.handle_event(event);
+                    self.tools_page_changed(tab);
+                    changed
                 }
                 EngineEvent::DownloadStarted { url, path, .. } => {
                     self.downloads.started(url, path);
@@ -278,6 +275,7 @@ impl Shell {
                 event => self.controller.handle_event(event),
             };
         }
+        self.sync_tools();
         changed
     }
 
@@ -649,6 +647,9 @@ impl Shell {
         if self.at_sidebar_edge() {
             return aurea::CursorIcon::ResizeHorizontal;
         }
+        if let Some(cursor) = self.tools_cursor() {
+            return cursor;
+        }
         if !self.on_page(self.mouse) {
             return aurea::CursorIcon::Default;
         }
@@ -796,6 +797,21 @@ impl Shell {
 
     /// Handles one window event. Returns whether to redraw.
     fn event(&mut self, event: &WindowEvent) -> bool {
+        let before = self.mouse;
+        if let Some(redraw) = self.tools_event(event) {
+            self.sync_tools();
+            return redraw;
+        }
+        let redraw = self.window_event(event);
+        self.sync_tools();
+        if self.mouse != before && self.tools_hover(before, self.mouse) {
+            self.damage = None;
+            return true;
+        }
+        redraw
+    }
+
+    fn window_event(&mut self, event: &WindowEvent) -> bool {
         self.sync_page_scheme();
         // A release, anywhere, ends a press that was waiting to become a window move. A press
         // on the dock's bar that never moved is a plain click: it focuses the address.
@@ -1077,15 +1093,6 @@ impl Shell {
                 self.settings_scroll = (self.settings_scroll - scroll.delta_y as f32).clamp(0.0, max);
                 self.settings_scroll != before
             }
-            WindowEvent::Scroll(scroll) if self.console_card().is_some_and(|card| card.contains(self.mouse)) => {
-                // The wheel over the console scrolls its lines, and never reaches the page.
-                let lines = self.selected().and_then(|t| self.console.get(&t)).map_or(0, Vec::len);
-                let body = self.console_card().map_or(0.0, |card| dock::console_parts(card).body.h);
-                let max = dock::console_max(lines, body);
-                let before = self.console_scroll;
-                self.console_scroll = (self.console_scroll + scroll.delta_y as f32).clamp(0.0, max);
-                self.console_scroll != before
-            }
             WindowEvent::Scroll(scroll) if self.sites_under_pointer().is_some() => {
                 // The wheel over the site cells scrolls them when they do not all fit.
                 let Some((region, vertical, count)) = self.sites_under_pointer() else { return false };
@@ -1289,6 +1296,9 @@ impl Shell {
                         self.omnibox = TextInput::start(&url);
                         self.submit_omnibox();
                     }
+                    Some(MenuAction::Inspect(node)) => {
+                        self.inspect_node(node);
+                    }
                     Some(MenuAction::ToggleSiteIcons) => {
                         self.registry.borrow_mut().change_settings(|s| s.show_icons = !s.show_icons);
                     }
@@ -1449,6 +1459,10 @@ impl Shell {
                 self.lang.text(Text::MenuResetZoom).to_string(),
                 MenuAction::Command(Command::PageZoom { factor: 1.0 }),
             ));
+        }
+        if let Some(node) = self.node_at_point(at) {
+            items.push((String::new(), MenuAction::Separator));
+            items.push((self.lang.text(Text::MenuInspect).to_string(), MenuAction::Inspect(node)));
         }
         self.menu = menu::Menu::anchored(at, items);
         self.menu.is_some()
@@ -1827,20 +1841,8 @@ impl Shell {
                 let tab = self.selected();
                 tab.is_some_and(|tab| self.command(Command::Reload(tab)))
             }
-            (MouseButton::Left, Some(Hit::ConsoleClear)) => {
-                if let Some(tab) = self.selected() {
-                    self.console.entry(tab).or_default().clear();
-                }
-                self.console_scroll = 0.0;
-                true
-            }
             (MouseButton::Left, Some(Hit::NoticeClose)) => {
                 self.notice_dismissed = self.selected();
-                true
-            }
-            (MouseButton::Left, Some(Hit::ConsoleClose)) => {
-                self.console_open = false;
-                self.console_scroll = 0.0;
                 true
             }
             (MouseButton::Left, Some(Hit::Download(id))) => {
@@ -1921,10 +1923,11 @@ impl Shell {
                 if self.controller.capabilities().devtools {
                     self.command(Command::OpenDevTools);
                 } else {
-                    self.console_open = !self.console_open;
+                    self.toggle_tools();
                 }
                 true
             }
+            Shortcut::PickElement => self.toggle_picking(),
             Shortcut::ZoomIn => self.zoom_step(true),
             Shortcut::ZoomOut => self.zoom_step(false),
             Shortcut::ZoomReset => self.set_zoom(1.0),
@@ -2173,7 +2176,7 @@ impl Shell {
         items.push((format!("{}{}", check(settings.show_icons), lang.text(Text::ShowSiteIcons)), MenuAction::ToggleSiteIcons));
         items.push(separator());
         items.push((format!("{}\tCtrl+,", lang.text(Text::MenuSettings)), MenuAction::Run(Shortcut::Settings)));
-        items.push((format!("{}\tF12", lang.text(Text::MenuConsole)), MenuAction::Run(Shortcut::DevTools)));
+        items.push((format!("{}\tF12", lang.text(Text::MenuDevTools)), MenuAction::Run(Shortcut::DevTools)));
         let button = view::layout(self.size, self.shown_now(), self.sidebar_w()).menu;
         self.menu = menu::Menu::anchored((button.right() - 216.0, button.bottom() + 6.0), items);
         self.anim.set(view::Anim::Menu, 0.0);
@@ -2188,9 +2191,6 @@ impl Shell {
             let mut order = Vec::new();
             if l.notice.is_some() {
                 order.push(Hit::MemoryReload);
-            }
-            if l.console.is_some() {
-                order.extend([Hit::ConsoleClear, Hit::ConsoleClose]);
             }
             order.extend(controls.iter().filter_map(|(c, _)| view::dock_hit(*c)));
             return order;
@@ -2326,17 +2326,17 @@ impl Shell {
             let dismissed = self.notice_dismissed == Some(t.id);
             !dismissed && t.stopped_for_memory && matches!(t.state, LoadState::Loading | LoadState::Ready | LoadState::Unloaded)
         });
-        dock::Shown { panel: self.open_site.is_some(), notice, console: self.console_open }
+        let console = self.tools.open.then(|| {
+            let settings = self.registry.borrow().settings();
+            let side = settings.tools_side;
+            (side, if side == crate::storage::settings::ToolsSide::Bottom { settings.tools_height } else { settings.tools_width })
+        });
+        dock::Shown { panel: self.open_site.is_some(), notice, console }
     }
 
     /// `shown_of` for the current snapshot.
     pub(super) fn shown_now(&self) -> dock::Shown {
         self.shown_of(&self.controller.snapshot())
-    }
-
-    /// The console panel's card, when it is open and shown.
-    fn console_card(&self) -> Option<Area> {
-        view::layout(self.size, self.shown_now(), self.sidebar_w()).console
     }
 
     /// A click on a site: its selected page, or its first, is shown; a site with more pages
@@ -2596,14 +2596,12 @@ impl Shell {
             select: None,
             requests: Vec::new(),
             fullscreen: false,
-            console_open: false,
+            tools: Default::default(),
             cursor: aurea::CursorIcon::Default,
             anim: motion::Motion::new(),
             known_tabs: None,
             ghosts: Vec::new(),
             next_ghost: 0,
-            console: HashMap::new(),
-            console_scroll: 0.0,
             notice_dismissed: None,
             downloads: Default::default(),
             images: Default::default(),
@@ -2813,6 +2811,9 @@ fn shortcut_key(key: KeyCode) -> Option<Key> {
         KeyCode::D => Key::D,
         KeyCode::F6 => Key::F6,
         KeyCode::Comma => Key::Comma,
+        KeyCode::C => Key::C,
+        KeyCode::I => Key::I,
+        KeyCode::J => Key::J,
         KeyCode::Key1 => Key::Num(1),
         KeyCode::Key2 => Key::Num(2),
         KeyCode::Key3 => Key::Num(3),
@@ -2848,6 +2849,9 @@ fn aurea_key(key: Key) -> KeyCode {
         Key::D => KeyCode::D,
         Key::F6 => KeyCode::F6,
         Key::Comma => KeyCode::Comma,
+        Key::C => KeyCode::C,
+        Key::I => KeyCode::I,
+        Key::J => KeyCode::J,
         Key::Num(n) => match n {
             1 => KeyCode::Key1,
             2 => KeyCode::Key2,

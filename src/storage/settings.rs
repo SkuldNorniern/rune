@@ -216,6 +216,33 @@ pub struct Settings {
     pub blend: bool,
     /// Whether the page cards show a small picture of each page.
     pub page_pictures: bool,
+    /// Where the developer tools stand, and how much room they take there.
+    pub tools_side: ToolsSide,
+    pub tools_height: u32,
+    pub tools_width: u32,
+}
+
+/// The side of the page the developer tools stand at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolsSide {
+    Left,
+    #[default]
+    Bottom,
+    Right,
+}
+
+impl ToolsSide {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Bottom => "bottom",
+            Self::Right => "right",
+        }
+    }
+
+    fn parse(text: &str) -> Self {
+        [Self::Left, Self::Right].into_iter().find(|side| side.as_str() == text).unwrap_or_default()
+    }
 }
 
 impl Default for Settings {
@@ -239,6 +266,9 @@ impl Default for Settings {
             sites_names: false,
             blend: true,
             page_pictures: true,
+            tools_side: ToolsSide::Bottom,
+            tools_height: 320,
+            tools_width: 480,
         }
     }
 }
@@ -276,6 +306,9 @@ pub fn load(conn: &Connection) -> rusqlite::Result<Settings> {
             "hide_on_scroll" => settings.hide_on_scroll = value == "1",
             "blend" => settings.blend = value != "0",
             "page_pictures" => settings.page_pictures = value != "0",
+            "tools_side" => settings.tools_side = ToolsSide::parse(&value),
+            "tools_height" => settings.tools_height = value.parse().unwrap_or(settings.tools_height),
+            "tools_width" => settings.tools_width = value.parse().unwrap_or(settings.tools_width),
             _ => {}
         }
     }
@@ -333,6 +366,9 @@ pub fn save(conn: &mut Connection, settings: &Settings) -> rusqlite::Result<()> 
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('sites_names', ?1)", params![if settings.sites_names { "1" } else { "0" }])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('blend', ?1)", params![if settings.blend { "1" } else { "0" }])?;
     tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('page_pictures', ?1)", params![if settings.page_pictures { "1" } else { "0" }])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tools_side', ?1)", params![settings.tools_side.as_str()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tools_height', ?1)", params![settings.tools_height.to_string()])?;
+    tx.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('tools_width', ?1)", params![settings.tools_width.to_string()])?;
     tx.commit()
 }
 
@@ -364,6 +400,9 @@ mod tests {
             sites_names: true,
             blend: false,
             page_pictures: false,
+            tools_side: ToolsSide::Right,
+            tools_height: 200,
+            tools_width: 500,
         };
         save(&mut conn, &changed).expect("save");
         assert_eq!(load(&conn).expect("load"), changed);

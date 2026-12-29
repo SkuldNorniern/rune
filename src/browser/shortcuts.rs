@@ -28,6 +28,8 @@ pub enum Shortcut {
     MoveTabUp,
     MoveTabDown,
     DevTools,
+    /// Picks an element on the page for the developer tools.
+    PickElement,
     Settings,
     Fullscreen,
     /// Selects the tab at this place on the line, 1 to 9; 9 is the last tab.
@@ -37,6 +39,9 @@ pub enum Shortcut {
 /// The keys shortcuts use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
+    C,
+    I,
+    J,
     T,
     W,
     L,
@@ -70,7 +75,7 @@ pub struct Mods {
     pub alt: bool,
 }
 
-const KEYS: [Key; 30] = [
+const KEYS: [Key; 33] = [
     Key::T,
     Key::W,
     Key::L,
@@ -92,6 +97,9 @@ const KEYS: [Key; 30] = [
     Key::D,
     Key::F6,
     Key::Comma,
+    Key::C,
+    Key::I,
+    Key::J,
     Key::Num(1),
     Key::Num(2),
     Key::Num(3),
@@ -141,7 +149,8 @@ pub fn shortcut(key: Key, mods: Mods) -> Option<Shortcut> {
         (Key::Left, true, false, true) => Some(Shortcut::PreviousWorkspace),
         (Key::Right, true, false, true) => Some(Shortcut::NextWorkspace),
         (Key::F11, false, false, false) => Some(Shortcut::Fullscreen),
-        (Key::F12, false, false, false) => Some(Shortcut::DevTools),
+        (Key::F12, false, false, false) | (Key::I | Key::J, true, true, false) => Some(Shortcut::DevTools),
+        (Key::C, true, true, false) => Some(Shortcut::PickElement),
         (Key::B, true, false, false) => Some(Shortcut::ToggleSidebar),
         (Key::Comma, true, false, false) => Some(Shortcut::Settings),
         (Key::Num(n), true, false, false) => Some(Shortcut::SelectTab(n)),
@@ -164,7 +173,7 @@ mod tests {
     #[test]
     fn all_lists_every_shortcut_once() {
         let all = all();
-        assert_eq!(all.len(), 36);
+        assert_eq!(all.len(), 39);
         assert!(all.iter().all(|&(k, m)| shortcut(k, m).is_some()));
     }
 

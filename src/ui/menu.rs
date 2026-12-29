@@ -40,6 +40,8 @@ pub enum MenuAction {
     Run(crate::browser::shortcuts::Shortcut),
     /// Opens a remembered page in the selected tab.
     Open(String),
+    /// Shows this element in the developer tools.
+    Inspect(usize),
     /// Show or hide site icons in tabs.
     ToggleSiteIcons,
     /// Choose option `index` of the page's open `<select>`.

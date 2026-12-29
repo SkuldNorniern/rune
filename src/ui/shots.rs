@@ -89,7 +89,7 @@ fn disc(rgb: [u8; 3]) -> Favicon {
 
 /// A window with the sample data, animations settled, one finished download,
 /// and the selected tab loading.
-fn sample(lang: Lang, appearance: ThemeChoice) -> (Shell, FakeLog) {
+pub(super) fn sample(lang: Lang, appearance: ThemeChoice) -> (Shell, FakeLog) {
     let (mut shell, log) = Shell::for_test(sample_session(), lang);
     shell.anim.set_instant(true);
     shell.registry.borrow_mut().change_settings(|s| s.theme = appearance);
@@ -125,7 +125,7 @@ fn sample(lang: Lang, appearance: ThemeChoice) -> (Shell, FakeLog) {
 }
 
 /// Draws the whole window at `size` and returns its pixels as RGBA.
-fn render(shell: &mut Shell, size: (u32, u32)) -> Vec<u8> {
+pub(super) fn render(shell: &mut Shell, size: (u32, u32)) -> Vec<u8> {
     let mut raster = CpuRasterizer::with_size(size);
     {
         let mut ctx = raster.begin_frame().expect("a frame");
@@ -716,20 +716,52 @@ fn notice_console_pictures() {
                 let sb = shell.sidebar_w();
                 let (_engine, _events) = load_sample_page(&mut shell, size, sb);
                 stop_for_memory(&mut shell);
-                shell.console_open = true;
+                shell.tools.open = true;
                 let tab = shell.controller.snapshot().selected.expect("a selected tab");
-                let lines = shell.console.entry(tab).or_default();
-                lines.push(("log".into(), "app ready in 212 ms".into()));
-                lines.push(("warn".into(), "Deprecated option: use the new loader".into()));
-                lines.push(("error".into(), "Uncaught TypeError: cannot read properties of undefined (reading 'length') at render (app.js:88:14)".into()));
-                lines.push(("log".into(), "콘솔 메시지: 한글 텍스트도 같은 줄 안에서 잘려야 합니다 가나다라마바사아자차카타파하".into()));
-                for i in 0..6 {
-                    lines.push(("log".into(), format!("tick {i}")));
-                }
+                shell.tools.fill_for_test(tab);
                 let rgba = render(&mut shell, size);
                 write_png(&dir, &format!("{prefix}{name}-{theme}-{tag}-{}x{}.png", size.0, size.1), size, rgba);
             }
         }
+    }
+}
+
+/// Every pane of the developer tools, at each side, over the sample page.
+#[test]
+#[ignore = "Writes PNG pictures of the window; run with --ignored"]
+fn devtools_pictures() {
+    use super::devtools::Pane;
+    use crate::storage::settings::{BarStyle, Edge, TabLayout, ToolsSide};
+    let dir = PathBuf::from(std::env::var("RUNE_SHOT_DIR").unwrap_or_else(|_| "D:/tmp/rune-gui-shots".into()));
+    std::fs::create_dir_all(&dir).expect("the picture folder exists");
+    let cases = [
+        (Pane::Console, ToolsSide::Bottom, BarStyle::Floating, ThemeChoice::Dark, Lang::En),
+        (Pane::Elements, ToolsSide::Bottom, BarStyle::Floating, ThemeChoice::Dark, Lang::En),
+        (Pane::Network, ToolsSide::Bottom, BarStyle::Fixed, ThemeChoice::Light, Lang::Ko),
+        (Pane::Storage, ToolsSide::Bottom, BarStyle::Fixed, ThemeChoice::Dark, Lang::Ko),
+        (Pane::Speed, ToolsSide::Right, BarStyle::Floating, ThemeChoice::Light, Lang::En),
+        (Pane::Elements, ToolsSide::Right, BarStyle::Fixed, ThemeChoice::Light, Lang::Ko),
+        (Pane::Console, ToolsSide::Left, BarStyle::Floating, ThemeChoice::Light, Lang::Ko),
+        (Pane::Network, ToolsSide::Left, BarStyle::Fixed, ThemeChoice::Dark, Lang::En),
+    ];
+    for (i, (pane, side, style, theme, lang)) in cases.into_iter().enumerate() {
+        let (mut shell, _log) = sample(lang, theme);
+        shell.registry.borrow_mut().change_settings(|s| {
+            s.tabs = TabLayout::Dock;
+            s.sites_edge = Edge::Left;
+            s.bar_edge = Edge::Top;
+            s.bar_style = style;
+            s.sites_style = style;
+            s.tools_side = side;
+        });
+        let sb = shell.sidebar_w();
+        let (_engine, _events) = load_sample_page(&mut shell, WINDOW, sb);
+        let tab = shell.controller.snapshot().selected.expect("a selected tab");
+        shell.tools.open = true;
+        shell.tools.pane = pane;
+        shell.tools.fill_for_test(tab);
+        let rgba = render(&mut shell, WINDOW);
+        write_png(&dir, &format!("tools-{i}.png"), WINDOW, rgba);
     }
 }
 

@@ -34,6 +34,8 @@ fn main() -> ExitCode {
         eprintln!("logger: {e}");
     }
     #[cfg(feature = "celeris")]
+    celeris::set_product("Rune", env!("CARGO_PKG_VERSION"));
+    #[cfg(feature = "celeris")]
     if rustls::crypto::ring::default_provider()
         .install_default()
         .is_err()

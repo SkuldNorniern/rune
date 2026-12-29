@@ -87,6 +87,8 @@ pub enum Command {
     ReleaseFocus,
     /// The selected page's developer tools, where the engine has them.
     OpenDevTools,
+    /// A question or change of the developer tools.
+    Inspect { tab: TabId, ask: crate::engine::inspect::InspectAsk },
     /// The user used a form control of the selected page.
     PageControl {
         node: usize,
@@ -530,6 +532,12 @@ impl AppController {
             Command::MoveTabToWorkspace { tab, workspace } => {
                 self.move_tab_to_workspace(tab, workspace)
             }
+            Command::Inspect { tab, ask } => {
+                if self.tab(tab).is_some_and(Tab::has_view) {
+                    self.engine.handle(EngineCommand::Inspect { tab, ask });
+                }
+                false
+            }
             Command::OpenDevTools => {
                 if let Some(tab) = self
                     .selected
@@ -790,6 +798,7 @@ impl AppController {
             | EngineEvent::SelectPopup { .. }
             | EngineEvent::Shortcut { .. }
             | EngineEvent::Console { .. }
+            | EngineEvent::Inspected { .. }
             | EngineEvent::DownloadStarted { .. }
             | EngineEvent::DownloadFinished { .. } => return false,
         }

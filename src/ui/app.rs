@@ -1,7 +1,6 @@
 //! The application: its windows, one per profile, and private windows.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -221,7 +220,7 @@ impl App {
             menu: None,
             select: None,
             requests: Vec::new(),
-            console_open: kind == WindowKind::EngineTest,
+            tools: super::devtools::DevTools::new(kind == WindowKind::EngineTest),
             cursor: aurea::CursorIcon::Default,
             known_tabs: None,
             ghosts: Vec::new(),
@@ -231,8 +230,6 @@ impl App {
                 anim.set_instant(reduced_motion);
                 anim
             },
-            console: HashMap::new(),
-            console_scroll: 0.0,
             notice_dismissed: None,
             downloads: Default::default(),
             images: Default::default(),

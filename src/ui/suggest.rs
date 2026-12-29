@@ -44,7 +44,8 @@ pub fn command_text(shortcut: Shortcut) -> Text {
         Shortcut::NewWorkspace => Text::TipNewWorkspace,
         Shortcut::RenameWorkspace => Text::RenameWorkspace,
         Shortcut::Settings => Text::MenuSettings,
-        _ => Text::MenuConsole,
+        Shortcut::PickElement => Text::ToolsPick,
+        _ => Text::MenuDevTools,
     }
 }
 

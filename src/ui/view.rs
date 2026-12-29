@@ -125,9 +125,6 @@ pub enum Hit {
     Site(usize),
     /// A page card in an open site's panel.
     SitePage(TabId),
-    /// The console panel's Clear and close buttons.
-    ConsoleClear,
-    ConsoleClose,
     /// The notice's close cross.
     NoticeClose,
 }
@@ -333,11 +330,6 @@ impl Hits {
             regions.push((super::dock::notice_reload(notice), Hit::MemoryReload));
             regions.push((super::dock::notice_close(notice), Hit::NoticeClose));
         }
-        if let Some(console) = l.console {
-            let parts = super::dock::console_parts(console);
-            regions.push((parts.clear, Hit::ConsoleClear));
-            regions.push((parts.close, Hit::ConsoleClose));
-        }
         if super::dock::active() {
             use super::dock::Control;
             let controls = super::dock::controls(size).map_or_else(Vec::new, |(_, c)| c);
@@ -513,6 +505,12 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     {
         shell.ime_area = Some(caret);
     }
+    super::devtools::draw_mark(ctx, shell, l.page, &theme)?;
+    if let Some(area) = l.console
+        && let Some(caret) = super::devtools::draw_panel(ctx, area, shell, floating, &ui, &theme)?
+    {
+        shell.ime_area = Some(caret);
+    }
     // The dock comes after the page and its new tab content, so nothing they draw shows over it.
     if dock {
         super::dock_view::draw(ctx, size, shell, &snapshot, hovered, &ui, &theme)?;
@@ -533,9 +531,6 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     }
     find_bar(ctx, &l, &snapshot, shell, &ui, &theme)?;
     loading_bar(ctx, l.page, &snapshot, shell, &theme)?;
-    if let Some(area) = l.console {
-        console(ctx, area, &snapshot, shell, floating, hovered, &ui, &theme)?;
-    }
     if let Some(caret) = suggestions(ctx, &l, &snapshot, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
     }
@@ -1425,7 +1420,7 @@ fn title_button(
 
 /// A field being typed in: its text, the input method's composition
 /// underlined after it, and the caret. Returns the caret area.
-fn text_field(
+pub(super) fn text_field(
     ctx: &mut dyn DrawingContext,
     field: Area,
     inner: Area,
@@ -1735,80 +1730,6 @@ fn notice(ctx: &mut dyn DrawingContext, card: Area, shell: &Shell, fade: f32, ho
 /// A square of `side` centred in `a`.
 fn centred_in(a: Area, side: f32) -> Area {
     Area::new(a.x + (a.w - side) / 2.0, a.y + (a.h - side) / 2.0, side, side)
-}
-
-/// A card's surface: an island with a shadow and border when floating, else a flat strip with
-/// a hairline under it.
-fn surface(ctx: &mut dyn DrawingContext, a: Area, floating: bool, theme: &Theme) -> AureaResult<()> {
-    if floating {
-        draw::shadow(ctx, a, super::dock_view::ISLAND_RADIUS, theme.shadow)?;
-        draw::round(ctx, a, super::dock_view::ISLAND_RADIUS, theme.surface)?;
-        draw::round_outline(ctx, a, super::dock_view::ISLAND_RADIUS, 1.0, theme.border)
-    } else {
-        draw::fill(ctx, a, theme.surface)?;
-        draw::fill(ctx, Area::new(a.x, a.bottom() - 1.0, a.w, 1.0), theme.border)
-    }
-}
-
-/// The console panel: a title row with Clear and close, and the messages of the selected page,
-/// newest at the bottom. Lines are cut to the panel; the wheel moves them.
-fn console(ctx: &mut dyn DrawingContext, a: Area, snapshot: &Snapshot, shell: &Shell, floating: bool, hover: Option<Hit>, ui: &Font, theme: &Theme) -> AureaResult<()> {
-    surface(ctx, a, floating, theme)?;
-    let parts = super::dock::console_parts(a);
-    let title = Area::new(a.x + super::dock::CARD_INSET, a.y, (parts.clear.x - 8.0 - a.x - super::dock::CARD_INSET).max(0.0), super::dock::CONSOLE_HEAD);
-    draw::label(ctx, shell.lang.text(Text::Console), title, ui, theme.dim)?;
-    let clear_hot = if hover == Some(Hit::ConsoleClear) { theme.pressed } else { theme.field };
-    draw::round(ctx, parts.clear, RADIUS, clear_hot)?;
-    draw::centred(ctx, shell.lang.text(Text::ConsoleClear), parts.clear, ui, theme.text)?;
-    let close_hot = if hover == Some(Hit::ConsoleClose) { 1.0 } else { 0.0 };
-    button(ctx, parts.close, Icon::Close, true, close_hot, theme)?;
-
-    let mono_family = if cfg!(windows) {
-        "Consolas"
-    } else if cfg!(target_os = "macos") {
-        "Menlo"
-    } else {
-        "DejaVuSansMono"
-    };
-    let mono = Font::new(mono_family, 12.0);
-    let body = parts.body;
-    let lines = snapshot
-        .selected
-        .and_then(|t| shell.console.get(&t))
-        .map_or(&[][..], Vec::as_slice);
-    if lines.is_empty() {
-        let empty = shell.lang.text(Text::NoConsoleMessages);
-        return draw::label(ctx, empty, body, &mono, theme.faint);
-    }
-    let line = super::dock::CONSOLE_LINE;
-    let scroll = shell.console_scroll.clamp(0.0, super::dock::console_max(lines.len(), body.h));
-    ctx.save()?;
-    ctx.clip_rect(body.rect())?;
-    let mut result = Ok(());
-    for (i, (level, message)) in lines.iter().enumerate() {
-        // Line i's top, with the newest line at the bottom and the wheel moving the lines.
-        let y = body.bottom() - (lines.len() - i) as f32 * line + scroll;
-        if y + line < body.y || y > body.bottom() {
-            continue;
-        }
-        let tint = match level.as_str() {
-            "error" => theme.error,
-            "warn" => theme.warn,
-            _ => theme.text,
-        };
-        // One row per message: line breaks inside it become spaces, and a long one ends with an ellipsis.
-        let flat = message.replace(['\r', '\n'], " ");
-        let text = draw::fit(ctx, &flat, body.w, &mono);
-        result = match text {
-            Ok(text) => draw::text(ctx, &text, body.x, y, &mono, tint),
-            Err(e) => Err(e),
-        };
-        if result.is_err() {
-            break;
-        }
-    }
-    ctx.restore()?;
-    result
 }
 
 /// The new tab page's background; its content is drawn by `new_tab_content`.
@@ -2122,8 +2043,6 @@ pub fn focus_area(hit: Hit, snapshot: &Snapshot, size: (f32, f32), shown: Shown,
     match hit {
         Hit::MemoryReload => return l.notice.map(super::dock::notice_reload),
         Hit::NoticeClose => return l.notice.map(super::dock::notice_close),
-        Hit::ConsoleClear => return l.console.map(|c| super::dock::console_parts(c).clear),
-        Hit::ConsoleClose => return l.console.map(|c| super::dock::console_parts(c).close),
         _ => {}
     }
     if let Some((_, controls)) = super::dock::controls(size) {

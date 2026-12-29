@@ -71,6 +71,8 @@ struct SurfaceState {
     carets: HashMap<TabId, [f32; 4]>,
     /// The colour the page asks its window to take (theme-color, else its background), per tab.
     colours: HashMap<TabId, (u8, u8, u8)>,
+    /// The tabs the developer tools look at.
+    inspected: std::collections::HashSet<TabId>,
 }
 
 /// A page's decoded images, by source as written in the page.
@@ -285,6 +287,10 @@ impl Surfaces {
     }
 
     /// The latest display list for `tab`.
+    fn inspected(&self, tab: TabId) -> bool {
+        self.lock().inspected.contains(&tab)
+    }
+
     pub fn frame(&self, tab: TabId) -> Option<Arc<DisplayList>> {
         self.lock().frames.get(&tab).cloned()
     }
@@ -579,6 +585,15 @@ impl Engine for CelerisEngine {
             }
             EngineCommand::ReleaseFocus { .. }
             | EngineCommand::OpenDevTools { .. } => {}
+            EngineCommand::Inspect { tab, ask } => {
+                if let crate::engine::inspect::InspectAsk::Open(open) = ask {
+                    let mut state = self.surfaces.lock();
+                    if open { state.inspected.insert(tab) } else { state.inspected.remove(&tab) };
+                }
+                if let Some(view) = self.views.get(&tab) {
+                    view.inspect(ask);
+                }
+            }
             EngineCommand::PageControl { tab, node, action } => {
                 if let Some(view) = self.views.get(&tab) {
                     view.control(node, action);

@@ -6,6 +6,7 @@ use crate::{
     browser::TabId,
     engine::{Composition, EngineEvent, KeyModifiers},
 };
+use crate::engine::inspect::{InspectAsk, InspectReply};
 use celeris::{Browser, BrowserConfig};
 use std::sync::{
     Arc,
@@ -29,6 +30,8 @@ enum Command {
     PrefersDark(bool),
     /// Choose option `index` of the open `<select>` popup.
     SelectChoose(usize),
+    /// A question or change of the developer tools.
+    Inspect(InspectAsk),
     /// A button went down over the current document (0 primary, 1 middle, 2 secondary).
     PointerDown {
         x: f32,
@@ -136,6 +139,9 @@ impl View {
     pub(super) fn control(&self, node: usize, action: crate::engine::ControlAction) {
         let _ = self.tx.send(Command::Control { node, action });
     }
+    pub(super) fn inspect(&self, ask: InspectAsk) {
+        let _ = self.tx.send(Command::Inspect(ask));
+    }
     pub(super) fn select_choose(&self, index: usize) {
         let _ = self.tx.send(Command::SelectChoose(index));
     }
@@ -225,6 +231,8 @@ struct Document {
     repaint_due: bool,
     /// Timer-driven repaints wait until this, so input never queues behind a run of them.
     repaint_after: std::time::Instant,
+    /// The layout and the requests the developer tools last heard of, and when.
+    inspected: (Option<u64>, u64, std::time::Instant),
 }
 
 enum LoadResult {
@@ -322,6 +330,70 @@ fn console(
     }
 }
 
+/// How often the developer tools hear that the page changed.
+const INSPECT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Tells the developer tools, when they look at the page, that it changed.
+fn tell_changes(context: &LoadContext, tab: TabId, document: &mut Document) {
+    if document.inspected.2.elapsed() < INSPECT_INTERVAL || !context.surfaces.inspected(tab) {
+        return;
+    }
+    let layout = document.browser.page_revision().or(document.inspected.0);
+    let requests = document.browser.requests_revision();
+    let (page, network) = (layout != document.inspected.0, requests != document.inspected.1);
+    document.inspected = (layout, requests, std::time::Instant::now());
+    if page || network {
+        context.sink.send(EngineEvent::Inspected { tab, reply: InspectReply::Changed { page, network } });
+    }
+}
+
+/// Answers the developer tools. Returns whether the page may have changed.
+fn inspect(context: &LoadContext, tab: TabId, document: &mut Document, ask: InspectAsk) -> bool {
+    let browser = &mut document.browser;
+    let reply = match ask {
+        InspectAsk::Open(open) => {
+            browser.set_inspected(open);
+            return false;
+        }
+        InspectAsk::Run { source, node } => {
+            browser.run_in_console(&source, node);
+            return true;
+        }
+        InspectAsk::Edit { node, edit } => {
+            browser.inspect_edit(node, &edit);
+            return true;
+        }
+        InspectAsk::RemoveItem { key, session } => {
+            let area = if session { "sessionStorage" } else { "localStorage" };
+            let _ = browser.evaluate_script(&format!("{area}.removeItem({});", script_string(&key)), "developer tools");
+            return false;
+        }
+        InspectAsk::RemoveCookie(cookie) => {
+            browser.remove_cookie(&cookie);
+            return false;
+        }
+        InspectAsk::ClearRequests => {
+            browser.clear_requests();
+            InspectReply::Requests(Vec::new())
+        }
+        InspectAsk::Tree(open) => InspectReply::Tree(browser.inspect_tree(&open)),
+        InspectAsk::Find(text) => InspectReply::Found(browser.inspect_find(&text)),
+        InspectAsk::Node(node) => InspectReply::Node(browser.inspect_node(node).map(Box::new)),
+        InspectAsk::Requests => InspectReply::Requests(browser.requests()),
+        InspectAsk::Reply(id) => InspectReply::Reply { id, text: browser.request_reply(id) },
+        InspectAsk::Storage => InspectReply::Storage(browser.inspect_storage()),
+        InspectAsk::Speed => InspectReply::Speed(browser.inspect_speed()),
+    };
+    context.sink.send(EngineEvent::Inspected { tab, reply });
+    false
+}
+
+/// `text` as a script's string.
+fn script_string(text: &str) -> String {
+    let units: String = text.encode_utf16().map(|unit| format!("\\u{unit:04x}")).collect();
+    format!("\"{units}\"")
+}
+
 /// How often a live page gets its due timers and messages run.
 const PUMP_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
 
@@ -333,6 +405,7 @@ fn pump(context: &LoadContext, tab: TabId, page: &mut Option<Document>, viewport
     };
     let Some(document) = page.as_mut() else { return };
     console(context, tab, document.generation, &document.output);
+    tell_changes(context, tab, document);
     if document.browser.take_memory_stop() {
         context.sink.send(EngineEvent::MemoryStopped { tab, generation: document.generation });
     }
@@ -598,6 +671,16 @@ fn input(
                 }
             }
         }
+        Command::Inspect(ask) => {
+            if let Some(document) = page.as_mut()
+                && inspect(context, tab, document, ask)
+            {
+                let generation = document.generation;
+                page_requests(context, tab, generation, &mut document.browser);
+                console(context, tab, generation, &document.output);
+                repaint(context, tab, page, viewport, rx);
+            }
+        }
         Command::SelectChoose(index) => {
             if let Some(document) = page.as_mut() {
                 document.browser.select_choose(index);
@@ -725,6 +808,7 @@ async fn run(
             | Command::Zoom(_)
             | Command::PrefersDark(_)
             | Command::SelectChoose(_)
+            | Command::Inspect(_)
             | Command::Key { .. }
             | Command::Text(_)
             | Command::Composition(_)) => {
@@ -787,6 +871,7 @@ async fn run(
                 browser.set_interrupt_flag(Some(interrupt.clone()));
                 let (tx, output) = std::sync::mpsc::channel();
                 browser.set_console_log_sender(tx);
+                browser.set_inspected(context.surfaces.inspected(tab));
                 let outcome = load(
                     &mut browser,
                     PageLoad {
@@ -849,6 +934,7 @@ async fn run(
                             hovered: None,
                             repaint_due: false,
                             repaint_after: std::time::Instant::now(),
+                            inspected: (None, 0, std::time::Instant::now()),
                         });
                         context.sink.send(EngineEvent::NavigationCommitted {
                             tab,

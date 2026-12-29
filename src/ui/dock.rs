@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use super::draw::Area;
 use crate::browser::TabId;
-use crate::storage::settings::{BarStyle, Edge, Place, Settings};
+use crate::storage::settings::{BarStyle, Edge, Place, Settings, ToolsSide};
 
 /// A horizontal strip's thickness, and a vertical strip's width.
 pub const BAR_THICK: f32 = 52.0;
@@ -40,17 +40,13 @@ pub const FLOAT_MAX: f32 = 980.0;
 /// The memory notice card: its height and its widest.
 pub const NOTICE_H: f32 = 40.0;
 pub const NOTICE_MAX_W: f32 = 520.0;
-/// The console panel's most height; it takes at most half the room above the bar.
-pub const CONSOLE_H: f32 = 200.0;
-/// The margin of a card from the window's edge, and the title row of the console.
+/// The margin of a card from the window's edge.
 pub const CARD_INSET: f32 = 12.0;
-pub const CONSOLE_HEAD: f32 = 36.0;
-/// The least console height that still shows a line or two.
-const CONSOLE_MIN: f32 = 64.0;
-/// The height of one console line.
-pub const CONSOLE_LINE: f32 = 18.0;
-const CONSOLE_BUTTON: f32 = 22.0;
-const CONSOLE_CLEAR_W: f32 = 60.0;
+/// The least height and width the developer tools are shown in, and the share of the room they
+/// take at most.
+const TOOLS_MIN_H: f32 = 110.0;
+const TOOLS_MIN_W: f32 = 240.0;
+const TOOLS_SHARE: f32 = 0.7;
 const NOTICE_PAD: f32 = 12.0;
 const NOTICE_ICON: f32 = 16.0;
 const NOTICE_RELOAD_W: f32 = 84.0;
@@ -90,7 +86,7 @@ pub struct Frame {
     pub caption: Area,
     /// The memory notice's card or strip, when shown.
     pub notice: Option<Area>,
-    /// The console panel's card or strip, when shown.
+    /// The developer tools' card or strip, when shown.
     pub console: Option<Area>,
     /// The part of the page free of the notice and the console: where panels and the find bar go.
     pub room: Area,
@@ -102,7 +98,8 @@ pub struct Shown {
     /// A site panel is open: its room is kept clear of the console.
     pub panel: bool,
     pub notice: bool,
-    pub console: bool,
+    /// The developer tools: their side, and the room they want there.
+    pub console: Option<(ToolsSide, u32)>,
 }
 
 pub const fn is_vertical(edge: Edge) -> bool {
@@ -268,10 +265,21 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
         let top = side(free.y > window.y + 0.5);
         let bottom = side(free.bottom() < window.bottom() - 0.5);
         let inner = Area::new(free.x + left, free.y + top, (free.w - left - right).max(0.0), (free.h - top - bottom).max(0.0));
+        if let Some((card, rest)) = tools_beside(shown, inner, FLOAT_GAP) {
+            let notice = shown.notice.then(|| notice_card(rest, 0.0));
+            let top = notice.map_or(rest.y, |n| n.bottom() + FLOAT_GAP);
+            let room = Area::new(rest.x, top, rest.w, (rest.bottom() - top).max(0.0));
+            // The page ends where the card starts, and goes on under the islands elsewhere.
+            let page = if card.x > rest.x {
+                Area::new(window.x, window.y, card.x - FLOAT_GAP - window.x, window.h)
+            } else {
+                Area::new(rest.x, window.y, window.right() - rest.x, window.h)
+            };
+            return Cards { page, notice, console: Some(card), room };
+        }
         let notice = shown.notice.then(|| notice_card(inner, 0.0));
         let top_room = notice.map_or(inner.y, |n| n.bottom() + FLOAT_GAP);
-        let console_h = console_height(inner.bottom() - top_room, reserve);
-        let console = (shown.console && console_h > 0.0).then(|| Area::new(inner.x, inner.bottom() - console_h, inner.w, console_h));
+        let console = tools_height(shown, inner.bottom() - top_room, reserve).map(|h| Area::new(inner.x, inner.bottom() - h, inner.w, h));
         let bottom_room = console.map_or(inner.bottom(), |c| c.y - FLOAT_GAP);
         let room = Area::new(inner.x, top_room, inner.w, (bottom_room - top_room).max(0.0));
         let page_bottom = console.map_or(window.bottom(), |c| c.y - FLOAT_GAP);
@@ -285,23 +293,45 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
         region.h = (region.bottom() - caption.bottom()).max(0.0);
         region.y = caption.bottom();
     }
+    if let Some((card, rest)) = tools_beside(shown, region, 0.0) {
+        let notice = shown.notice.then(|| notice_card(rest, CARD_INSET));
+        let top = notice.map_or(rest.y, |n| n.bottom() + FLOAT_GAP);
+        let room = Area::new(rest.x, top, rest.w, (rest.bottom() - top).max(0.0));
+        let page = Area::new(rest.x, base.y, rest.w, base.h);
+        return Cards { page, notice, console: Some(card), room };
+    }
     let notice = shown.notice.then(|| notice_card(region, CARD_INSET));
     let top_room = notice.map_or(region.y, |n| n.bottom() + FLOAT_GAP).max(region.y);
     let mut page = base;
-    let console_h = console_height(base.bottom() - top_room, reserve);
-    let console = (shown.console && console_h > 0.0).then(|| {
-        page.h -= console_h;
-        Area::new(page.x, page.bottom(), page.w, console_h)
+    let console = tools_height(shown, base.bottom() - top_room, reserve).map(|h| {
+        page.h -= h;
+        Area::new(page.x, page.bottom(), page.w, h)
     });
     let room = Area::new(page.x, top_room, page.w, (page.bottom() - top_room).max(0.0));
     Cards { page, notice, console, room }
 }
 
-/// The console's height in `avail` px of room, keeping `reserve` px for a panel: at most half of
-/// what is left, and none when that is too short to read.
-fn console_height(avail: f32, reserve: f32) -> f32 {
-    let h = CONSOLE_H.min(((avail - reserve) * 0.5).max(0.0));
-    if h < CONSOLE_MIN { 0.0 } else { h }
+/// The height of developer tools at the bottom in `avail` px of room, keeping `reserve` px for a
+/// panel; none when that is too short to read.
+fn tools_height(shown: Shown, avail: f32, reserve: f32) -> Option<f32> {
+    let (_, wanted) = shown.console.filter(|(side, _)| *side == ToolsSide::Bottom)?;
+    let h = (wanted as f32).max(TOOLS_MIN_H).min((avail - reserve) * TOOLS_SHARE).round();
+    (h >= TOOLS_MIN_H).then_some(h)
+}
+
+/// Cuts the developer tools' part off the side of `room`: the card, and what is left.
+fn tools_beside(shown: Shown, room: Area, gap: f32) -> Option<(Area, Area)> {
+    let (side, wanted) = shown.console.filter(|(side, _)| *side != ToolsSide::Bottom)?;
+    let w = (wanted as f32).max(TOOLS_MIN_W).min(room.w * TOOLS_SHARE).round();
+    if w < TOOLS_MIN_W || room.h < TOOLS_MIN_H {
+        return None;
+    }
+    let left = room.w - w - gap;
+    Some(if side == ToolsSide::Left {
+        (Area::new(room.x, room.y, w, room.h), Area::new(room.x + w + gap, room.y, left, room.h))
+    } else {
+        (Area::new(room.right() - w, room.y, w, room.h), Area::new(room.x, room.y, left, room.h))
+    })
 }
 
 /// The room a horizontal site panel needs above or below the sites, kept clear of the console.
@@ -618,25 +648,6 @@ pub fn notice_text(notice: Area) -> Area {
     Area::new(x, notice.y, (reload.x - 8.0 - x).max(0.0), notice.h)
 }
 
-/// The console's parts: its message area, and its Clear and close buttons in the title row.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ConsoleParts {
-    pub body: Area,
-    pub clear: Area,
-    pub close: Area,
-}
-
-/// How far the console's lines scroll up from the newest: nothing while they fit.
-pub fn console_max(lines: usize, body_h: f32) -> f32 {
-    (lines as f32 * CONSOLE_LINE - body_h).max(0.0)
-}
-
-pub fn console_parts(card: Area) -> ConsoleParts {
-    let close = Area::new(card.right() - 8.0 - CONSOLE_BUTTON, card.y + (CONSOLE_HEAD - CONSOLE_BUTTON) / 2.0, CONSOLE_BUTTON, CONSOLE_BUTTON);
-    let clear = Area::new(close.x - 4.0 - CONSOLE_CLEAR_W, close.y, CONSOLE_CLEAR_W, CONSOLE_BUTTON);
-    let body = Area::new(card.x + CARD_INSET, card.y + CONSOLE_HEAD, (card.w - 2.0 * CARD_INSET).max(0.0), (card.h - CONSOLE_HEAD - 8.0).max(0.0));
-    ConsoleParts { body, clear, close }
-}
 
 /// Black or white, whichever reads better on `bg` at 4.5:1 or more (white when neither does).
 pub fn ink_for(bg: (u8, u8, u8)) -> (u8, u8, u8) {
@@ -1236,10 +1247,12 @@ mod tests {
     fn cards_and_panels_never_overlap_the_dock_or_each_other() {
         let sizes = [(500.0, 400.0), (900.0, 600.0), (1280.0, 800.0), (1920.0, 1080.0)];
         let shown_cases = [
-            Shown { panel: false, notice: false, console: false },
-            Shown { panel: false, notice: true, console: false },
-            Shown { panel: false, notice: false, console: true },
-            Shown { panel: false, notice: true, console: true },
+            Shown { panel: false, notice: false, console: None },
+            Shown { panel: false, notice: true, console: None },
+            Shown { panel: false, notice: false, console: Some((ToolsSide::Bottom, 320)) },
+            Shown { panel: false, notice: true, console: Some((ToolsSide::Bottom, 90)) },
+            Shown { panel: false, notice: true, console: Some((ToolsSide::Left, 460)) },
+            Shown { panel: false, notice: false, console: Some((ToolsSide::Right, 3000)) },
         ];
         for size in sizes {
             for &sites_edge in &EDGES {
@@ -1257,8 +1270,13 @@ mod tests {
                                                 for (name, area) in &chrome {
                                                     assert!(inside(*area, size), "{name} {area:?} leaves the window: {ctx}");
                                                 }
+                                                let beside = shown.console.is_some_and(|(side, _)| side != ToolsSide::Bottom);
                                                 for i in 0..chrome.len() {
                                                     for j in i + 1..chrome.len() {
+                                                        // A site's panel opens over tools at the side.
+                                                        if beside && chrome[i].0 == "console" && chrome[j].0 == "panel" {
+                                                            continue;
+                                                        }
                                                         assert!(!overlaps(chrome[i].1, chrome[j].1), "{} {:?} and {} {:?} overlap: {ctx}", chrome[i].0, chrome[i].1, chrome[j].0, chrome[j].1);
                                                     }
                                                 }
@@ -1273,11 +1291,6 @@ mod tests {
                                                 if let Some(n) = f.notice {
                                                     buttons.push(("reload", notice_reload(n), n));
                                                     buttons.push(("close", notice_close(n), n));
-                                                }
-                                                if let Some(c) = f.console {
-                                                    let p = console_parts(c);
-                                                    buttons.push(("clear", p.clear, c));
-                                                    buttons.push(("close", p.close, c));
                                                 }
                                                 for (name, button, card) in buttons {
                                                     assert!(card.contains((button.x + button.w / 2.0, button.y + button.h / 2.0)), "{name} outside its card: {ctx}");
@@ -1297,7 +1310,7 @@ mod tests {
                                                         if !panel.contains(centre) {
                                                             continue;
                                                         }
-                                                        for (other, area) in chrome.iter().filter(|(n, _)| *n != "panel") {
+                                                        for (other, area) in chrome.iter().filter(|(n, _)| *n != "panel" && !(beside && *n == "console")) {
                                                             assert!(!area.contains(centre), "page close under {other}: {ctx}");
                                                         }
                                                     }

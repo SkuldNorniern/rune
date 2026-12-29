@@ -7,6 +7,7 @@
 #[cfg(feature = "celeris")]
 pub mod celeris;
 pub mod fake;
+pub mod inspect;
 
 use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -83,6 +84,11 @@ pub enum EngineCommand {
     /// Give keyboard focus back to the window, for typing in browser chrome.
     ReleaseFocus {
         tab: TabId,
+    },
+    /// A question or change of the developer tools; the answer comes as `Inspected`.
+    Inspect {
+        tab: TabId,
+        ask: inspect::InspectAsk,
     },
     /// Open the engine's own developer tools, where it has them.
     OpenDevTools {
@@ -318,6 +324,11 @@ pub enum EngineEvent {
         level: String,
         message: String,
     },
+    /// What the developer tools asked for.
+    Inspected {
+        tab: TabId,
+        reply: inspect::InspectReply,
+    },
     /// The page's icon.
     FaviconChanged {
         tab: TabId,
@@ -390,6 +401,7 @@ impl EngineEvent {
             | Self::MiddlePressed { tab, .. }
             | Self::Shortcut { tab, .. }
             | Self::Console { tab, .. }
+            | Self::Inspected { tab, .. }
             | Self::DownloadStarted { tab, .. }
             | Self::DownloadFinished { tab, .. }
             | Self::PageNavigation { tab, .. }
@@ -423,6 +435,7 @@ impl EngineEvent {
             | Self::MiddlePressed { .. }
             | Self::Shortcut { .. }
             | Self::Console { .. }
+            | Self::Inspected { .. }
             | Self::DownloadStarted { .. }
             | Self::DownloadFinished { .. } => None,
         }

@@ -248,8 +248,8 @@ fn a_drag_that_starts_on_a_link_is_not_a_click() {
 fn an_in_page_anchor_moves_without_loading() {
     let mut rig = Rig::new(&link_page("#sec", ""));
     let events = rig.click(10.0, 10.0);
-    let urls = navigations(&events);
-    assert!(urls.iter().any(|u| u.ends_with("#sec")), "the anchor is followed in place, got {urls:?}");
+    assert!(navigations(&events).is_empty(), "the page is not loaded again");
+    assert!(events.iter().any(|e| matches!(e, EngineEvent::PageUrlChanged { url, .. } if url.ends_with("#sec"))), "the anchor is followed in place, got {events:?}");
 }
 
 /// A page whose handlers report what happened by setting the title.
@@ -734,4 +734,37 @@ fn ctrl_z_and_redo_step_back_through_page_field_edits() {
     rig.type_text("d");
     rig.chord("z", "KeyZ", false);
     assert_eq!(submitted(&rig.enter()).as_deref(), Some("abc"), "undo takes the typed run back");
+}
+
+#[test]
+#[ignore = "drives a real page; run with --ignored"]
+fn the_developer_tools_read_and_change_the_page() {
+    use crate::engine::inspect::{InspectAsk, InspectReply, NodeEdit, RowKind};
+    let mut rig = Rig::new("<body><p id='a' style='color:red'>hi</p><script>localStorage.setItem(\"it's\", '1')</script></body>");
+    let tab = rig.tab;
+    let replies = |rig: &mut Rig, ask| -> Vec<InspectReply> { rig.send(EngineCommand::Inspect { tab, ask }).into_iter().filter_map(|e| if let EngineEvent::Inspected { reply, .. } = e { Some(reply) } else { None }).collect() };
+    replies(&mut rig, InspectAsk::Open(true));
+    let found = replies(&mut rig, InspectAsk::Find("#a".into())).into_iter().find_map(|r| if let InspectReply::Found(nodes) = r { nodes.first().copied() } else { None });
+    let node = found.expect("the paragraph is found");
+    let tree = replies(&mut rig, InspectAsk::Tree(Default::default())).into_iter().find_map(|r| if let InspectReply::Tree(rows) = r { Some(rows) } else { None });
+    assert!(matches!(&tree.expect("a tree")[0].kind, RowKind::Element { tag, .. } if tag == "html"));
+
+    std::thread::sleep(Duration::from_millis(300));
+    let events = replies(&mut rig, InspectAsk::Edit { node, edit: NodeEdit::Style("height".into(), "70px".into()) });
+    let told = |events: &[InspectReply]| events.iter().any(|r| matches!(r, InspectReply::Changed { page: true, .. }));
+    let mut changed = told(&events);
+    for _ in 0..10 {
+        changed |= told(&rig.settle().into_iter().filter_map(|e| if let EngineEvent::Inspected { reply, .. } = e { Some(reply) } else { None }).collect::<Vec<_>>());
+    }
+    assert!(changed, "a change of the page is told");
+    let facts = replies(&mut rig, InspectAsk::Node(node)).into_iter().find_map(|r| if let InspectReply::Node(facts) = r { facts } else { None }).expect("the paragraph's facts");
+    assert_eq!(facts.area.expect("a box")[3], 70.0);
+
+    let events = rig.send(EngineCommand::Inspect { tab, ask: InspectAsk::Run { source: "$0.id + 1".into(), node: Some(node) } });
+    assert!(events.iter().any(|e| matches!(e, EngineEvent::Console { level, message, .. } if level == "result" && message.contains("a1"))), "{events:?}");
+
+    let local = |rig: &mut Rig| replies(rig, InspectAsk::Storage).into_iter().find_map(|r| if let InspectReply::Storage(facts) = r { Some(facts.local) } else { None }).expect("the storage");
+    assert_eq!(local(&mut rig), [("it's".to_string(), "1".to_string())]);
+    replies(&mut rig, InspectAsk::RemoveItem { key: "it's".into(), session: false });
+    assert!(local(&mut rig).is_empty());
 }
