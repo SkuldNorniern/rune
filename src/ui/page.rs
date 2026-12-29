@@ -376,12 +376,18 @@ fn item_paint(
                 return Ok(());
             }
             let (r, g, b, a) = c.rgba();
-            let font = crate::engine::celeris::page_font(style, family);
-            if style.tracking != 0.0 {
-                let at = Point::new(*x, *y + font.size * 0.8);
-                return ctx.draw_text_tracked(content, at, &font, &draw::fill_paint(Color::rgba(r, g, b, a)), None, style.tracking);
-            }
-            draw::text(ctx, content, *x, *y, &font, Color::rgba(r, g, b, a))
+            let paint = draw::fill_paint(Color::rgba(r, g, b, a));
+            let mut x = *x;
+            crate::engine::celeris::page_text(content, style, family, |part, font, more| {
+                let at = Point::new(x, *y + font.size * 0.8);
+                if more {
+                    x += aurea::render::measure_text(part, font)?.width + style.tracking * part.chars().count() as f32;
+                }
+                if style.tracking != 0.0 {
+                    return ctx.draw_text_tracked(part, at, font, &paint, None, style.tracking);
+                }
+                ctx.draw_text_with_font(part, at, font, &paint)
+            })
         }
         DisplayItem::Image {
             url,
@@ -777,6 +783,8 @@ mod tests {
             }
             phase("pump");
             // The scripts pumped above changed the page after the load frame was made.
+            browser.load_fonts().await;
+            phase("fonts");
             browser.load_images().await;
             phase("images");
             // How long the finished page takes to lay out again, as after a key press.
@@ -896,7 +904,8 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(16));
         }
         std::fs::write(output.join("followed.txt"), followed).unwrap();
-        let frame = if browser.load_images().await { browser.reflow().unwrap_or(frame) } else { frame };
+        let fonts = browser.load_fonts().await;
+        let frame = if browser.load_images().await | fonts { browser.reflow().unwrap_or(frame) } else { frame };
         let images = crate::engine::celeris::decode_images(&frame, &Default::default());
         std::fs::write(output.join("content.txt"), content).unwrap();
         std::fs::write(output.join("dom.html"), browser.document_html().unwrap_or_default()).unwrap();

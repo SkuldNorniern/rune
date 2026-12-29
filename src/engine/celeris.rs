@@ -374,18 +374,39 @@ impl AureaMeasure {
     }
 }
 
-/// Font selection shared by page measurement and painting.
+/// The font a style's lines are measured by, web fonts included.
 pub(crate) fn page_font(style: &TextStyle, fallback: &str) -> aurea::render::Font {
+    let has = |family: &str| installed_family(family, fallback).is_some();
+    match celeris::fonts::first_font(&style.families, has) {
+        Some(web) => styled(web, style),
+        None => styled(system_family(style, fallback), style),
+    }
+}
+
+/// The first family the system has, generic names mapped to real ones.
+fn system_family<'f>(style: &'f TextStyle, fallback: &'f str) -> &'f str {
+    style.families.iter().find_map(|requested| installed_family(requested, fallback)).unwrap_or(fallback)
+}
+
+fn styled(family: &str, style: &TextStyle) -> aurea::render::Font {
     use aurea::render::{Font, FontStyle, FontWeight};
-    // The first family the system has, generic names mapped to real ones;
-    // web fonts that were never downloaded fall through to the next.
-    let family = style
-        .families
-        .iter()
-        .find_map(|requested| installed_family(requested, fallback))
-        .unwrap_or(fallback);
     let font = Font::new(family, style.size).weight(FontWeight::from_number(style.weight));
     if style.italic { font.style(FontStyle::Italic) } else { font }
+}
+
+/// Font selection shared by page measurement and painting: hands `each` every part of the text
+/// with the font that draws it, and whether more parts follow.
+pub(crate) fn page_text<E>(text: &str, style: &TextStyle, fallback: &str, mut each: impl FnMut(&str, &aurea::render::Font, bool) -> Result<(), E>) -> Result<(), E> {
+    if !celeris::fonts::has_web_font(&style.families) {
+        return each(text, &styled(system_family(style, fallback), style), false);
+    }
+    let pieces = celeris::fonts::pieces(text, &style.families, |family| installed_family(family, fallback).is_some());
+    let last = pieces.len().saturating_sub(1);
+    for (at, piece) in pieces.iter().enumerate() {
+        let family = piece.font.unwrap_or_else(|| system_family(style, fallback));
+        each(&piece.text, &styled(family, style), at < last)?;
+    }
+    Ok(())
 }
 
 /// A family name the platform's fonts can serve, for a CSS family name. The generic names
@@ -422,10 +443,17 @@ impl TextMeasure for AureaMeasure {
     }
 
     fn width_styled(&self, text: &str, style: &TextStyle) -> f32 {
-        let font = page_font(style, &self.family);
-        aurea::render::measure_text(text, &font)
-            .map(|m| m.width)
-            .unwrap_or_else(|_| EstimatedMeasure.width(text, style.size))
+        let mut width = 0.0;
+        page_text(text, style, &self.family, |part, font, _| {
+            aurea::render::measure_text(part, font).map(|m| width += m.width)
+        })
+        .map_or_else(|_| EstimatedMeasure.width(text, style.size), |()| width)
+    }
+
+    fn add_font(&self, name: &str, data: Vec<u8>) -> bool {
+        // The file is a stranger's: whatever it does to the reader, the page goes on without it.
+        let taken = std::panic::catch_unwind(|| aurea::render::fonts::register(data));
+        matches!(taken, Ok(Ok(families)) if families.iter().any(|family| family == name))
     }
 
     fn font_line(&self, style: &TextStyle) -> FontLine {
