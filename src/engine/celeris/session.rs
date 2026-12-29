@@ -249,7 +249,7 @@ fn wanted(context: &LoadContext, tab: TabId, generation: u64) -> bool {
 /// Longest wait for a page's icon. The icon loads on its own task, so the page never waits for it.
 const ICON_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// Hands the page's clipboard requests (from its copy, cut and paste keys) to the window.
+/// Hands the page's clipboard requests (from its keys and its copy buttons) to the window.
 fn clipboard_requests(context: &LoadContext, tab: TabId, browser: &mut Browser) {
     match browser.take_clipboard_request() {
         Some(celeris::ClipboardRequest::Copy(text) | celeris::ClipboardRequest::Cut(text)) => {
@@ -265,6 +265,7 @@ fn clipboard_requests(context: &LoadContext, tab: TabId, browser: &mut Browser) 
 /// Hands the page's navigation and history requests to the window, then
 /// fetches its icon and hands that over too.
 fn page_requests(context: &LoadContext, tab: TabId, generation: u64, browser: &mut Browser) {
+    clipboard_requests(context, tab, browser);
     let mut icons = Vec::new();
     for request in browser.take_page_requests() {
         let event = match request {
@@ -724,7 +725,6 @@ fn input(
                 }
                 let generation = document.generation;
                 page_requests(context, tab, generation, &mut document.browser);
-                clipboard_requests(context, tab, &mut document.browser);
             }
             repaint(context, tab, page, viewport, rx);
         }
