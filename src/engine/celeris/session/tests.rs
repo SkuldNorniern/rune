@@ -494,7 +494,7 @@ fn live_click_on_a_link() {
             engine.handle(EngineCommand::PagePointerMove { tab: TAB, x: 3.0, y: 3.0 });
             while let Some(event) = events.try_recv() {
                 let text = format!("{event:?}");
-                eprintln!("{:.2} s event: {}", since.get().elapsed().as_secs_f32(), text.chars().take(4000).collect::<String>());
+                eprintln!("{:.2} s event: {}", since.get().elapsed().as_secs_f32(), text.chars().take(40000).collect::<String>());
                 // As the window does it: the page is taken where it asks to go.
                 if let EngineEvent::PageNavigation { url, .. } = event {
                     generation.set(generation.get() + 1);
