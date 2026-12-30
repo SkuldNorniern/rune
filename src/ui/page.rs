@@ -1,7 +1,7 @@
 //! Paints a Celeris display list into the page area.
 
 use aurea::AureaResult;
-use aurea::render::{Color, DrawingContext, FillRule, Font, GradientStop, Paint, Path, PathCommand, Point, RadialGradient, Rect};
+use aurea::render::{Brush, Color, DrawingContext, FillRule, Font, GradientStop, LinearGradient, Paint, Path, PathCommand, Point, RadialGradient, Rect, Transform};
 use celeris::rendering::{BackgroundFill, DisplayItem, DisplayList, GradientShape};
 
 use crate::engine::celeris::media::{Media, Screen};
@@ -306,22 +306,16 @@ fn join_tiles(image: &aurea::render::Image, nx: u32, ny: u32) -> aurea::render::
 fn paint_gradient(ctx: &mut dyn DrawingContext, gradient: &celeris::rendering::Gradient, dest: Rect) -> AureaResult<()> {
     let stops: Vec<GradientStop> = gradient.stops.iter().map(|(at, c)| GradientStop::new(*at, color(*c))).collect();
     let at = |(x, y): (f32, f32)| Point::new(dest.x + x, dest.y + y);
-    match gradient.shape {
-        GradientShape::Linear { start, end } => ctx.fill_linear_gradient_stops(at(start), at(end), &stops, dest),
+    let brush: Brush = match gradient.shape {
+        GradientShape::Linear { start, end } => LinearGradient::new(at(start), at(end)).with_stops(&stops).premultiplied(true).into(),
         GradientShape::Radial { center, radius: (rx, ry) } => {
+            // An ellipse is a circle, squashed about its centre.
             let c = at(center);
-            let squash = ry / rx;
-            ctx.save()?;
-            // An ellipse is a circle under a scale about its centre.
-            let area = Rect::new(dest.x - c.x, (dest.y - c.y) / squash, dest.width, dest.height / squash);
-            let painted = ctx
-                .translate(c.x, c.y)
-                .and_then(|()| ctx.scale(1.0, squash))
-                .and_then(|()| ctx.fill_radial_gradient(&RadialGradient::new(Point::new(0.0, 0.0), rx).with_stops(&stops), area));
-            ctx.restore()?;
-            painted
+            let squash = Transform::scale(1.0, ry / rx).multiply(Transform::translate(c.x, c.y));
+            RadialGradient::new(Point::new(0.0, 0.0), rx).with_stops(&stops).premultiplied(true).transform(squash).into()
         }
-    }
+    };
+    ctx.draw_rect(dest, &Paint::new().brush(brush))
 }
 
 /// The thin scroll thumb at the card's right edge, when the page is taller than the card.

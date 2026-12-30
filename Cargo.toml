@@ -9,17 +9,17 @@ repository = "https://github.com/SkuldNorniern/rune"
 
 [dependencies]
 log = "0.4.22"
-aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "659218d6f10a74ed3693422581901b7bd7f2770b", default-features = false, features = ["text-input", "ime", "raw-mouse", "touch", "gestures", "drop-files", "clipboard", "files", "menu", "tray", "dialog", "single-instance", "embed", "widgets", "ui", "sound", "effects", "system-fonts", "zengpu"] }
+aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "1db0fa1f8cc39df5002ac7b3526dc18f8ee1539f", default-features = false, features = ["text-input", "ime", "raw-mouse", "touch", "gestures", "drop-files", "clipboard", "files", "menu", "tray", "dialog", "single-instance", "embed", "widgets", "ui", "sound", "effects", "system-fonts", "zengpu"] }
 celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "a969ad227393810559e9de9e0673d4444c080452", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros", "time"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
 [build-dependencies]
-aurea-build = { git = "https://github.com/SkuldNorniern/aurea", rev = "659218d6f10a74ed3693422581901b7bd7f2770b" }
+aurea-build = { git = "https://github.com/SkuldNorniern/aurea", rev = "1db0fa1f8cc39df5002ac7b3526dc18f8ee1539f" }
 
 [dev-dependencies]
-aurea-image = { git = "https://github.com/SkuldNorniern/aurea", rev = "659218d6f10a74ed3693422581901b7bd7f2770b" }
+aurea-image = { git = "https://github.com/SkuldNorniern/aurea", rev = "1db0fa1f8cc39df5002ac7b3526dc18f8ee1539f" }
 
 [package.metadata.aurea]
 name = "Rune"
@@ -46,15 +46,15 @@ lamina-mir = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8
 lamina-codegen = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
 lamina-ras = { git = "https://github.com/Project-Lamina/ras", rev = "90be2250de2632653d26e9cb420b38e0b9fdf4b1" }
 # ZenGPU 0.2.0 from git until it is on crates.io, as Aurea pins it.
-zengpu = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-hal = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-vulkan = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-video = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-metal = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-shader = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-zsl = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-zslc = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
-zengpu-spv = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
+zengpu = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-hal = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-vulkan = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-video = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-metal = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-shader = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-zsl = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-zslc = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
+zengpu-spv = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "aafdfef66e2401e9b04fd832578b98bacb05d417" }
 
 [profile.dev.package.liora]
 opt-level = 3
