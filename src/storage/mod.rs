@@ -80,6 +80,19 @@ impl Drop for SessionWriter {
     }
 }
 
+/// Opens the database at `path`, with its folder made first: a new user or profile has none.
+fn connect(path: &std::path::Path) -> rusqlite::Result<rusqlite::Connection> {
+    if let Some(dir) = path.parent()
+        && let Err(e) = std::fs::create_dir_all(dir)
+    {
+        log::warn!(target: "storage", "could not make {}: {e}", dir.display());
+    }
+    let conn = rusqlite::Connection::open(path)?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    Ok(conn)
+}
+
 /// Applies writes to per-profile databases on its own thread. Each write names its
 /// database file; files are opened on first use and kept open until shutdown.
 pub struct DbWriter<T: Send + 'static> {
@@ -100,9 +113,6 @@ impl<T: Send + 'static> DbWriter<T> {
                 let mut conns: std::collections::HashMap<PathBuf, rusqlite::Connection> = Default::default();
                 while let Ok((path, value)) = rx.recv() {
                     if !conns.contains_key(&path) {
-                        if let Some(dir) = path.parent() {
-                            let _ = std::fs::create_dir_all(dir);
-                        }
                         match open(&path) {
                             Ok(conn) => {
                                 conns.insert(path.clone(), conn);

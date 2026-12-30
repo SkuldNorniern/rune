@@ -31,9 +31,7 @@ pub struct Entry {
 }
 
 pub fn open(path: &Path) -> rusqlite::Result<Connection> {
-    let mut conn = Connection::open(path)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    let mut conn = super::connect(path)?;
     let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let version = usize::try_from(version).unwrap_or(0);
     for (index, step) in MIGRATIONS.iter().enumerate().skip(version) {
