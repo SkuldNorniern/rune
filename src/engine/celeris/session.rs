@@ -982,7 +982,7 @@ fn key_scroll(browser: &mut Browser, key: &str, shift: bool, page_height: f32) {
 }
 
 /// Largest image file decoded.
-const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+pub(super) const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 
 /// The frame's images that are not in `known`, decoded on the engine's worker threads.
 pub(crate) fn decode_images(frame: &celeris::rendering::DisplayList, known: &super::PageImages) -> super::PageImages {

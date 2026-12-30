@@ -16,6 +16,7 @@ mod input_tests;
 mod leak_tests;
 mod icon;
 pub mod media;
+pub mod picture;
 mod session;
 #[cfg(test)]
 pub(crate) use session::decode_images;
@@ -81,7 +82,7 @@ pub type PageImages = HashMap<String, Arc<PageImage>>;
 /// One decoded page image.
 pub enum PageImage {
     Raster(aurea::render::Image),
-    Vector(aurea::render::VectorImage),
+    Vector(picture::Picture),
     /// A file that is no image this browser can read; kept so it is not tried again.
     Broken,
 }
@@ -89,11 +90,20 @@ pub enum PageImage {
 impl PageImage {
     /// Decodes an image file: PNG, JPEG, GIF or SVG.
     pub fn decode(data: &[u8], max_bytes: usize) -> Option<Self> {
-        if let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, max_bytes) {
+        Self::decode_inside(data, 0, &mut { max_bytes })
+    }
+
+    /// Decodes a picture that `depth` others hold, which may take `room` bytes of pixels.
+    pub(super) fn decode_inside(data: &[u8], depth: usize, room: &mut usize) -> Option<Self> {
+        if let Ok(decoded) = aurea::window::clipboard::ClipboardImage::decode(data, *room) {
+            // The outermost picture has all of the room to itself.
+            if depth > 0 {
+                *room = room.checked_sub(decoded.rgba.len())?;
+            }
             return Some(PageImage::Raster(aurea::render::Image::new((decoded.width, decoded.height), decoded.rgba)));
         }
-        let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
-        text.contains("<svg").then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(text)).ok()).flatten().map(PageImage::Vector)
+        let text = std::str::from_utf8(data.get(..data.len().min(*room))?).ok()?;
+        text.contains("<svg").then(|| picture::Picture::read(text, true, depth, room)).flatten().map(PageImage::Vector)
     }
 
     /// Decodes a `mask-image` file. Only its shape matters, so its own fills
@@ -107,7 +117,7 @@ impl PageImage {
         text.contains("<svg")
             .then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(&mask_markup(text))).ok())
             .flatten()
-            .map(PageImage::Vector)
+            .map(|shapes| PageImage::Vector(shapes.into()))
     }
 }
 
@@ -785,7 +795,7 @@ mod logo_svg_tests {
         let mut raster = CpuRasterizer::with_size((200, 60));
         {
             let mut ctx = raster.begin_frame().unwrap();
-            vector.draw(ctx.as_mut(), Rect::new(10.0, 10.0, 140.0, 22.0), Color::rgb(0, 0, 0)).unwrap();
+            vector.draw(ctx.as_mut(), Rect::new(10.0, 10.0, 140.0, 22.0), Color::rgb(0, 0, 0), "Segoe UI").unwrap();
         }
         raster.end_frame().unwrap();
         let blue = raster.pixels().iter().filter(|p| **p == 0xff0e65c0).count();

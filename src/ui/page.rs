@@ -5,6 +5,7 @@ use aurea::render::{Color, DrawingContext, FillRule, Font, GradientStop, Paint, 
 use celeris::rendering::{BackgroundFill, DisplayItem, DisplayList, GradientShape};
 
 use crate::engine::celeris::media::{Media, Screen};
+use crate::engine::celeris::picture::Picture;
 
 use super::draw::{self, Area, Theme};
 
@@ -215,6 +216,7 @@ fn background(
     [tx, ty, mut tw, mut th]: [f32; 4],
     repeat: [bool; 2],
     fill: &BackgroundFill,
+    family: &str,
     images: Option<&crate::engine::celeris::PageImages>,
     (top, bottom): (f32, f32),
     fade: f32,
@@ -262,7 +264,7 @@ fn background(
             let dest = Rect::new(x, y, tw, th);
             result = match (picture, fill) {
                 (Some(PageImage::Raster(image)), _) => ctx.draw_image_rect(joined.as_ref().unwrap_or(image), dest),
-                (Some(PageImage::Vector(vector)), _) => vector.draw(ctx, dest, Color::rgb(0, 0, 0)),
+                (Some(PageImage::Vector(vector)), _) => vector.draw(ctx, dest, Color::rgb(0, 0, 0), family),
                 (None, BackgroundFill::Gradient(g)) => paint_gradient(ctx, g, dest),
                 _ => Ok(()),
             };
@@ -404,7 +406,7 @@ fn item_paint(
             let dest = aurea::render::Rect::new(*x, *y, *width, *height);
             match images.and_then(|i| i.get(url)).map(AsRef::as_ref) {
                 Some(crate::engine::celeris::PageImage::Raster(image)) => return ctx.draw_image_rect(image, dest),
-                Some(crate::engine::celeris::PageImage::Vector(vector)) => return vector.draw(ctx, dest, Color::rgb(0, 0, 0)),
+                Some(crate::engine::celeris::PageImage::Vector(vector)) => return vector.draw(ctx, dest, Color::rgb(0, 0, 0), family),
                 _ => {}
             }
             // Not decoded (yet): outline the box and show the alt text.
@@ -462,7 +464,7 @@ fn item_paint(
             let (r, g, b, a) = c.rgba();
             match images.and_then(|i| i.get(&crate::engine::celeris::mask_key(url))).map(AsRef::as_ref) {
                 Some(crate::engine::celeris::PageImage::Vector(vector)) => {
-                    vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a))
+                    vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a), family)
                 }
                 Some(crate::engine::celeris::PageImage::Raster(image)) => {
                     let tinted = crate::engine::celeris::tint_mask(image, [r, g, b, a]);
@@ -483,7 +485,7 @@ fn item_paint(
                 return Ok(());
             }
             let (r, g, b, a) = c.rgba();
-            with_vector(markup, |vector| vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a)))
+            with_vector(markup, |vector| vector.draw(ctx, aurea::render::Rect::new(*x, *y, *width, *height), Color::rgba(r, g, b, a), family))
         }
         DisplayItem::Clip {
             x,
@@ -513,7 +515,7 @@ fn item_paint(
                 return Ok(());
             }
             let area = Rect::new(*x, *y, *width, *height);
-            background(ctx, area, *radii, *tile, *repeat, fill, images, (top, bottom), fade)
+            background(ctx, area, *radii, *tile, *repeat, fill, family, images, (top, bottom), fade)
         }
         DisplayItem::Shadow { x, y, width, height, radii, offset, blur, spread, color: c, inset } => {
             let reach = blur + spread.abs() + offset.1.abs();
@@ -562,13 +564,13 @@ fn item_paint(
 
 thread_local! {
     /// Parsed inline SVG, by markup. Pages repeat the same icons.
-    static VECTORS: std::cell::RefCell<std::collections::HashMap<std::sync::Arc<str>, Option<aurea::render::VectorImage>>> = Default::default();
+    static VECTORS: std::cell::RefCell<std::collections::HashMap<std::sync::Arc<str>, Option<Picture>>> = Default::default();
 }
 
 /// Runs `draw` with the parsed vector for `markup`; nothing when it does not parse.
 fn with_vector(
     markup: &std::sync::Arc<str>,
-    draw: impl FnOnce(&aurea::render::VectorImage) -> AureaResult<()>,
+    draw: impl FnOnce(&Picture) -> AureaResult<()>,
 ) -> AureaResult<()> {
     VECTORS.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -577,7 +579,7 @@ fn with_vector(
         }
         let entry = cache
             .entry(std::sync::Arc::clone(markup))
-            .or_insert_with(|| aurea::render::VectorImage::parse_approximate(&crate::engine::celeris::svg_for_aurea(markup)).ok());
+            .or_insert_with(|| Picture::from_markup(markup));
         match entry {
             Some(vector) => draw(vector),
             None => Ok(()),

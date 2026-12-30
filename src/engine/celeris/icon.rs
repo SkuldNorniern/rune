@@ -38,13 +38,14 @@ fn is_svg(data: &[u8]) -> bool {
 /// An SVG icon drawn into a transparent square of `SIDE` pixels.
 fn svg(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let text = std::str::from_utf8(data.get(..data.len().min(MAX_BYTES))?).ok()?;
-    let vector = aurea::render::VectorImage::parse_approximate(text).ok()?;
+    let picture = super::picture::Picture::from_file(text)?;
     let side = SIDE as f32;
     let pixels = aurea::render::CpuRasterizer::offscreen((SIDE, SIDE), 1.0, |ctx| {
-        vector.draw(
+        picture.draw(
             ctx,
             aurea::Rect::new(0.0, 0.0, side, side),
             aurea::render::Color::rgba(0, 0, 0, 255),
+            crate::ui::page_font_family(),
         )
     })
     .ok()?;
