@@ -140,6 +140,8 @@ pub struct Layout {
     pub menu: Area,
     /// The page as a card: inset from the sidebar and the window's edges.
     pub page: Area,
+    /// Where the page is painted: `page`, and what is under a floating card beside it.
+    pub ground: Area,
     /// The console panel, when open: under the page, clear of the other chrome.
     pub console: Option<Area>,
     /// The memory notice, when the page was stopped for memory.
@@ -181,6 +183,7 @@ pub fn layout((w, h): (f32, f32), shown: Shown, sb: f32) -> Layout {
         omnibox: title,
         menu: Area::new(w - CARD_GAP - CAPTIONS - BUTTON, top, BUTTON, BUTTON),
         page: cards.page,
+        ground: cards.ground,
         console: cards.console,
         notice: cards.notice,
         room: cards.room,
@@ -200,6 +203,7 @@ fn dock_layout(h: f32, frame: super::dock::Frame, controls: &[(super::dock::Cont
         omnibox: find(Control::Address),
         menu: find(Control::Menu),
         page: frame.page,
+        ground: frame.ground,
         console: frame.console,
         notice: frame.notice,
         room: frame.room,
@@ -492,7 +496,7 @@ pub fn draw(ctx: &mut dyn DrawingContext, shell: &mut Shell) -> AureaResult<()> 
     if let Some(caret) = rename_field(ctx, shell, &ui, &theme)? {
         shell.ime_area = Some(caret);
     }
-    page(ctx, l.page, &snapshot, shell, &theme)?;
+    page(ctx, l.page, l.ground, &snapshot, shell, &theme)?;
     // The notice fades in whenever it appears, and out of sight when it goes.
     let fade = shell.anim.to(Anim::Notice, if l.notice.is_some() { 1.0 } else { 0.0 });
     if let Some(card) = l.notice {
@@ -1656,6 +1660,7 @@ pub(super) fn button(
 fn page(
     ctx: &mut dyn DrawingContext,
     a: Area,
+    ground: Area,
     snapshot: &Snapshot,
     shell: &Shell,
     theme: &Theme,
@@ -1664,13 +1669,13 @@ fn page(
     // window's edge stays square, so no notch shows against the window.
     const EDGE: f32 = 0.5;
     let (w, h) = shell.size;
-    let (left, top) = (a.x > EDGE, a.y > EDGE);
-    let (right, bottom) = (a.right() < w - EDGE, a.bottom() < h - EDGE);
+    let (left, top) = (ground.x > EDGE, ground.y > EDGE);
+    let (right, bottom) = (ground.right() < w - EDGE, ground.bottom() < h - EDGE);
     let corners = [left && top, right && top, right && bottom, left && bottom];
-    draw::round_corners(ctx, a, PAGE_RADIUS, corners, theme.page)?;
+    draw::round_corners(ctx, ground, PAGE_RADIUS, corners, theme.page)?;
     ctx.save()?;
-    draw::clip_corners(ctx, a, PAGE_RADIUS, corners)?;
-    let shown = page_content(ctx, a, snapshot, shell, theme);
+    draw::clip_corners(ctx, ground, PAGE_RADIUS, corners)?;
+    let shown = page_content(ctx, a, ground, snapshot, shell, theme);
     let restored = ctx.restore();
     shown.and(restored)
 }
@@ -1678,6 +1683,7 @@ fn page(
 fn page_content(
     ctx: &mut dyn DrawingContext,
     a: Area,
+    ground: Area,
     snapshot: &Snapshot,
     shell: &Shell,
     theme: &Theme,
@@ -1693,7 +1699,7 @@ fn page_content(
         }
         LoadState::Crashed => message_page(ctx, a, shell.lang.text(Text::Crashed), "", shell.details_open, shell, theme),
         LoadState::Loading | LoadState::Ready | LoadState::Unloaded => {
-            if !shell.paint_frame(ctx, a, tab.id, family, theme)? {
+            if !shell.paint_frame(ctx, a, ground, tab.id, family, theme)? {
                 draw::round(ctx, a, RADIUS, theme.page)?;
                 let ui = Font::new(family, 14.0);
                 draw::centred(ctx, shell.lang.text(Text::Loading), a, &ui, theme.dim)?;

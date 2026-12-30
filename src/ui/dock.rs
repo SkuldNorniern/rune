@@ -80,6 +80,8 @@ pub struct Frame {
     pub bar: Area,
     /// Where the page goes: the rest of the window when fixed, all of it when floating.
     pub page: Area,
+    /// Where the page is painted: `page`, and what is under a floating card beside it.
+    pub ground: Area,
     /// Whether both parts share one strip on the same edge.
     pub fused: bool,
     /// The window buttons: an island when floating, the top right band when fixed.
@@ -235,6 +237,7 @@ pub fn frame(size: (f32, f32), settings: &Settings, sites: usize, captions: f32)
 /// The cards over the page and the room left for the rest.
 pub struct Cards {
     pub page: Area,
+    pub ground: Area,
     pub notice: Option<Area>,
     pub console: Option<Area>,
     pub room: Area,
@@ -275,7 +278,7 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
             } else {
                 Area::new(rest.x, window.y, window.right() - rest.x, window.h)
             };
-            return Cards { page, notice, console: Some(card), room };
+            return Cards { page, ground: window, notice, console: Some(card), room };
         }
         let notice = shown.notice.then(|| notice_card(inner, 0.0));
         let top_room = notice.map_or(inner.y, |n| n.bottom() + FLOAT_GAP);
@@ -284,7 +287,7 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
         let room = Area::new(inner.x, top_room, inner.w, (bottom_room - top_room).max(0.0));
         let page_bottom = console.map_or(window.bottom(), |c| c.y - FLOAT_GAP);
         let page = Area::new(window.x, window.y, window.w, (page_bottom - window.y).max(0.0));
-        return Cards { page, notice, console, room };
+        return Cards { page, ground: window, notice, console, room };
     }
     // Fixed: the page is not pushed by the notice; the card floats at the page's top, below the
     // window buttons' band. The console keeps its strip at the page's bottom.
@@ -298,7 +301,7 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
         let top = notice.map_or(rest.y, |n| n.bottom() + FLOAT_GAP);
         let room = Area::new(rest.x, top, rest.w, (rest.bottom() - top).max(0.0));
         let page = Area::new(rest.x, base.y, rest.w, base.h);
-        return Cards { page, notice, console: Some(card), room };
+        return Cards { page, ground: page, notice, console: Some(card), room };
     }
     let notice = shown.notice.then(|| notice_card(region, CARD_INSET));
     let top_room = notice.map_or(region.y, |n| n.bottom() + FLOAT_GAP).max(region.y);
@@ -308,7 +311,7 @@ fn cards(window: Area, base: Area, floating: bool, caption: Area, shown: Shown, 
         Area::new(page.x, page.bottom(), page.w, h)
     });
     let room = Area::new(page.x, top_room, page.w, (page.bottom() - top_room).max(0.0));
-    Cards { page, notice, console, room }
+    Cards { page, ground: page, notice, console, room }
 }
 
 /// The height of developer tools at the bottom in `avail` px of room, keeping `reserve` px for a
@@ -349,7 +352,7 @@ fn notice_card(region: Area, top: f32) -> Area {
 /// The frame with its cards placed in the room the dock leaves.
 fn with_cards(frame: Frame, window: Area, base: Area, floating: bool, shown: Shown, reserve: f32) -> Frame {
     let c = cards(window, base, floating, frame.caption, shown, reserve);
-    Frame { page: c.page, notice: c.notice, console: c.console, room: c.room, ..frame }
+    Frame { page: c.page, ground: c.ground, notice: c.notice, console: c.console, room: c.room, ..frame }
 }
 
 /// The rectangles of the dock for a window of `size`, with the cards `shown`.
@@ -416,7 +419,7 @@ fn frame_hiding(size: (f32, f32), settings: &Settings, sites: usize, captions: f
         sites_strip = bar_strip;
     }
     let floating = hidden != Hidden::default() || parts.iter().any(|p| p.floating);
-    let frame = Frame { sites: sites_strip, bar: bar_strip, page: base, fused, caption, notice: None, console: None, room: rest };
+    let frame = Frame { sites: sites_strip, bar: bar_strip, page: base, ground: base, fused, caption, notice: None, console: None, room: rest };
     with_cards(frame, base, rest, floating, shown, reserve)
 }
 
@@ -1279,6 +1282,10 @@ mod tests {
                                                         }
                                                         assert!(!overlaps(chrome[i].1, chrome[j].1), "{} {:?} and {} {:?} overlap: {ctx}", chrome[i].0, chrome[i].1, chrome[j].0, chrome[j].1);
                                                     }
+                                                }
+                                                assert!(f.ground.union(f.page) == f.ground, "the page leaves its ground: {ctx}");
+                                                if style == BarStyle::Floating {
+                                                    assert_eq!(f.ground, Area::new(0.0, 0.0, size.0, size.1), "a bare strip beside the page: {ctx}");
                                                 }
                                                 if style == BarStyle::Fixed {
                                                     // The page keeps clear of every strip and card, but not of the window buttons' band.

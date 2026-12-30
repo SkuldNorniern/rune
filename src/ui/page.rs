@@ -62,22 +62,29 @@ pub fn control_at(list: &DisplayList, point: (f32, f32)) -> Option<Control> {
     })
 }
 
-/// Paints `list` scrolled by `scroll` into the card `area`, clipped to its rounded corners.
+/// Paints `list` scrolled by `scroll` with its viewport at `area`. It goes on over the rest of
+/// `ground`, which holds `area`, and is clipped to that.
 pub fn paint(
     ctx: &mut dyn DrawingContext,
     area: Area,
+    ground: Area,
     list: &DisplayList,
     images: Option<&crate::engine::celeris::PageImages>,
     mut videos: Option<(&mut Screen, &Media)>,
     scroll: f32,
     family: &str,
 ) -> AureaResult<()> {
-    draw::fill(ctx, area, PAGE_WHITE)?;
+    draw::fill(ctx, ground, PAGE_WHITE)?;
+    if ground != area
+        && let Some(canvas) = list.canvas()
+    {
+        draw::fill(ctx, ground, color(canvas))?;
+    }
     let small = Font::new(family, 12.0);
-    let (top, bottom) = (scroll, scroll + area.h);
+    let (top, bottom) = (scroll + ground.y - area.y, scroll + ground.bottom() - area.y);
 
     ctx.save()?;
-    draw::clip_round(ctx, area, 0.0)?;
+    draw::clip_round(ctx, ground, 0.0)?;
     ctx.translate(area.x, area.y - scroll)?;
     let mut result = Ok(());
     // Inside a transformed group the item's position is in layout coordinates, not on the
@@ -631,7 +638,7 @@ mod tests {
         raster.set_blend_space(aurea::render::BlendSpace::Srgb);
         {
             let mut ctx = raster.begin_frame().unwrap();
-            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), frame, Some(images), videos, top, "Segoe UI").unwrap();
+            super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), super::Area::new(0.0, 0.0, SHOT_WIDTH as f32, height as f32), frame, Some(images), videos, top, "Segoe UI").unwrap();
         }
         raster.end_frame().unwrap();
         let rgba: Vec<u8> = raster.pixels().iter().flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]).collect();
@@ -722,7 +729,7 @@ mod tests {
             raster.set_blend_space(aurea::render::BlendSpace::Srgb);
             {
                 let mut ctx = raster.begin_frame().unwrap();
-                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 400.0, 300.0), &list, None, None, 0.0, "Segoe UI").unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 400.0, 300.0), super::Area::new(0.0, 0.0, 400.0, 300.0), &list, None, None, 0.0, "Segoe UI").unwrap();
             }
             raster.end_frame().unwrap();
             let at = |x: usize, y: usize| raster.pixels()[y * 400 + x];
@@ -956,7 +963,7 @@ mod tests {
             raster.set_blend_space(aurea::render::BlendSpace::Srgb);
             {
                 let mut ctx = raster.begin_frame().unwrap();
-                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, 800.0), &frame, Some(&images), None, scroll, "Segoe UI").unwrap();
+                super::paint(ctx.as_mut(), super::Area::new(0.0, 0.0, 1280.0, 800.0), super::Area::new(0.0, 0.0, 1280.0, 800.0), &frame, Some(&images), None, scroll, "Segoe UI").unwrap();
             }
             raster.end_frame().unwrap();
             let mut bytes = b"P6\n1280 800\n255\n".to_vec();
@@ -1023,7 +1030,7 @@ mod tests {
             {
                 let mut ctx = raster.begin_frame().unwrap();
                 ctx.clear(Color::rgb(17, 23, 31)).unwrap();
-                paint(ctx.as_mut(), area, &frame, None, None, 16.0, family).unwrap();
+                paint(ctx.as_mut(), area, area, &frame, None, None, 16.0, family).unwrap();
             }
             raster.end_frame().unwrap();
             let mut ink_top = 200;

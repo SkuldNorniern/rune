@@ -721,6 +721,7 @@ impl Shell {
         &self,
         _ctx: &mut dyn DrawingContext,
         _area: Area,
+        _ground: Area,
         _tab: TabId,
         _family: &str,
         _theme: &Theme,
@@ -732,7 +733,7 @@ impl Shell {
             let media = self.surfaces.as_ref().map(|s| s.media());
             let mut screen = self.screen.borrow_mut();
             let videos = media.as_deref().map(|media| (&mut *screen, media));
-            page::paint(_ctx, _area, &frame, images.as_deref(), videos, scroll, _family)?;
+            page::paint(_ctx, _area, _ground, &frame, images.as_deref(), videos, scroll, _family)?;
             page::scroll_thumb(_ctx, _area, &frame, scroll, _theme)?;
             return Ok(true);
         }

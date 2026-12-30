@@ -83,11 +83,12 @@ fn thumbnail(shell: &mut Shell, tab: TabId, size: (u32, u32), page: Area) -> Opt
     let images = surfaces.images(tab);
     let family = shell.lang.font_family();
     let scale = (size.0 as f32 / page.w).max(size.1 as f32 / page.h);
+    let area = Area::new(0.0, 0.0, page.w, page.h);
     let mut raster = CpuRasterizer::with_size(size);
     {
         let mut ctx = raster.begin_frame().ok()?;
         ctx.scale(scale, scale).ok()?;
-        super::page::paint(ctx.as_mut(), Area::new(0.0, 0.0, page.w, page.h), &frame, images.as_deref(), None, scroll, family).ok()?;
+        super::page::paint(ctx.as_mut(), area, area, &frame, images.as_deref(), None, scroll, family).ok()?;
     }
     raster.end_frame().ok()?;
     let rgba: Vec<u8> = raster
