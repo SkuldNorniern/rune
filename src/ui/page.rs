@@ -1,7 +1,7 @@
 //! Paints a Celeris display list into the page area.
 
 use aurea::AureaResult;
-use aurea::render::{Brush, Color, DrawingContext, FillRule, Font, GradientStop, LinearGradient, Paint, Path, PathCommand, Point, RadialGradient, Rect, Transform};
+use aurea::render::{Brush, Color, ConicGradient, DrawingContext, FillRule, Font, GradientStop, LinearGradient, Paint, Path, PathCommand, Point, RadialGradient, Rect, Transform};
 use celeris::rendering::{BackgroundFill, DisplayItem, DisplayList, GradientShape};
 
 use crate::engine::celeris::media::{Media, Screen};
@@ -314,6 +314,8 @@ fn paint_gradient(ctx: &mut dyn DrawingContext, gradient: &celeris::rendering::G
             let squash = Transform::scale(1.0, ry / rx).multiply(Transform::translate(c.x, c.y));
             RadialGradient::new(Point::new(0.0, 0.0), rx).with_stops(&stops).premultiplied(true).transform(squash).into()
         }
+        // Aurea counts angles from the right.
+        GradientShape::Conic { center, from } => ConicGradient::new(at(center), from - std::f32::consts::FRAC_PI_2).with_stops(&stops).premultiplied(true).into(),
     };
     ctx.draw_rect(dest, &Paint::new().brush(brush))
 }

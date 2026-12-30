@@ -116,111 +116,10 @@ impl PageImage {
         }
         let text = std::str::from_utf8(data.get(..data.len().min(max_bytes))?).ok()?;
         text.contains("<svg")
-            .then(|| aurea::render::VectorImage::parse_approximate(&svg_for_aurea(&mask_markup(text))).ok())
+            .then(|| aurea::render::VectorImage::parse_approximate(&mask_markup(text)).ok())
             .flatten()
             .map(|shapes| PageImage::Vector(shapes.into()))
     }
-}
-
-/// SVG text that aurea can draw. Aurea paints the contents of `<defs>` and
-/// `<clipPath>` as if they were drawn, so those blocks are removed (they are
-/// never painted directly). It cannot draw paint servers either: a `url(#id)`
-/// gradient becomes the average of its colours, and a pattern black.
-pub fn svg_for_aurea(svg: &str) -> String {
-    const NEVER_PAINTED: [&str; 9] = ["defs", "clipPath", "mask", "symbol", "pattern", "linearGradient", "radialGradient", "filter", "marker"];
-    let mut out = svg.to_string();
-    let averages = gradient_averages(svg);
-    let paint = |reference: &str| {
-        let id = reference.trim_matches(|c: char| matches!(c, ')' | '"' | '\'' | '#' | ' '));
-        averages.get(id).cloned().unwrap_or_else(|| "#000".to_string())
-    };
-    for name in NEVER_PAINTED {
-        let open = format!("<{name}");
-        let close = format!("</{name}>");
-        while let Some(at) = out.find(&open) {
-            let after = out[at + open.len()..].chars().next();
-            if !matches!(after, Some(c) if c.is_whitespace() || c == '>' || c == '/') {
-                break;
-            }
-            let Some(tag_end) = out[at..].find('>').map(|e| at + e) else {
-                break;
-            };
-            let end = if out[..tag_end].ends_with('/') {
-                tag_end + 1
-            } else {
-                match out[tag_end..].find(&close) {
-                    Some(e) => tag_end + e + close.len(),
-                    None => break,
-                }
-            };
-            out.replace_range(at..end, "");
-        }
-    }
-    for quote in [b'"', b'\''] {
-        let quote = quote as char;
-        for prefix in ["fill=", "stroke="] {
-            let pattern = format!("{prefix}{quote}url(");
-            while let Some(at) = out.find(&pattern) {
-                let Some(close) = out[at + pattern.len()..].find(quote) else {
-                    break;
-                };
-                let end = at + pattern.len() + close + 1;
-                let color = paint(&out[at + pattern.len()..end - 1]);
-                out.replace_range(at..end, &format!("{prefix}{quote}{color}{quote}"));
-            }
-        }
-        // The same paint in a style attribute: `style="fill:url(#g)"` becomes `style="fill:#000"`.
-        let style = format!("style={quote}fill:url(");
-        while let Some(at) = out.find(&style) {
-            let value_start = at + "style=".len() + 1;
-            let Some(close) = out[value_start..].find(quote) else {
-                break;
-            };
-            let value_end = value_start + close;
-            let value = out[value_start..value_end].to_string();
-            let Some(paren) = value.find(')') else {
-                break;
-            };
-            out.replace_range(value_start..value_end, &format!("fill:{}{}", paint(&value["fill:url(".len()..paren]), &value[paren + 1..]));
-        }
-    }
-    out
-}
-
-/// The average stop colour of each gradient in an SVG file, by id.
-fn gradient_averages(svg: &str) -> HashMap<String, String> {
-    let attribute = |tag: &str, name: &str| -> Option<String> {
-        let at = tag.find(&format!("{name}="))? + name.len() + 1;
-        let quote = tag[at..].chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        let rest = &tag[at + 1..];
-        Some(rest[..rest.find(quote)?].to_string())
-    };
-    let stop_color = |tag: &str| {
-        attribute(tag, "stop-color").or_else(|| {
-            let style = attribute(tag, "style")?;
-            let value = &style[style.find("stop-color:")? + "stop-color:".len()..];
-            Some(value.split(';').next()?.trim().to_string())
-        })
-    };
-    let mut out = HashMap::new();
-    let mut open: Option<(String, Vec<[u32; 3]>)> = None;
-    for tag in svg.split('<').skip(1) {
-        let name = tag.split(|c: char| c.is_whitespace() || c == '>' || c == '/').next().unwrap_or("");
-        if name.ends_with("Gradient") && !name.is_empty() {
-            open = attribute(tag, " id").map(|id| (id, Vec::new()));
-        } else if name == "stop"
-            && let Some((_, colors)) = &mut open
-            && let Some((r, g, b, _)) = stop_color(tag).and_then(|c| celeris::css_color(&c))
-        {
-            colors.push([r.into(), g.into(), b.into()]);
-        } else if tag.starts_with("/linearGradient") || tag.starts_with("/radialGradient") {
-            if let Some((id, colors)) = open.take().filter(|(_, colors)| !colors.is_empty()) {
-                let mean = |i: usize| colors.iter().map(|c| c[i]).sum::<u32>() / colors.len() as u32;
-                out.insert(id, format!("#{:02x}{:02x}{:02x}", mean(0), mean(1), mean(2)));
-            }
-        }
-    }
-    out
 }
 
 /// A raster mask's pixels as `color` through the image's alpha: the shape is
@@ -763,16 +662,6 @@ mod mask_tests {
         assert!(out.starts_with(r##"<svg fill="currentColor" xmlns"##), "{out}");
         assert!(!out.contains("#000"), "{out}");
         assert!(out.contains(r##"fill-rule="evenodd""##), "{out}");
-        assert!(aurea::render::VectorImage::parse_approximate(&out).is_ok());
-    }
-
-    #[test]
-    fn style_gradient_fills_paint_black_like_attributes() {
-        let svg = include_str!("../../tests/fixtures/wiki-compact.svg");
-        assert!(aurea::render::VectorImage::parse_approximate(&super::svg_for_aurea(svg)).is_ok());
-        let inline = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><path d="M0 0h10v10H0z" style="fill:url(#g);stroke:red"/></svg>"##;
-        let out = super::svg_for_aurea(inline);
-        assert!(out.contains(r##"style="fill:#000;stroke:red""##), "{out}");
         assert!(aurea::render::VectorImage::parse_approximate(&out).is_ok());
     }
 

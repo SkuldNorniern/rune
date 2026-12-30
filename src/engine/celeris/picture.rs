@@ -7,7 +7,7 @@ use celeris::rendering::transform::{Matrix, mul};
 use celeris::svg::{self, Chunk, Fit, Label, Part, Piece};
 
 use super::session::MAX_IMAGE_BYTES;
-use super::{PageImage, page_text, svg_for_aurea};
+use super::{PageImage, page_text};
 
 /// How deep a picture may hold pictures.
 const MAX_DEPTH: usize = 3;
@@ -46,8 +46,8 @@ impl Picture {
     /// `room` is how many bytes of pixels the pictures inside may still take.
     pub(super) fn read(text: &str, file: bool, depth: usize, room: &mut usize) -> Option<Self> {
         let plain = if file { !svg::needs_reading(text) } else { !text.contains("<text") && !text.contains("<image") };
-        // What Aurea cannot read as it is, such as most colour names, it can once it is taken apart.
-        if plain && let Ok(shapes) = VectorImage::parse_approximate(&svg_for_aurea(text)) {
+        // What Aurea cannot read as it is, it can once it is taken apart.
+        if plain && let Ok(shapes) = VectorImage::parse_approximate(text) {
             return Some(shapes.into());
         }
         let picture = if file { svg::read_file(text) } else { svg::read_markup(text) }?;
