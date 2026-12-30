@@ -15,8 +15,17 @@ tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros", "ti
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
 
+[build-dependencies]
+aurea-build = { git = "https://github.com/SkuldNorniern/aurea", rev = "659218d6f10a74ed3693422581901b7bd7f2770b" }
+
 [dev-dependencies]
 aurea-image = { git = "https://github.com/SkuldNorniern/aurea", rev = "659218d6f10a74ed3693422581901b7bd7f2770b" }
+
+[package.metadata.aurea]
+name = "Rune"
+id = "dev.skuld.rune"
+organization = "dev.skuld"
+icon = "assets/icon/rune.png"
 
 [features]
 default = ["celeris"]

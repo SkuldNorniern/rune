@@ -5,7 +5,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use aurea::elements::{Axis, Stack};
-use aurea::render::{Canvas, request_canvas_redraw};
+use aurea::render::{Canvas, ImageSet, request_canvas_redraw};
 use aurea::{AureaResult, Container, Window, WindowEvent};
 
 use super::draw::{self, Area};
@@ -24,6 +24,24 @@ use crate::storage::registry::Registry;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 820;
 const EVENT_QUEUE: usize = 256;
+const MAX_ICON_BYTES: usize = 1024 * 1024;
+
+/// The app's icon, drawn apart for the smallest sizes.
+fn window_icon() -> AureaResult<ImageSet> {
+    ImageSet::from_pngs(
+        &[
+            include_bytes!("../../assets/icon/rune-16.png"),
+            include_bytes!("../../assets/icon/rune-20.png"),
+            include_bytes!("../../assets/icon/rune-24.png"),
+            include_bytes!("../../assets/icon/rune-32.png"),
+            include_bytes!("../../assets/icon/rune-40.png"),
+            include_bytes!("../../assets/icon/rune-48.png"),
+            include_bytes!("../../assets/icon/rune-64.png"),
+            include_bytes!("../../assets/icon/rune-256.png"),
+        ],
+        MAX_ICON_BYTES,
+    )
+}
 
 /// What kind of browser window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,6 +171,9 @@ impl App {
     /// Opens a browser window; `open` goes in a new tab.
     pub fn open_window(&self, kind: WindowKind, open: Option<String>) -> AureaResult<Rc<Window>> {
         let mut window = Window::new(&self.title(kind), (WIDTH as u32, HEIGHT as u32))?;
+        if let Err(e) = window_icon().and_then(|icon| window.set_icon_set(&icon)) {
+            log::warn!("window icon: {e}");
+        }
         // Windows: the toolbar takes the title bar; the window keeps its buttons over the corner.
         if cfg!(windows) {
             window.set_title_bar(aurea::window::TitleBar::Custom)?;
@@ -387,5 +408,15 @@ impl App {
         self.windows
             .borrow_mut()
             .retain(|w| w.window.handle() != handle);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn window_icon_has_a_picture_for_each_size() {
+        let icon = super::window_icon().expect("icon decodes");
+        let sizes: Vec<u32> = icon.images().iter().map(|image| image.width).collect();
+        assert_eq!(sizes, [16, 20, 24, 32, 40, 48, 64, 256]);
     }
 }
