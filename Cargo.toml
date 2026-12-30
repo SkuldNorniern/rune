@@ -10,7 +10,7 @@ repository = "https://github.com/SkuldNorniern/rune"
 [dependencies]
 log = "0.4.22"
 aurea = { git = "https://github.com/SkuldNorniern/aurea", rev = "659218d6f10a74ed3693422581901b7bd7f2770b", default-features = false, features = ["text-input", "ime", "raw-mouse", "touch", "gestures", "drop-files", "clipboard", "files", "menu", "tray", "dialog", "single-instance", "embed", "widgets", "ui", "sound", "effects", "system-fonts", "zengpu"] }
-celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "371ab23a88431f168555918e2fde40c3864a7f19", optional = true }
+celeris = { git = "https://github.com/SkuldNorniern/celeris", rev = "78f1e59c56f4922e148291f09ebe7383439d82d8", optional = true }
 tokio = { version = "1.40", features = ["rt-multi-thread", "sync", "macros", "time"], optional = true }
 rustls = { version = "0.23.20", features = ["ring"], optional = true }
 rusqlite = { version = "0.40", features = ["bundled"] }
@@ -35,7 +35,7 @@ panic = "deny"
 lamina-platform = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
 lamina-mir = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
 lamina-codegen = { git = "https://github.com/SkuldNorniern/lamina", rev = "b354778f8257e60b315fd2df265754aebff28395" }
-lamina-ras = { git = "https://github.com/Project-Lamina/ras", rev = "c403d903c076b0a2996f9a123a1a8c2514f9b638" }
+lamina-ras = { git = "https://github.com/Project-Lamina/ras", rev = "90be2250de2632653d26e9cb420b38e0b9fdf4b1" }
 # ZenGPU 0.2.0 from git until it is on crates.io, as Aurea pins it.
 zengpu = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
 zengpu-hal = { git = "https://github.com/SkuldNorniern/ZenGPU", rev = "403b4b2b61e1b10a110fa99d8b75c73f9f20d2a2" }
