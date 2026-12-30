@@ -366,6 +366,10 @@ impl TextMeasure for AureaMeasure {
         matches!(taken, Ok(Ok(families)) if families.iter().any(|family| family == name))
     }
 
+    fn remove_font(&self, name: &str) {
+        aurea::render::fonts::unregister(name);
+    }
+
     fn font_line(&self, style: &TextStyle) -> FontLine {
         // Whole pixels, as other browsers count them, so lines fall where pages expect.
         aurea::render::font_metrics(&page_font(style, &self.family)).map_or_else(
