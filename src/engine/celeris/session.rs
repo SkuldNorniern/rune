@@ -852,6 +852,7 @@ async fn run(
                             browser.set_user_active();
                         }
                         browser.set_media_backend(Arc::new(super::media::Backend(context.surfaces.media())));
+                        browser.set_canvas_backend(Arc::new(super::canvas::Backend(crate::ui::page_font_family())));
                         browser
                     }
                     Err(error) => {

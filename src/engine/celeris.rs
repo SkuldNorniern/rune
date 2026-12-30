@@ -15,6 +15,7 @@ mod input_tests;
 #[cfg(test)]
 mod leak_tests;
 mod icon;
+pub mod canvas;
 pub mod media;
 pub mod picture;
 mod session;

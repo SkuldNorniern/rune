@@ -417,6 +417,13 @@ fn item_paint(
             draw::outline(ctx, area, 1.0, PLACEHOLDER)?;
             draw::text(ctx, alt, area.x + 4.0, area.y + 4.0, small, ALT_TEXT)
         }
+        DisplayItem::Canvas { pixels: Some(pixels), x, y, width, height, .. } => {
+            if !visible(*y, *height) {
+                return Ok(());
+            }
+            ctx.draw_image_rect(&canvas_image(pixels), Rect::new(*x, *y, *width, *height))
+        }
+        DisplayItem::Canvas { .. } => Ok(()),
         // Link regions are for hit testing; underlines come as rectangles.
         DisplayItem::Link { .. } | DisplayItem::Control { .. } | DisplayItem::Video { .. } => Ok(()),
         DisplayItem::RoundedBox {
@@ -565,6 +572,24 @@ fn item_paint(
 thread_local! {
     /// Parsed inline SVG, by markup. Pages repeat the same icons.
     static VECTORS: std::cell::RefCell<std::collections::HashMap<std::sync::Arc<str>, Option<Picture>>> = Default::default();
+}
+
+type CanvasImages = std::collections::HashMap<usize, (std::sync::Weak<celeris::canvas::Pixels>, aurea::render::Image)>;
+
+thread_local! {
+    /// The canvases last drawn, by where their pixels are. A canvas drawn on since has others.
+    static CANVASES: std::cell::RefCell<CanvasImages> = Default::default();
+}
+
+fn canvas_image(pixels: &std::sync::Arc<celeris::canvas::Pixels>) -> aurea::render::Image {
+    CANVASES.with_borrow_mut(|kept| {
+        let at = std::sync::Arc::as_ptr(pixels) as usize;
+        if !kept.contains_key(&at) {
+            kept.retain(|_, (pixels, _)| pixels.strong_count() > 0);
+        }
+        let image = || aurea::render::Image::new((pixels.width, pixels.height), pixels.rgba.clone());
+        kept.entry(at).or_insert_with(|| (std::sync::Arc::downgrade(pixels), image())).1.clone()
+    })
 }
 
 /// Runs `draw` with the parsed vector for `markup`; nothing when it does not parse.
@@ -733,6 +758,7 @@ mod tests {
             browser.set_viewport_size(1280, 800);
             let media = std::sync::Arc::new(Media::default());
             browser.set_media_backend(std::sync::Arc::new(Backend(std::sync::Arc::clone(&media))));
+            browser.set_canvas_backend(std::sync::Arc::new(crate::engine::celeris::canvas::Backend("Segoe UI")));
             browser.set_user_active();
             // How many seconds to play the page's video for, once it is there.
             let play = std::env::var("RUNE_SHOT_PLAY").ok().and_then(|n| n.parse().ok()).unwrap_or(0.0f32);
